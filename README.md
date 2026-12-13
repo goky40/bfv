@@ -2,6 +2,12 @@
 
 تطبيق Windows مكتوب بـ Python يعرض أسعار عناصر Blox Fruits فوق اللعبة. يلتقط نافذة Roblox، يتعرف على العناصر وأعدادها، ويقارن عروض التداول ويعرض اقتراحات وتنبيهات. كما يتضمن أدوات لإدارة الحسابات والمخزون، وتحديث الأسعار، وتحسين نماذج التعرّف.
 
+## لقطات من الواجهة
+
+| لوحة الحسابات والتحكم | الاستراتيجية وخطة الهدف | السوق والأسعار الحية |
+|---|---|---|
+| ![Accounts & Controls](assets/menu_accounts_demo.png) | ![Strategy & Behavior](assets/menu_strategy_demo.png) | ![Market & Prices](assets/menu_market_demo.png) |
+
 ## ابدأ من هنا
 
 - [الدليل العملي لفهم المشروع والكود](docs/project-guide.md)

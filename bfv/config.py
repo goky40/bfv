@@ -87,6 +87,7 @@ DEFAULT_CONFIG: dict = {
     "strict_beli_safety": True,
     "debug_console": False,
     "open_menu_on_start": True,
+    "ui_language": "en",
 }
 
 VALID_TRADE_STRATEGIES = (
@@ -322,6 +323,7 @@ class AppConfig:
     strict_beli_safety: bool = True
     debug_console: bool = False
     open_menu_on_start: bool = True
+    ui_language: str = "en"
     hotkeys: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_HOTKEYS))
 
 
@@ -378,6 +380,10 @@ def load_config(path: Path | str) -> AppConfig:
         if not ok_hk:
             merged_hotkeys[hk_key] = hk_def
 
+    ui_lang = str(raw.get("ui_language", "en")).strip().lower()
+    if ui_lang not in {"en", "ar"}:
+        ui_lang = "en"
+
     return AppConfig(
         price_refresh_schedule=sched,
         refresh_interval_sec=interval,
@@ -412,5 +418,6 @@ def load_config(path: Path | str) -> AppConfig:
         strict_beli_safety=bool(raw.get("strict_beli_safety", True)),
         debug_console=bool(raw.get("debug_console", False)),
         open_menu_on_start=bool(raw.get("open_menu_on_start", True)),
+        ui_language=ui_lang,
         hotkeys=merged_hotkeys,
     )

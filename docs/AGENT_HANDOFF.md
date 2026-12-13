@@ -1,5 +1,19 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## Bilingual UI (English / Arabic Switcher) — Done (Code + Tests), 2026-12-13 20:24 Africa/Cairo (+02:00)
+
+- **الحالة:** مكتمل ومُختبر.
+- **الملفات المُنشأة/المعدّلة:**
+  - `bfv/i18n.py` (جديد): قاموس ترجمة موحّد (`en` / `ar`) عبر `normalize_lang` و`tr` بدون أي خلط بين اللغتين.
+  - `bfv/config.py`: إضافة `ui_language: str = "en"` إلى `DEFAULT_CONFIG` و`AppConfig` و`load_config`.
+  - `bfv/account_menu.py`: إضافة محوّل اللغة `🌐 EN / 🌐 العربية` في الشريط العلوي ودالة `_apply_ui_language(lang, save=...)` لتبديل النصوص والتبويبات وشريط التعليمات فورياً وحفظ الاختيار في `config.json`.
+  - `tests/test_i18n_and_language.py`: 3 اختبارات للقاموس والإعدادات والتبديل الحي في `AccountControlMenu`.
+  - `docs/modules.md` و`docs/AGENT_HANDOFF.md`.
+- **الفحوصات المنفّذة فعلياً:**
+  - `py_compile` على `bfv/i18n.py` و`bfv/config.py` و`bfv/account_menu.py` و`tests/test_i18n_and_language.py`: `PY_COMPILE_OK`
+  - `.venv\Scripts\python.exe doctor.py`: `RESULT: HEALTHY (2 warning(s), 0 failures)`
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 65 tests in 0.294s — OK`
+
 ## GitHub Privacy Prep (.gitignore + Comment/Path Sanitization) — Done, 2026-12-13 20:09 Africa/Cairo (+02:00)
 
 - **الحالة:** مكتمل وجاهز للرفع على GitHub دون المساس بأي بيانات محلية في `cache/` أو `logs/` أو `config.json`.

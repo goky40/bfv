@@ -18,6 +18,8 @@ overlay_events.jsonl
 gemini_review_txt/
 *.zip
 *.png
+!assets/
+!assets/*.png
 *.jpg
 *.bak
 *.bak_*

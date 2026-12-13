@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 from .accounts import RobloxAccountManager
 from .advisor import InventoryTracker, TradeAdvisor
 from .behavior_ai import TradeBehaviorAI
+from .i18n import normalize_lang, tr
 from .trade_hunter import AITradeHunter, ask_local_ai_coach_ollama
 from .config import (
     DEFAULT_HOTKEYS,
@@ -928,10 +929,13 @@ class AccountControlMenu(QWidget):
             | Qt.WindowType.WindowCloseButtonHint
         )
         self._last_font_scale: float = 1.0
+        self._ui_lang: str = normalize_lang(load_config(self.cfg_path).ui_language)
+        self._i18n_bindings: list[tuple[object, str]] = []
         self.setMinimumSize(740, 740)
         self.resize(780, 790)
         self._apply_theme(1.0)
         self._build_ui()
+        self._apply_ui_language(self._ui_lang, save=False)
         self.refresh_ui()
 
     def showEvent(self, event) -> None:
@@ -1056,8 +1060,17 @@ class AccountControlMenu(QWidget):
         self._title_lbl = QLabel("⚡ Blox Fruits — Account Switcher & Quick Controls")
         self._title_lbl.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         self._title_lbl.setStyleSheet("color: #ffd666;")
+        self._i18n_bindings.append((self._title_lbl, "header_title"))
         hdr.addWidget(self._title_lbl)
         hdr.addStretch(1)
+
+        self.lang_combo = QComboBox()
+        self.lang_combo.addItem("🌐 EN", "en")
+        self.lang_combo.addItem("🌐 العربية", "ar")
+        self.lang_combo.setCurrentIndex(1 if self._ui_lang == "ar" else 0)
+        self.lang_combo.setToolTip("Switch UI Language (English / العربية)")
+        self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
+        hdr.addWidget(self.lang_combo)
 
         btn_font_dec = QPushButton("A-")
         btn_font_dec.setToolTip("Decrease Menu Font Size")
@@ -1075,16 +1088,19 @@ class AccountControlMenu(QWidget):
         self.btn_debug_toggle.setCheckable(True)
         self.btn_debug_toggle.setToolTip("Show/Hide live backend capture logs & human-readable error report")
         self.btn_debug_toggle.clicked.connect(self._toggle_debug_panel)
+        self._i18n_bindings.append((self.btn_debug_toggle, "btn_debug"))
         hdr.addWidget(self.btn_debug_toggle)
 
         self.add_acc_btn = QPushButton("+ Add Account")
         self.add_acc_btn.setObjectName("AddBtn")
         self.add_acc_btn.clicked.connect(self._on_add_account)
+        self._i18n_bindings.append((self.add_acc_btn, "btn_add_account"))
         hdr.addWidget(self.add_acc_btn)
 
         btn_tray = QPushButton("📥 To Tray")
         btn_tray.setToolTip("Minimize Menu to System Tray next to the clock (click tray icon or press Alt+A to restore)")
         btn_tray.clicked.connect(self.hide)
+        self._i18n_bindings.append((btn_tray, "btn_to_tray"))
         hdr.addWidget(btn_tray)
         root.addLayout(hdr)
 
@@ -1097,15 +1113,14 @@ class AccountControlMenu(QWidget):
         ai_row = QHBoxLayout()
         ai_row.addWidget(QLabel("🤖"))
         self.ai_cmd_edit = QLineEdit()
-        self.ai_cmd_edit.setPlaceholderText(
-            "اكتب تعليماتك لـ BFV/Gemini بالعربي أو الإنجليزي (مثال: خلّي الاستراتيجية مضمونة الفوز، سعر الدولار 56، عايز أشتري كيتسوني، حدّث الأسعار)..."
-        )
+        self.ai_cmd_edit.setPlaceholderText(tr(self._ui_lang, "nl_placeholder"))
         self.ai_cmd_edit.returnPressed.connect(self._on_run_ai_instruction)
         ai_row.addWidget(self.ai_cmd_edit, 1)
-        btn_ai_go = QPushButton("⚡ تنفيذ")
-        btn_ai_go.setObjectName("AddBtn")
-        btn_ai_go.clicked.connect(self._on_run_ai_instruction)
-        ai_row.addWidget(btn_ai_go)
+        self._btn_ai_go = QPushButton("⚡ Run")
+        self._btn_ai_go.setObjectName("AddBtn")
+        self._btn_ai_go.clicked.connect(self._on_run_ai_instruction)
+        self._i18n_bindings.append((self._btn_ai_go, "nl_run"))
+        ai_row.addWidget(self._btn_ai_go)
         ai_lay.addLayout(ai_row)
         self.lbl_ai_reply = QLabel("")
         self.lbl_ai_reply.setWordWrap(True)
@@ -1144,7 +1159,9 @@ class AccountControlMenu(QWidget):
         lc_lay.setSpacing(7)
 
         row1 = QHBoxLayout()
-        row1.addWidget(QLabel("Sandbox Mode:"))
+        lbl_sb = QLabel("Sandbox Mode:")
+        self._i18n_bindings.append((lbl_sb, "lbl_sandbox_mode"))
+        row1.addWidget(lbl_sb)
         self.browser_combo = QComboBox()
         self.browser_combo.addItem("🔒 BFV Internal Sandbox (Inside App Only)", INTERNAL_SANDBOX_MODE)
         for lbl, exe in self.browsers:
@@ -1158,19 +1175,23 @@ class AccountControlMenu(QWidget):
         row1.addWidget(self.browser_combo, 1)
 
         self.chk_close_rbx = QCheckBox("Close open Roblox before switching")
+        self._i18n_bindings.append((self.chk_close_rbx, "chk_close_rbx"))
         self.chk_close_rbx.setChecked(bool(self.settings.get("close_existing_roblox", False)))
         self.chk_close_rbx.toggled.connect(self._save_launcher_prefs)
         row1.addWidget(self.chk_close_rbx)
         lc_lay.addLayout(row1)
 
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Game / Private Server URL:"))
+        lbl_url = QLabel("Game / Private Server URL:")
+        self._i18n_bindings.append((lbl_url, "lbl_server_url"))
+        row2.addWidget(lbl_url)
         self.url_edit = QLineEdit(str(self.settings.get("target_url") or DEFAULT_BLOX_FRUITS_URL))
         self.url_edit.setPlaceholderText(DEFAULT_BLOX_FRUITS_URL)
         self.url_edit.editingFinished.connect(self._save_launcher_prefs)
         row2.addWidget(self.url_edit, 1)
 
         reset_url_btn = QPushButton("Default")
+        self._i18n_bindings.append((reset_url_btn, "btn_default"))
         reset_url_btn.clicked.connect(self._reset_default_url)
         row2.addWidget(reset_url_btn)
         lc_lay.addLayout(row2)
@@ -1202,6 +1223,7 @@ class AccountControlMenu(QWidget):
         # Accounts Scroll List
         acc_lbl = QLabel("👤 Saved Accounts (Isolated Sessions & Separate Fruit Bags)")
         acc_lbl.setObjectName("SectionTitle")
+        self._i18n_bindings.append((acc_lbl, "lbl_saved_accounts"))
         home_lay.addWidget(acc_lbl)
 
         self.scroll = QScrollArea()
@@ -1225,16 +1247,20 @@ class AccountControlMenu(QWidget):
         cash_hdr_row = QHBoxLayout()
         cash_hdr = QLabel("💵 Cash Valuation (EGP / USDT — Live Kitsune Anchor)")
         cash_hdr.setObjectName("SectionTitle")
+        self._i18n_bindings.append((cash_hdr, "lbl_cash_valuation"))
         cash_hdr_row.addWidget(cash_hdr)
         cash_hdr_row.addStretch(1)
         self.btn_cash_menu = QPushButton("📊 All Prices & Deal Audit (EGP / $)")
         self.btn_cash_menu.setObjectName("CashMenuBtn")
         self.btn_cash_menu.clicked.connect(self._open_cash_price_menu)
+        self._i18n_bindings.append((self.btn_cash_menu, "btn_all_prices"))
         cash_hdr_row.addWidget(self.btn_cash_menu)
         cash_lay.addLayout(cash_hdr_row)
 
         cash_inputs = QHBoxLayout()
-        cash_inputs.addWidget(QLabel("Kitsune Price:"))
+        lbl_kit = QLabel("Kitsune Price:")
+        self._i18n_bindings.append((lbl_kit, "lbl_kitsune_price"))
+        cash_inputs.addWidget(lbl_kit)
         self.spin_kit_egp = QDoubleSpinBox()
         self.spin_kit_egp.setRange(1.0, 100_000.0)
         self.spin_kit_egp.setDecimals(1)
@@ -1261,9 +1287,11 @@ class AccountControlMenu(QWidget):
 
         cash_inputs.addSpacing(8)
         self.chk_show_cash = QCheckBox("Show EGP/$ on Overlay")
+        self._i18n_bindings.append((self.chk_show_cash, "chk_show_cash"))
         self.chk_show_cash.toggled.connect(self._on_cash_settings_changed)
         cash_inputs.addWidget(self.chk_show_cash)
         self.chk_goal_hud = QCheckBox("Goal Step HUD")
+        self._i18n_bindings.append((self.chk_goal_hud, "chk_goal_hud"))
         self.chk_goal_hud.setToolTip("Show active Goal Step summary in the top overlay HUD")
         self.chk_goal_hud.toggled.connect(self._on_toggle_config_flags)
         cash_inputs.addWidget(self.chk_goal_hud)
@@ -1284,6 +1312,7 @@ class AccountControlMenu(QWidget):
 
         opt_hdr = QLabel("🎛 Overlay Options & Clickable Controls")
         opt_hdr.setObjectName("SectionTitle")
+        self._i18n_bindings.append((opt_hdr, "lbl_overlay_options"))
         opt_lay.addWidget(opt_hdr)
 
         # Toggle switches aligned in a clean 4x2 grid (saved directly to config.json)
@@ -1298,6 +1327,16 @@ class AccountControlMenu(QWidget):
         self.chk_trace = QCheckBox("Trace Log")
         self.chk_debug_console = QCheckBox("Debug Console (on restart)")
         self.chk_open_on_start = QCheckBox("Open Menu on Start")
+        self._i18n_bindings.extend([
+            (self.chk_autopilot, "chk_autopilot"),
+            (self.chk_smart_audio, "chk_audio"),
+            (self.chk_dataset, "chk_dataset"),
+            (self.chk_menu_hotkey, "chk_alt_a"),
+            (self.chk_chat_mode, "chk_chat"),
+            (self.chk_trace, "chk_trace"),
+            (self.chk_debug_console, "chk_debug_console"),
+            (self.chk_open_on_start, "chk_open_start"),
+        ])
         all_cbs = (
             self.chk_autopilot,
             self.chk_smart_audio,
@@ -1312,7 +1351,9 @@ class AccountControlMenu(QWidget):
             cb.toggled.connect(self._on_toggle_config_flags)
             toggles_grid.addWidget(cb, idx // 4, idx % 4)
         toggles_r3 = QHBoxLayout()
-        toggles_r3.addWidget(QLabel("🔤 Menu text size:"))
+        lbl_mfont = QLabel("🔤 Menu text size:")
+        self._i18n_bindings.append((lbl_mfont, "lbl_menu_font"))
+        toggles_r3.addWidget(lbl_mfont)
         self.spin_menu_font_pct = QSpinBox()
         self.spin_menu_font_pct.setRange(75, 150)
         self.spin_menu_font_pct.setSingleStep(5)
@@ -1321,7 +1362,9 @@ class AccountControlMenu(QWidget):
         self.spin_menu_font_pct.valueChanged.connect(self._on_menu_font_scale_changed)
         toggles_r3.addWidget(self.spin_menu_font_pct)
         toggles_r3.addSpacing(14)
-        toggles_r3.addWidget(QLabel("🎮 In-game overlay text:"))
+        lbl_ofont = QLabel("🎮 In-game overlay text:")
+        self._i18n_bindings.append((lbl_ofont, "lbl_overlay_font"))
+        toggles_r3.addWidget(lbl_ofont)
         self.spin_overlay_font_pct = QSpinBox()
         self.spin_overlay_font_pct.setRange(75, 150)
         self.spin_overlay_font_pct.setSingleStep(5)
@@ -1561,6 +1604,36 @@ class AccountControlMenu(QWidget):
                 pass
         self._refresh_debug_panel()
         self.status_lbl.setText(f"✓ Cleared {cleared} log file(s) — showing only new events now.")
+
+    def _on_language_changed(self) -> None:
+        code = normalize_lang(self.lang_combo.currentData())
+        self._apply_ui_language(code, save=True)
+
+    def _apply_ui_language(self, lang: str, save: bool = False) -> None:
+        code = normalize_lang(lang)
+        self._ui_lang = code
+        self.setWindowTitle(tr(code, "window_title"))
+        for widget, key in self._i18n_bindings:
+            try:
+                widget.setText(tr(code, key))
+            except Exception:
+                pass
+        if hasattr(self, "ai_cmd_edit"):
+            self.ai_cmd_edit.setPlaceholderText(tr(code, "nl_placeholder"))
+        if hasattr(self, "market_search"):
+            self.market_search.setPlaceholderText(tr(code, "market_search_ph"))
+        if hasattr(self, "main_tabs"):
+            tab_keys = ("tab_accounts", "tab_strategy", "tab_market", "tab_hotkeys", "tab_hunter")
+            for idx, tkey in enumerate(tab_keys):
+                if idx < self.main_tabs.count():
+                    self.main_tabs.setTabText(idx, tr(code, tkey))
+        if save:
+            update_config_values(self.cfg_path, {"ui_language": code})
+            if callable(self.actions.get("reload_config")):
+                self.actions["reload_config"]()
+            self.status_lbl.setText(
+                f"✓ Language switched to {'العربية' if code == 'ar' else 'English'}."
+            )
 
     def _build_strategy_tab(self) -> None:
         """Build Tab 2: Strategy & Behavior configuration (Global or Per-Account)."""
