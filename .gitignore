@@ -1,0 +1,39 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Private runtime data, sessions, bags, datasets & ML artifacts
+cache/
+logs/
+debug_frames/
+screenshots/
+config.json
+trace.log
+overlay_events.jsonl
+
+# Local review bundles, exports, images & backups
+gemini_review_txt/
+*.zip
+*.png
+*.jpg
+*.bak
+*.bak_*
+New Text Document.txt
+
+# One-off local helper/debug scripts
+clean_main.py
+fix_main.py
+fix_newline.py
+insert_tray.py
+remove_duplicate.py
+reposition_tray.py
+test_screenshot.py
+
+# OS / IDE clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,58 @@
+# دليل الملفات والوحدات
+
+## ملفات الجذر
+
+| الملف | الدور |
+|---|---|
+| [main.py](../main.py) | نقطة الدخول ومجمّع الخدمات: حلقة الالتقاط، تحديث حالة الواجهة، تنسيق تحليل التداول، أحداث الاختصارات والإغلاق. |
+| [live_runner.py](../live_runner.py) | مشرف التشغيل: يراقب `main.py` و`bfv/*.py`، يتحقق من الترجمة، ثم يعيد تشغيل التطبيق عند التعديل أو التعطل ضمن حد محاولات. |
+| [doctor.py](../doctor.py) | فحوصات الإعدادات والكاش والنماذج والسجلات، مع اختبارات دخان لمنطق التداول والبحث. `--fix` يحذف ذاكرة بطاقات تالفة ويدوّر سجلًا كبيرًا. |
+| [train_ml.py](../train_ml.py) | جمع عينات من الصور الاختيارية/المجلد الافتراضي وتدريب مصنف الفاكهة والكمية وخانات التداول. |
+| [test_screenshot.py](../test_screenshot.py) | أداة تشخيص يدوية لالتقاط/فحص لقطة شاشة؛ ليست مجموعة اختبارات آلية عامة. |
+| [config.json](../config.json) | إعدادات التشغيل الحالية. بعض القيم قد تختلف عن القيم الافتراضية داخل `bfv/config.py`. |
+| [requirements.txt](../requirements.txt) | الاعتماديات الخارجية. |
+| `run.bat`, `doctor.bat`, `menu.bat`, `train_ml.bat` | أغلفة تشغيل Windows للأدوات أعلاه. |
+| `bfv-ai.ps1` | مساعد محادثة اختياري يرسل السياق المحلي إلى Ollama على `127.0.0.1:11434`؛ ليس مطلوبًا لتشغيل الـOverlay. |
+
+## حزمة `bfv/`
+
+| الوحدة | المسؤولية |
+|---|---|
+| `accounts.py` | ربط عملية Roblox بمعرّف حسابها من سجلات Roblox وإدارة ملفات تعريف الحساب. |
+| `account_menu.py` | واجهة الحسابات والتحكم، تشغيل متصفح/حساب، وتبديل بعض الإعدادات. |
+| `advisor.py` | تقييم التداول (القيمة، فارق الربح، قيود Beli)، تتبع المخزون، توليد عروض وخطط ترقية. |
+| `auto_trainer.py` | مراقبة العينات الجديدة وتشغيل إعادة التدريب في الخلفية وإعادة تحميل النماذج. |
+| `behavior_ai.py` | حفظ ملخصات تعلّم سلوك التداول، مثل استجابة الخصم وتفضيلات اختيار العروض. |
+| `capture.py` | اكتشاف نافذة Roblox والتقاط الإطار عبر DXCam/MSS. |
+| `config.py` | القيم الافتراضية، قراءة/تطبيع الإعدادات، وتحويل جدول تحديث الأسعار إلى مدة. |
+| `detector.py` | اكتشاف بطاقات الفاكهة وخانات التداول وقراءة OCR، دمج النتائج والمطابقة مع الكتالوج. |
+| `diagnostics.py` | مراقبة الصحة والاستثناءات وإحصاءات الإطارات وحفظ حالة الصحة. |
+| `economy.py` | مخزن الاقتصاد المعزول لكل حساب (`economy_<uid>.json`: تجاوزات الإعدادات، أهداف الشراء/البيع، أساس التكلفة، وملخص المقاييس الأربعة). |
+| `logic_auditor.py` | حارس حي ينقّي اقتراحات التداول من مخالفات الربح/السعة/`Beli` ويسجّل الحالات الشاذة للتشخيص. |
+| `market_intel.py` | لقطات الأسعار المجمّعة (`price_history.json`)، حساب فروق الأسعار، تقديرات رادار السوق الاسترشادية (`Estimate`)، أثر المحفظة، وفاحص الصفقات الافتراضية (`What-If`). |
+| `ml_model.py` | استخراج السمات، توليد/زيادة بيانات التدريب، ومصنفات الفاكهة والكمية والخانات. |
+| `models.py` | نماذج البيانات المشتركة والتحويلات بين القيمة الرقمية والنصية. |
+| `overlay.py` | نافذة HUD الشفافة، الرسم، الاختصارات، وعرض الاقتراحات والتنبيهات. |
+| `overlay_recorder.py` | تسجيل أحداث الواجهة ولقطات تصحيح التخطيط. |
+| `sandbox_browser.py` | متصفح `QtWebEngine` داخلي معزول لكل جلسة لاعتراض بروتوكول `roblox-player:` (الوضع الافتراضي لفتح الحسابات من قائمة `account_menu.py`، وليس نقطة تشغيل الـOverlay). |
+| `scraper.py` | جلب كتالوج الأسعار والصور من `bloxfruitsvalues.com`، قراءة الكاش وتحديثه. |
+| `search_helper.py` | اختيار نصوص بحث مناسبة داخل اللعبة وإدارة قائمة ملء عناصر العرض. |
+| `smart_audio.py` | إشارات صوتية خفيفة للحالات المحددة في المنطق. |
+| `trade_awareness.py` | محرك الوعي السياقي والإدراك اللحظي (`TradeAwarenessEngine` / `AwarenessSnapshot`) بأربع طبقات (< 1ms/frame محلياً): المرحلة، نية المستخدم، إشارات الخصم، والثقة الذاتية. |
+| `trade_hunter.py` | صائد صفقات الفوز من الشنطة (`AITradeHunter`)، فاحص إعلانات `/trades` واللصق السريع، وحلقة التعلّم الذاتي (`AIHunterWeightsStore`) + مدرب Ollama المحلي المنقّح. |
+| `trade_flight_recorder.py` | حفظ أحداث جلسة التداول وبعض الإطارات المفتاحية والتقرير المجمع للتعلّم والتحليل. |
+| `trade_ledger.py` | سجل التداول، حد الاستخدام، حارس تبدّل العرض، وتتبع تأكيد إتمام التداول. |
+
+## أين تبدأ حسب نوع التغيير؟
+
+- تعديل شكل/محتوى الـHUD: `bfv/overlay.py` ثم `OverlayState` وتحديثه في `main.py`.
+- تعديل التعرّف أو استقراره: `bfv/detector.py` و`bfv/ml_model.py`، ثم تنسيق النتائج في `main.py`.
+- تعديل قواعد الربح والاقتراحات: `bfv/advisor.py`؛ راجع قيود Beli والسعة في تقييمات التداول.
+- تعديل إدخال البحث أو قائمة الفاكهة: `bfv/search_helper.py` مع أحداث F1 وAlt في `bfv/overlay.py` و`main.py`.
+- تعديل حفظ سجل/جلسة: `bfv/trade_ledger.py` أو `bfv/trade_flight_recorder.py`، وانتبه لبيانات الحساب والصور.
+- تعديل الإعدادات: `bfv/config.py` و`config.json`، ثم مسار إعادة التحميل في `main.py`.
+
+
+## Verified data contracts (Patch 1-2.1)
+
+`FruitItem.valuation_status` distinguishes priced, offer-only (O/C or C/C), and unpriced catalog entries. `Skins` participate in special-item/perm semantics. `TradeLedger` schema v2 carries `trade_id`, mode, catalog timestamp, and item-level price snapshots while retaining legacy record support. `price_history.jsonl` is append-only market history. PID ambiguity is represented as `pid_unresolved`, and the Treasure HUD labels viewport totals `VISIBLE` separately from saved account totals `BAG`.

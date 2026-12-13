@@ -1,0 +1,16 @@
+# User data, credentials, generated captures, and runtime artifacts
+cache/
+logs/
+debug_frames/
+screenshots/
+.venv/
+__pycache__/
+*.log
+*.jsonl
+*.npz
+*.sqlite
+*.sqlite3
+*.db
+.env
+.env.*
+preview_result.png
