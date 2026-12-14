@@ -48,7 +48,7 @@ from .advisor import InventoryTracker, TradeAdvisor
 from .behavior_ai import TradeBehaviorAI
 from .i18n import normalize_lang, tr
 from .trade_hunter import AITradeHunter, ask_local_ai_coach_ollama
-from .web_sync import DEFAULT_WEB_PAGE_URL, WebSyncClient
+from .web_sync import APP_VERSION, DEFAULT_WEB_PAGE_URL, WebSyncClient
 from .config import (
     DEFAULT_HOTKEYS,
     HOTKEY_ACTIONS,
@@ -1459,11 +1459,22 @@ class AccountControlMenu(QWidget):
         self.btn_sync_web_bag.clicked.connect(self._on_sync_web_bag)
         hub_row.addWidget(self.btn_sync_web_bag)
 
+        self.btn_gmail_connect = QPushButton(tr(self._ui_lang, "btn_gmail_login"))
+        self.btn_gmail_connect.setObjectName("AddBtn")
+        self._i18n_bindings.append((self.btn_gmail_connect, "btn_gmail_login"))
+        self.btn_gmail_connect.clicked.connect(self._on_connect_gmail_hub)
+        hub_row.addWidget(self.btn_gmail_connect)
+
         btn_open_hub = QPushButton(tr(self._ui_lang, "btn_open_hub"))
         self._i18n_bindings.append((btn_open_hub, "btn_open_hub"))
         btn_open_hub.clicked.connect(self._on_open_web_hub)
         hub_row.addWidget(btn_open_hub)
         hub_lay.addLayout(hub_row)
+
+        self.lbl_web_hub_status = QLabel("")
+        self.lbl_web_hub_status.setObjectName("Muted")
+        hub_lay.addWidget(self.lbl_web_hub_status)
+        self._refresh_web_hub_status_label()
         home_lay.addWidget(hub_card)
 
         self.main_tabs.addTab(home_scroll, "🏠 Accounts & Controls")
@@ -1715,9 +1726,45 @@ class AccountControlMenu(QWidget):
 
         _threading.Thread(target=_worker, daemon=True).start()
 
+    def _refresh_web_hub_status_label(self) -> None:
+        if not hasattr(self, "lbl_web_hub_status"):
+            return
+        st = self.web_sync.load_state()
+        em = str(st.get("email_normalized") or "").strip()
+        dev = str(st.get("device_code") or "").strip()
+        w_egp = float(st.get("wallet_egp") or 0)
+        w_usdt = float(st.get("wallet_usdt") or 0)
+        d_cnt = int(st.get("devices_count") or 0)
+        rel = st.get("latest_release") or {}
+        rel_v = str(rel.get("version") or APP_VERSION)
+        if em or dev:
+            upd = f" • ⬆ Update v{rel_v}" if rel_v and rel_v != APP_VERSION else f" • v{APP_VERSION}"
+            self.lbl_web_hub_status.setText(
+                f"Gmail: {em or 'Connected'} • Device: {dev or 'PC'} • Wallet: {w_egp:.1f} EGP (${w_usdt:.2f}) • Devices: {d_cnt}{upd}"
+            )
+        else:
+            self.lbl_web_hub_status.setText(f"BFV v{APP_VERSION} • Click 'Sign in with Gmail' to link this PC & sync your bag.")
+
+    def _on_connect_gmail_hub(self) -> None:
+        self.btn_gmail_connect.setEnabled(False)
+        self.status_lbl.setText("🔐 Opening BFV Hub in browser for Google/Gmail sign-in...")
+
+        def _done(ok: bool, msg: str) -> None:
+            self._web_sync_done.emit(ok, msg)
+
+        self.web_sync.connect_via_gmail_browser(_done)
+
     def _on_web_sync_finished(self, ok: bool, msg: str) -> None:
         self.btn_sync_web_bag.setEnabled(True)
+        if hasattr(self, "btn_gmail_connect"):
+            self.btn_gmail_connect.setEnabled(True)
+        tok = self.web_sync.load_token()
+        if tok and hasattr(self, "web_token_edit") and self.web_token_edit.text().strip() != tok:
+            self.web_token_edit.setText(tok)
+        self._refresh_web_hub_status_label()
         self.status_lbl.setText(msg)
+        if ok and "Connected Gmail" in msg:
+            self._on_sync_web_bag()
 
     def _build_strategy_tab(self) -> None:
         """Build Tab 2: Strategy & Behavior configuration (Global or Per-Account)."""

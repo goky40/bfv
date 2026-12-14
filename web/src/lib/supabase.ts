@@ -43,6 +43,33 @@ export async function getBrowserSoftSignal(): Promise<string> {
     .join("");
 }
 
+export function detectPlatformMeta(): { device_label: string; platform_kind: "pc" | "mobile" } {
+  const ua = navigator.userAgent || "";
+  const isMob = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  const os = /Windows/i.test(ua)
+    ? "Windows"
+    : /Android/i.test(ua)
+    ? "Android"
+    : /iPhone|iPad/i.test(ua)
+    ? "iOS"
+    : /Mac/i.test(ua)
+    ? "Mac"
+    : "Linux";
+  const br = /Edg\//i.test(ua)
+    ? "Edge"
+    : /Chrome\//i.test(ua)
+    ? "Chrome"
+    : /Firefox\//i.test(ua)
+    ? "Firefox"
+    : /Safari\//i.test(ua)
+    ? "Safari"
+    : "Browser";
+  return {
+    device_label: `${os} • ${br}`,
+    platform_kind: isMob ? "mobile" : "pc",
+  };
+}
+
 export async function callHubApi<T = Record<string, unknown>>(
   action: string,
   payload: Record<string, unknown> = {},

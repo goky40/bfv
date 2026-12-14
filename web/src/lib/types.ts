@@ -43,9 +43,40 @@ export interface ProfileRow {
   desktop_verified: boolean;
   trust_score: number;
   report_count: number;
+  wallet_egp: number;
+  wallet_usdt: number;
   is_banned: boolean;
   ban_reason: string;
   updated_at?: string;
+}
+
+export interface DeviceEntry {
+  id: number;
+  device_code: string;
+  device_label: string;
+  platform_kind: "pc" | "mobile" | "desktop_app";
+  signal_type: "desktop_hmac" | "web_fp";
+  is_trusted: boolean;
+  last_seen_at: string;
+}
+
+export interface AppReleaseRow {
+  id: number;
+  version: string;
+  min_required_version: string;
+  download_url: string;
+  changelog: string;
+  is_latest: boolean;
+  published_at: string;
+}
+
+export interface WalletTxRow {
+  id: number;
+  user_id: string;
+  delta_egp: number;
+  delta_usdt: number;
+  note: string;
+  created_at: string;
 }
 
 export interface BagSnapshotRow {

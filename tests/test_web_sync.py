@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from bfv.web_sync import WebSyncClient, compute_machine_signature
+from bfv.web_sync import APP_VERSION, WebSyncClient, compute_machine_signature, get_desktop_device_label
 
 
 class TestWebSync(unittest.TestCase):

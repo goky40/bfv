@@ -66,6 +66,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     adminCourtTitle: "⚖️ Admin Ban Court (Multi-Factor Device + Gmail + Roblox Propagation)",
     banAllBtn: "🔨 Ban Account + Gmail + All Devices + Roblox ID",
     needLoginMsg: "Sign in with Google above to post offers, sync your bag, chat, or submit reports.",
+    onlineLabel: "Online",
+    downloadAppBtn: "⬇️ Download Desktop App",
+    walletLabel: "Wallet:",
+    devicesTitle: "📱 Your Gmail & Registered Devices (VPN-Resistant ID)",
+    adminWalletTitle: "💳 Admin Wallet Manager (Adjust User Balance)",
+    applyWalletBtn: "Update User Balance",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -132,6 +138,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     adminCourtTitle: "⚖️ محكمة الإدارة (حظر متسلسل: الحساب + الجيميل + الأجهزة + روبلوكس)",
     banAllBtn: "🔨 حظر الحساب + Gmail + كل الأجهزة + Roblox ID",
     needLoginMsg: "سجّل الدخول بحساب Google بالأعلى لنشر العروض ومزامنة شنطتك أو المشاركة في الشات والبلاغات.",
+    onlineLabel: "متصل الآن",
+    downloadAppBtn: "⬇️ تحميل نسخة البرنامج",
+    walletLabel: "الرصيد:",
+    devicesTitle: "📱 حساب Gmail والأجهزة المسجلة (معرّف ثابت حتى مع VPN)",
+    adminWalletTitle: "💳 إدارة الأرصدة (للأدمن فقط — شحن/تعديل رصيد أي عضو)",
+    applyWalletBtn: "تحديث رصيد العضو",
   },
 };
 

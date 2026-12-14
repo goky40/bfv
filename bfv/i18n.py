@@ -76,6 +76,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "btn_save_token": "💾 Save Token",
         "btn_sync_bag": "☁️ Sync Bag to Hub",
         "btn_open_hub": "🌐 Open Website",
+        "btn_gmail_login": "🔐 Sign in with Gmail",
     },
     "ar": {
         "window_title": "BFV — مدير الحسابات وقائمة التحكم",
@@ -143,6 +144,7 @@ _STRINGS: dict[str, dict[str, str]] = {
         "btn_save_token": "💾 حفظ التوكن",
         "btn_sync_bag": "☁️ مزامنة الشنطة للموقع",
         "btn_open_hub": "🌐 فتح الموقع",
+        "btn_gmail_login": "🔐 دخول بحساب Gmail",
     },
 }
 

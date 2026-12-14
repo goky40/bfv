@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import {
+  AppReleaseRow,
   BagEntry,
   BagSnapshotRow,
   CatalogItem,
   ChatMessageRow,
+  DeviceEntry,
   Lang,
   MarketListingRow,
   ProfileRow,
@@ -21,9 +23,25 @@ import {
   trendColorClass,
 } from "./lib/bfvMath";
 import { t } from "./lib/i18n";
-import { callHubApi, getBrowserSoftSignal, supabase } from "./lib/supabase";
+import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
 
 type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety";
+
+function FruitIcon({ slug, name, size = 24 }: { slug: string; name?: string; size?: number }) {
+  return (
+    <img
+      src={`./icons/${slug}.png`}
+      alt={name || slug}
+      width={size}
+      height={size}
+      loading="lazy"
+      style={{ borderRadius: 5, objectFit: "cover", verticalAlign: "middle", flexShrink: 0 }}
+      onError={(e) => {
+        (e.currentTarget as HTMLImageElement).style.display = "none";
+      }}
+    />
+  );
+}
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("en");
@@ -33,6 +51,17 @@ export default function App() {
   const [myProfile, setMyProfile] = useState<ProfileRow | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [banState, setBanState] = useState<{ banned: boolean; reason: string }>({ banned: false, reason: "" });
+  const [onlineCount, setOnlineCount] = useState<number>(1);
+  const [deviceCode, setDeviceCode] = useState<string>("");
+  const [emailNormalized, setEmailNormalized] = useState<string>("");
+  const [myDevices, setMyDevices] = useState<DeviceEntry[]>([]);
+  const [latestRelease, setLatestRelease] = useState<AppReleaseRow | null>(null);
+
+  // Admin Wallet State
+  const [walletTargetUid, setWalletTargetUid] = useState<string>("");
+  const [walletDeltaEgp, setWalletDeltaEgp] = useState<string>("0");
+  const [walletDeltaUsdt, setWalletDeltaUsdt] = useState<string>("0");
+  const [walletNote, setWalletNote] = useState<string>("");
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [profiles, setProfiles] = useState<Record<string, ProfileRow>>({});
@@ -121,14 +150,17 @@ export default function App() {
   }, [bags]);
 
   async function loadPublicData(activeSession: Session | null = session) {
-    const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }] =
+    const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }, { data: relRows }] =
       await Promise.all([
         supabase.from("catalog_items").select("*").order("physical_value", { ascending: false }),
         supabase.from("profiles").select("*").order("trust_score", { ascending: false }),
         supabase.from("bag_snapshots").select("*").order("synced_at", { ascending: false }),
         supabase.from("market_listings").select("*").eq("status", "active").order("created_at", { ascending: false }),
         supabase.from("scammer_blacklist").select("*").order("banned_at", { ascending: false }),
+        supabase.from("app_releases").select("*").eq("is_latest", true).limit(1),
       ]);
+
+    if (relRows?.[0]) setLatestRelease(relRows[0] as AppReleaseRow);
 
     if (catRows) setCatalog(catRows as CatalogItem[]);
     if (profRows) {
@@ -166,25 +198,64 @@ export default function App() {
     if (!sess) {
       setMyProfile(null);
       setIsAdmin(false);
+      setDeviceCode("");
+      setEmailNormalized("");
+      setMyDevices([]);
       setBanState({ banned: false, reason: "" });
       return;
     }
     try {
       const fp = await getBrowserSoftSignal();
+      const meta = detectPlatformMeta();
       const res = await callHubApi<{
         allowed: boolean;
         banned: boolean;
         ban_reason: string;
         is_admin: boolean;
+        device_code?: string;
+        email_normalized?: string;
+        devices?: DeviceEntry[];
         profile: ProfileRow | null;
-      }>("check_session", { web_fp: fp }, sess);
+      }>("check_session", { web_fp: fp, device_label: meta.device_label, platform_kind: meta.platform_kind }, sess);
       setIsAdmin(Boolean(res.is_admin));
+      setDeviceCode(String(res.device_code || ""));
+      setEmailNormalized(String(res.email_normalized || sess.user.email || ""));
+      setMyDevices(Array.isArray(res.devices) ? res.devices : []);
       if (res.banned || !res.allowed) {
         setBanState({ banned: true, reason: res.ban_reason || "Account/device suspended" });
       } else {
         setBanState({ banned: false, reason: "" });
       }
       if (res.profile) setMyProfile(res.profile);
+
+      // If opened from BFV Desktop App (?desktop_port=...), auto-link via local callback
+      const params = new URLSearchParams(window.location.search);
+      const dPort = Number(params.get("desktop_port") || "0");
+      if (dPort >= 1024 && dPort <= 65535 && res.allowed && !res.banned) {
+        try {
+          const tokRes = await callHubApi<{ ok: boolean; sync_token: string }>("generate_sync_token", {}, sess);
+          if (tokRes.sync_token) {
+            setSyncTokenOut(tokRes.sync_token);
+            await fetch(`http://127.0.0.1:${dPort}/callback`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sync_token: tokRes.sync_token,
+                email: String(res.email_normalized || sess.user.email || ""),
+                device_code: String(res.device_code || ""),
+              }),
+            });
+            setStatusNotice(
+              lang === "ar"
+                ? "✓ تم ربط برنامج الويندوز بحساب Gmail الخاص بك تلقائياً!"
+                : "✓ Linked BFV Windows App to your Gmail automatically!"
+            );
+            window.history.replaceState({}, "", window.location.pathname);
+          }
+        } catch {
+          setActiveTab("bags");
+        }
+      }
     } catch {
       // Fallback: check profile directly via RLS
     }
@@ -237,6 +308,27 @@ export default function App() {
       supabase.removeChannel(ch);
     };
   }, [session]);
+
+  useEffect(() => {
+    const presenceKey = session?.user?.id || `guest_${Math.random().toString(36).slice(2, 8)}`;
+    const pch = supabase.channel("bfv-online-presence", {
+      config: { presence: { key: presenceKey } },
+    });
+    pch
+      .on("presence", { event: "sync" }, () => {
+        const state = pch.presenceState();
+        const cnt = Object.keys(state).length;
+        setOnlineCount(Math.max(1, cnt));
+      })
+      .subscribe(async (status) => {
+        if (status === "SUBSCRIBED") {
+          await pch.track({ online_at: new Date().toISOString() });
+        }
+      });
+    return () => {
+      supabase.removeChannel(pch);
+    };
+  }, [session?.user?.id]);
 
   async function handleGoogleLogin() {
     setStatusNotice("");
@@ -559,6 +651,52 @@ export default function App() {
     }
   }
 
+  async function handleRenameDevice(dev: DeviceEntry) {
+    if (!session) return;
+    const nextName = window.prompt("Device name (e.g. Home PC / Phone):", dev.device_label);
+    if (!nextName || !nextName.trim()) return;
+    try {
+      await callHubApi("manage_device", { device_id: dev.id, op: "rename", label: nextName.trim() }, session);
+      await runBanAndSessionCheck(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleRemoveDevice(dev: DeviceEntry) {
+    if (!session) return;
+    try {
+      await callHubApi("manage_device", { device_id: dev.id, op: "remove" }, session);
+      await runBanAndSessionCheck(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleAdminAdjustWallet(e: FormEvent) {
+    e.preventDefault();
+    if (!session || !isAdmin || !walletTargetUid) return;
+    try {
+      const res = await callHubApi<{ ok: boolean; wallet_egp: number; wallet_usdt: number }>(
+        "admin_adjust_wallet",
+        {
+          target_user_id: walletTargetUid,
+          delta_egp: Number(walletDeltaEgp) || 0,
+          delta_usdt: Number(walletDeltaUsdt) || 0,
+          note: walletNote.trim(),
+        },
+        session
+      );
+      setWalletDeltaEgp("0");
+      setWalletDeltaUsdt("0");
+      setWalletNote("");
+      setStatusNotice(`✓ Wallet updated -> ${res.wallet_egp} EGP / $${res.wallet_usdt}`);
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
   return (
     <div className="app-shell" dir={lang === "ar" ? "rtl" : "ltr"}>
       {/* Top Bar */}
@@ -569,6 +707,14 @@ export default function App() {
         </div>
 
         <div className="controls-row">
+          <span className="badge badge-hot">
+            🟢 {t(lang, "onlineLabel")}: {onlineCount}
+          </span>
+          {latestRelease?.download_url && (
+            <a className="btn btn-green" style={{ textDecoration: "none" }} href={latestRelease.download_url} target="_blank" rel="noreferrer">
+              {t(lang, "downloadAppBtn")} v{latestRelease.version}
+            </a>
+          )}
           <label className="muted">
             {t(lang, "kitsuneLabel")}{" "}
             <input
@@ -601,6 +747,10 @@ export default function App() {
               <span className="badge badge-gold">
                 {myProfile?.display_name || "Member"}
                 {myProfile?.desktop_verified ? " ✅" : ""}
+              </span>
+              {deviceCode && <span className="badge badge-neutral">{deviceCode}</span>}
+              <span className="badge badge-hot">
+                💰 {Number(myProfile?.wallet_egp ?? 0).toFixed(1)} EGP | ${Number(myProfile?.wallet_usdt ?? 0).toFixed(2)}
               </span>
               <button className="btn" onClick={handleLogout}>
                 {t(lang, "signOut")}
@@ -690,8 +840,13 @@ export default function App() {
                   return (
                     <tr key={it.slug}>
                       <td>
-                        <strong>{it.name}</strong>
-                        {it.arabic_name && <div className="muted">{it.arabic_name}</div>}
+                        <div className="controls-row" style={{ gap: 8, flexWrap: "nowrap" }}>
+                          <FruitIcon slug={it.slug} name={it.name} size={28} />
+                          <div>
+                            <strong>{it.name}</strong>
+                            {it.arabic_name && <div className="muted">{it.arabic_name}</div>}
+                          </div>
+                        </div>
                       </td>
                       <td>{it.category}</td>
                       <td className="gold">{formatValue(val)}</td>
@@ -778,16 +933,31 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div>
-                      <span className="green">Offering:</span>{" "}
-                      {(l.offering_json ?? []).map((x) => `${x.qty > 1 ? `${x.qty}x ` : ""}${x.name}`).join(" + ") || "—"} (
-                      <span className="gold">{formatValue(l.offering_bfv)}</span>)
+                    <div className="controls-row" style={{ gap: 6, marginBottom: 4 }}>
+                      <span className="green">Offering:</span>
+                      {(l.offering_json ?? []).map((x) => (
+                        <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <FruitIcon slug={x.slug} name={x.name} size={18} />
+                          {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
+                        </span>
+                      ))}
+                      <span className="gold">({formatValue(l.offering_bfv)})</span>
                     </div>
-                    <div>
-                      <span className="amber">Wants:</span>{" "}
-                      {l.listing_type === "cash_sell"
-                        ? `${l.cash_price_egp ?? "—"} EGP ($${l.cash_price_usdt ?? "—"})`
-                        : `${(l.wanting_json ?? []).map((x) => `${x.qty > 1 ? `${x.qty}x ` : ""}${x.name}`).join(" + ") || "Open"} (${formatValue(l.wanting_bfv)})`}
+                    <div className="controls-row" style={{ gap: 6 }}>
+                      <span className="amber">Wants:</span>
+                      {l.listing_type === "cash_sell" ? (
+                        <span>{l.cash_price_egp ?? "—"} EGP (${l.cash_price_usdt ?? "—"})</span>
+                      ) : (
+                        <>
+                          {(l.wanting_json ?? []).map((x) => (
+                            <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <FruitIcon slug={x.slug} name={x.name} size={18} />
+                              {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
+                            </span>
+                          ))}
+                          <span>({formatValue(l.wanting_bfv)})</span>
+                        </>
+                      )}
                     </div>
 
                     <div className="controls-row" style={{ marginTop: 8 }}>
@@ -991,6 +1161,31 @@ export default function App() {
                   </div>
                 )}
               </section>
+
+              <section className="card" style={{ marginBottom: 0 }}>
+                <h3 style={{ marginTop: 0 }} className="gold">
+                  {t(lang, "devicesTitle")}
+                </h3>
+                <div className="muted" style={{ marginBottom: 8 }}>
+                  Gmail: <strong className="gold">{emailNormalized || session.user.email}</strong> • Current Device:{" "}
+                  <span className="badge badge-gold">{deviceCode || "DEV-..."}</span>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {myDevices.map((d) => (
+                    <div key={d.id} className="controls-row" style={{ justifyContent: "space-between", background: "#0b1019", padding: "6px 8px", borderRadius: 6 }}>
+                      <div>
+                        <strong>{d.device_label}</strong> <span className="badge badge-neutral">{d.device_code}</span>{" "}
+                        <span className="badge badge-hot">{d.signal_type === "desktop_hmac" ? "Desktop App" : d.platform_kind.toUpperCase()}</span>
+                      </div>
+                      <div className="controls-row">
+                        <button className="btn" onClick={() => handleRenameDevice(d)}>✏️</button>
+                        <button className="btn btn-danger" onClick={() => handleRemoveDevice(d)}>✕</button>
+                      </div>
+                    </div>
+                  ))}
+                  {myDevices.length === 0 && <div className="muted">Syncing device fingerprint...</div>}
+                </div>
+              </section>
             </div>
           ) : (
             <div className="banner-info">{t(lang, "needLoginMsg")}</div>
@@ -1018,7 +1213,8 @@ export default function App() {
                     </div>
                     <div className="controls-row">
                       {(b.items_json ?? []).slice(0, 12).map((it) => (
-                        <span key={it.slug} className="badge badge-neutral">
+                        <span key={it.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          <FruitIcon slug={it.slug} name={it.name} size={18} />
                           {it.name} ×{it.qty}
                         </span>
                       ))}
@@ -1197,6 +1393,48 @@ export default function App() {
                   </div>
                 );
               })}
+
+              <h3 style={{ marginTop: 18 }} className="gold">
+                {t(lang, "adminWalletTitle")}
+              </h3>
+              <form onSubmit={handleAdminAdjustWallet} className="controls-row">
+                <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
+                  <option value="">Select Member...</option>
+                  {Object.values(profiles).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.display_name} ({Number(p.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(p.wallet_usdt ?? 0).toFixed(2)})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  className="input"
+                  type="number"
+                  step="0.5"
+                  style={{ width: 110 }}
+                  placeholder="+/- EGP"
+                  value={walletDeltaEgp}
+                  onChange={(e) => setWalletDeltaEgp(e.target.value)}
+                />
+                <input
+                  className="input"
+                  type="number"
+                  step="0.5"
+                  style={{ width: 110 }}
+                  placeholder="+/- USDT"
+                  value={walletDeltaUsdt}
+                  onChange={(e) => setWalletDeltaUsdt(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 160 }}
+                  placeholder="Note (e.g. Deposit / Trade Credit)..."
+                  value={walletNote}
+                  onChange={(e) => setWalletNote(e.target.value)}
+                />
+                <button className="btn btn-green" type="submit">
+                  {t(lang, "applyWalletBtn")}
+                </button>
+              </form>
             </section>
           )}
         </>

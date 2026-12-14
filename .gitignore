@@ -11,6 +11,9 @@ web/node_modules/
 web/dist/
 web/.env
 web/.env.local
+dist/
+build/
+*.spec
 
 # Private runtime data, sessions, bags, datasets & ML artifacts
 cache/

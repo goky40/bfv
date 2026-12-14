@@ -46,6 +46,7 @@ from bfv.search_helper import TradeFillQueue, copy_to_clipboard, stock_excluding
 from bfv.smart_audio import SmartAudioCue
 from bfv.trade_awareness import AwarenessSnapshot, TradeAwarenessEngine
 from bfv.trade_hunter import AITradeHunter
+from bfv.web_sync import WebSyncClient
 from bfv.trade_flight_recorder import TradeFlightRecorder
 from bfv.trade_ledger import (
     AntiSwapGuard,
@@ -163,6 +164,8 @@ class LiveOverlayApp:
         self.stabilizer = DetectionStabilizer(grace_frames=4, jitter_px=6)
         self.account_mgr = RobloxAccountManager(self.base_dir)
         self.inventory = InventoryTracker(self.base_dir / "cache" / "my_inventory.json")
+        self.web_sync = WebSyncClient(self.base_dir / "cache")
+        self._last_web_sync_ts: float = 0.0
         self.behavior_ai = TradeBehaviorAI(self.base_dir / "cache" / "trade_behavior_ai.json")
         self.trade_hunter = AITradeHunter(self.base_dir / "cache" / "ai_hunter_weights.json")
         self.awareness = TradeAwarenessEngine()
@@ -552,6 +555,30 @@ class LiveOverlayApp:
             f"APPLIED_ACCOUNT_ECONOMY uid={uid} overrides={bool(overrides)} targets={bool(self._active_economy_targets)}",
             console=True,
         )
+        self._schedule_web_hub_sync()
+
+    def _schedule_web_hub_sync(self) -> None:
+        """If the user linked their Gmail/Hub token, sync sanitized bag + Device ID on startup/switch."""
+        tok = self.web_sync.load_token()
+        if not tok:
+            return
+        now = time.monotonic()
+        if (now - self._last_web_sync_ts) < 15.0:
+            return
+        self._last_web_sync_ts = now
+        stock = self.inventory.snapshot_stock()
+        if not stock:
+            return
+        try:
+            trades_cnt = int(getattr(self.ledger, "total_trades", 0) or 0)
+        except Exception:
+            trades_cnt = 0
+
+        def _bg() -> None:
+            ok, msg = self.web_sync.sync_bag(stock, verified_trades_count=trades_cnt)
+            self.tracer.log(f"WEB_HUB_SYNC ok={ok} {msg}", console=False)
+
+        threading.Thread(target=_bg, daemon=True).start()
 
     def _get_live_goal_step_text(self) -> str:
         """Compute concise cached Goal Step HUD label (empty if disabled or no active goal)."""

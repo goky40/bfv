@@ -1,5 +1,12 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub v2.1 (Online Presence, Fruit Icons, Device ID/Gmail Manager, Admin Wallet, Auto-Sync & EXE Packager) — Done, 2026-12-14 16:45 Africa/Cairo (+02:00)
+
+- **Supabase (`rmwvzgikfcelwdgbvsmg`):** تطبيق `bfv_hub_v2_wallet_devices_releases` (`wallet_egp`/`wallet_usdt` محمية بتريجر، `wallet_transactions`، `app_releases`، `device_code`/`device_label`/`platform_kind` في `user_devices`) + تحديث `hub-api` (v2).
+- **الويب (`web/`):** إضافة `🟢 Online` عبر Realtime Presence، صور الـ 93 فاكهة في `web/public/icons/`، عرض `DEV-XXXXXXXX` والأجهزة المرتبطة بالـ Gmail (`PC / Mobile / Desktop App`) حتى مع VPN، لوحة الأدمن لتعديل الرصيد (`admin_adjust_wallet`)، وربط `?desktop_port=` للتطبيق، مع تشفير JS وتعطيل `sourcemap`.
+- **تطبيق الويندوز (`bfv/web_sync.py`, `bfv/account_menu.py`, `main.py`, `build_exe.bat`):** زر `🔐 Sign in with Gmail` عبر loopback محلي، عرض `Gmail + Device ID + Wallet + Version`، ومزامنة تلقائية للشنطة عند التشغيل/تبديل الحساب، مع سكربت `build_exe.bat` لبناء `BFV-Overlay.exe`.
+- **الفحوصات المنفّذة:** `PY_COMPILE_OK: 30`، `doctor.py: HEALTHY`، `unittest: Ran 68 tests in 0.481s — OK`، وبناء `web/` المشفّر.
+
 ## BFV Hub Web Platform + Supabase Backend + Desktop Bag/Anti-Scam Sync — Done (Built & Verified), 2026-12-14 16:08 Africa/Cairo (+02:00)
 
 - **الحالة:** مكتمل ومُختبر محلياً وعلى Supabase، مع بقاء تفعيل Google OAuth من لوحة تحكم Supabase وتشغيل GitHub Pages من إعدادات المستودع (وتحديث الـ Push).
