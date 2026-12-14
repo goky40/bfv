@@ -125,6 +125,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     msgSeen: "✓✓ Seen",
     msgSent: "✓ Sent",
     dmInputPh: "Write a private message to ",
+    messengerBtn: "Messenger",
+    messengerTitle: "💬 Friends Messenger",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -250,6 +252,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     msgSeen: "✓✓ تمت القراءة",
     msgSent: "✓ تم الإرسال",
     dmInputPh: "اكتب رسالة خاصة إلى ",
+    messengerBtn: "الرسائل",
+    messengerTitle: "💬 ماسنجر الأصدقاء",
   },
 };
 

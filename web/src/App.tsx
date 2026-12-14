@@ -153,9 +153,14 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [toastNotif, setToastNotif] = useState<NotificationRow | null>(null);
   const [onlineUserIds, setOnlineUserIds] = useState<string[]>([]);
-  const chatPanelRef = useRef<HTMLElement | null>(null);
+  const [messengerOpen, setMessengerOpen] = useState(false);
+  const [activeDmUid, setActiveDmUid] = useState<string | null>(null);
+  const [dmMinimized, setDmMinimized] = useState(false);
+  const [dmMessages, setDmMessages] = useState<ChatMessageRow[]>([]);
+  const [dmInput, setDmInput] = useState("");
   const chatBoxRef = useRef<HTMLDivElement | null>(null);
-  const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const dmBoxRef = useRef<HTMLDivElement | null>(null);
+  const dmInputRef = useRef<HTMLInputElement | null>(null);
 
   // Admin Broadcast & Chat Filter State
   const [broadcastTargetUid, setBroadcastTargetUid] = useState<string>("");
@@ -380,30 +385,13 @@ export default function App() {
 
   useEffect(() => {
     loadChatMessages(chatRoom);
-    if (chatRoom.startsWith("dm:") && session?.user?.id) {
-      supabase.rpc("bfv_mark_dm_read", { p_room_key: chatRoom }).then(() => {
-        setNotifications((prev) => prev.map((n) => (n.room_key === chatRoom ? { ...n, is_read: true } : n)));
-      });
-    }
     const ch = supabase
       .channel(`bfv-chat-${chatRoom}`)
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "chat_messages", filter: `room_key=eq.${chatRoom}` },
         (payload) => {
-          const msg = payload.new as ChatMessageRow;
-          setMessages((prev) => [...prev.slice(-79), msg]);
-          if (chatRoom.startsWith("dm:") && session?.user?.id && msg.sender_id !== session.user.id) {
-            supabase.rpc("bfv_mark_dm_read", { p_room_key: chatRoom });
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "chat_messages", filter: `room_key=eq.${chatRoom}` },
-        (payload) => {
-          const updated = payload.new as ChatMessageRow;
-          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+          setMessages((prev) => [...prev.slice(-79), payload.new as ChatMessageRow]);
         }
       )
       .on(
@@ -418,13 +406,76 @@ export default function App() {
     return () => {
       supabase.removeChannel(ch);
     };
-  }, [chatRoom, session?.user?.id]);
+  }, [chatRoom]);
+
+  const activeDmRoomKey = useMemo(
+    () => (session?.user?.id && activeDmUid ? dmRoomKey(session.user.id, activeDmUid) : ""),
+    [session?.user?.id, activeDmUid]
+  );
+
+  useEffect(() => {
+    if (!activeDmRoomKey || !session?.user?.id) {
+      setDmMessages([]);
+      return;
+    }
+    supabase
+      .from("chat_messages")
+      .select("*")
+      .eq("room_key", activeDmRoomKey)
+      .order("created_at", { ascending: true })
+      .limit(80)
+      .then(({ data }) => {
+        if (data) setDmMessages(data as ChatMessageRow[]);
+      });
+    supabase.rpc("bfv_mark_dm_read", { p_room_key: activeDmRoomKey }).then(() => {
+      setNotifications((prev) => prev.map((n) => (n.room_key === activeDmRoomKey ? { ...n, is_read: true } : n)));
+    });
+    const ch = supabase
+      .channel(`bfv-dm-${activeDmRoomKey}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "chat_messages", filter: `room_key=eq.${activeDmRoomKey}` },
+        (payload) => {
+          const msg = payload.new as ChatMessageRow;
+          setDmMessages((prev) => [...prev.filter((m) => m.id !== msg.id).slice(-79), msg]);
+          if (msg.sender_id !== session.user.id) {
+            supabase.rpc("bfv_mark_dm_read", { p_room_key: activeDmRoomKey });
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "chat_messages", filter: `room_key=eq.${activeDmRoomKey}` },
+        (payload) => {
+          const updated = payload.new as ChatMessageRow;
+          setDmMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "chat_messages" },
+        (payload) => {
+          const oldId = (payload.old as { id?: number } | null)?.id;
+          if (oldId) setDmMessages((prev) => prev.filter((m) => m.id !== oldId));
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [activeDmRoomKey, session?.user?.id]);
 
   useEffect(() => {
     if (chatBoxRef.current) {
       chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
     }
   }, [messages.length, chatRoom]);
+
+  useEffect(() => {
+    if (dmBoxRef.current) {
+      dmBoxRef.current.scrollTop = dmBoxRef.current.scrollHeight;
+    }
+  }, [dmMessages.length, activeDmUid, dmMinimized]);
 
   useEffect(() => {
     const ch = supabase
@@ -850,16 +901,57 @@ export default function App() {
   function handleOpenDm(otherUid: string) {
     if (!session?.user) return;
     const rk = dmRoomKey(session.user.id, otherUid);
-    setChatRoom(rk);
-    setActiveTab("chat");
+    setActiveDmUid(otherUid);
+    setDmMinimized(false);
+    setMessengerOpen(false);
     setNotifOpen(false);
     supabase.rpc("bfv_mark_dm_read", { p_room_key: rk }).then(() => {
       setNotifications((prev) => prev.map((n) => (n.room_key === rk ? { ...n, is_read: true } : n)));
     });
     window.setTimeout(() => {
-      chatPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      chatInputRef.current?.focus();
-    }, 80);
+      dmInputRef.current?.focus();
+    }, 60);
+  }
+
+  async function handleSendDm(e: FormEvent) {
+    e.preventDefault();
+    if (!session?.user || banState.banned || !activeDmRoomKey) return;
+    const msg = dmInput.trim();
+    if (!msg) return;
+    const { suspiciousDomains } = checkSuspiciousLinks(msg);
+    if (suspiciousDomains.length > 0) {
+      setStatusNotice(
+        lang === "ar"
+          ? `تم منع رابط خارجي غير موثق (${suspiciousDomains.join(", ")}) لحماية الأعضاء.`
+          : `Blocked unverified external link (${suspiciousDomains.join(", ")}) for member safety.`
+      );
+      return;
+    }
+    const { data, error } = await supabase
+      .from("chat_messages")
+      .insert({
+        room_key: activeDmRoomKey,
+        sender_id: session.user.id,
+        body: msg,
+      })
+      .select("*")
+      .single();
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    if (data) setDmMessages((prev) => [...prev.filter((m) => m.id !== (data as ChatMessageRow).id), data as ChatMessageRow]);
+    setDmInput("");
+  }
+
+  async function handleDeleteDmMessage(msgId: number) {
+    if (!session?.user) return;
+    const { error } = await supabase.from("chat_messages").delete().eq("id", msgId);
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setDmMessages((prev) => prev.filter((m) => m.id !== msgId));
   }
 
   async function handleDeleteChatMessage(msgId: number) {
@@ -922,17 +1014,25 @@ export default function App() {
     [notifications]
   );
 
+  const unreadDmCount = useMemo(
+    () => notifications.filter((n) => !n.is_read && n.kind === "dm").length,
+    [notifications]
+  );
+
   async function handleClickNotification(n: NotificationRow) {
     if (!n.is_read) {
       await supabase.from("notifications").update({ is_read: true }).eq("id", n.id);
       setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
     }
-    if (n.room_key) {
+    if (n.room_key && n.room_key.startsWith("dm:") && session?.user?.id) {
+      const peerId = n.room_key.split(":").slice(1).find((uid) => uid !== session.user.id);
+      if (peerId) handleOpenDm(peerId);
+    } else if (n.room_key) {
       setChatRoom(n.room_key);
       setActiveTab("chat");
       setNotifOpen(false);
     } else if (n.kind === "friend_request") {
-      setActiveTab("chat");
+      setMessengerOpen(true);
       setNotifOpen(false);
     }
   }
@@ -1201,8 +1301,125 @@ export default function App() {
               <div className="notif-wrap">
                 <button
                   type="button"
+                  className={`notif-bell-btn ${unreadDmCount > 0 ? "has-unread" : ""}`}
+                  onClick={() => {
+                    setMessengerOpen((v) => !v);
+                    setNotifOpen(false);
+                  }}
+                  title={t(lang, "messengerTitle")}
+                >
+                  💬 {t(lang, "messengerBtn")}
+                  {unreadDmCount > 0 && <span className="notif-badge">{unreadDmCount}</span>}
+                </button>
+                {messengerOpen && (
+                  <div className="notif-dropdown">
+                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                      <strong className="gold">{t(lang, "messengerTitle")}</strong>
+                      <select
+                        value={myProfile?.dm_policy || "friends"}
+                        onChange={(e) => handleChangeDmPolicy(e.target.value as "everyone" | "friends" | "closed")}
+                        style={{ maxWidth: 170 }}
+                      >
+                        <option value="everyone">{t(lang, "dmPolicyEveryone")}</option>
+                        <option value="friends">{t(lang, "dmPolicyFriends")}</option>
+                        <option value="closed">{t(lang, "dmPolicyClosed")}</option>
+                      </select>
+                    </div>
+                    <input
+                      className="input"
+                      style={{ width: "100%", marginBottom: 8 }}
+                      placeholder={`${t(lang, "membersDirTitle")}...`}
+                      value={friendSearch}
+                      onChange={(e) => setFriendSearch(e.target.value)}
+                    />
+                    {Object.values(profiles)
+                      .filter((p) => {
+                        if (p.id === session.user.id || p.is_banned) return false;
+                        const q = friendSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return p.display_name.toLowerCase().includes(q) || (p.roblox_username || "").toLowerCase().includes(q);
+                      })
+                      .sort((a, b) => {
+                        const fa = getFriendshipWith(a.id);
+                        const fb = getFriendshipWith(b.id);
+                        const score = (f?: FriendshipRow) =>
+                          !f ? 4 : f.status === "pending" && f.addressee_id === session.user.id ? 0 : f.status === "accepted" ? 1 : f.status === "pending" ? 2 : 3;
+                        return score(fa) - score(fb);
+                      })
+                      .slice(0, 20)
+                      .map((p) => {
+                        const fr = getFriendshipWith(p.id);
+                        const isIncoming = fr?.status === "pending" && fr.addressee_id === session.user.id;
+                        const isOutgoing = fr?.status === "pending" && fr.requester_id === session.user.id;
+                        const isFriend = fr?.status === "accepted";
+                        const isOnline = onlineUserIds.includes(p.id);
+                        const canDm = canMessageUser(p);
+                        const unreadFromPeer = notifications.filter(
+                          (n) => n.kind === "dm" && !n.is_read && n.sender_id === p.id
+                        ).length;
+                        return (
+                          <div key={`msg-${p.id}`} className="notif-item" style={{ cursor: "default" }}>
+                            <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                <span className={`status-dot ${isOnline ? "on" : "off"}`} />
+                                <RoleCrown role={p.site_role} lang={lang} />
+                                <strong>{p.display_name}</strong>
+                                {unreadFromPeer > 0 && <span className="notif-badge">{unreadFromPeer}</span>}
+                              </span>
+                              <span className="muted" style={{ fontSize: "0.75rem" }}>
+                                {isOnline ? `🟢 ${t(lang, "onlineNow")}` : `⚫ ${t(lang, "offlineNow")}`}
+                              </span>
+                            </div>
+                            <div className="controls-row" style={{ marginTop: 6, gap: 6 }}>
+                              {isFriend ? (
+                                <>
+                                  <span className="badge badge-hot">{t(lang, "friendAcceptedBadge")}</span>
+                                  <button type="button" className="btn btn-danger" style={{ padding: "3px 8px" }} onClick={() => handleFriendAction(p.id, "remove")}>
+                                    {t(lang, "removeFriendBtn")}
+                                  </button>
+                                </>
+                              ) : isIncoming ? (
+                                <>
+                                  <button type="button" className="btn btn-green" style={{ padding: "3px 8px" }} onClick={() => handleFriendAction(p.id, "accept")}>
+                                    {t(lang, "acceptFriendBtn")}
+                                  </button>
+                                  <button type="button" className="btn btn-danger" style={{ padding: "3px 8px" }} onClick={() => handleFriendAction(p.id, "remove")}>
+                                    {t(lang, "declineFriendBtn")}
+                                  </button>
+                                </>
+                              ) : isOutgoing ? (
+                                <>
+                                  <span className="badge badge-gold">{t(lang, "friendPendingBadge")}</span>
+                                  <button type="button" className="btn btn-danger" style={{ padding: "3px 8px" }} onClick={() => handleFriendAction(p.id, "remove")}>
+                                    {t(lang, "cancelRequestBtn")}
+                                  </button>
+                                </>
+                              ) : (
+                                <button type="button" className="btn btn-primary" style={{ padding: "3px 8px" }} onClick={() => handleFriendAction(p.id, "add")}>
+                                  {t(lang, "addFriendBtn")}
+                                </button>
+                              )}
+                              {canDm && (
+                                <button type="button" className="btn btn-green" style={{ padding: "3px 9px" }} onClick={() => handleOpenDm(p.id)}>
+                                  {t(lang, "dmChatBtn")}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              <div className="notif-wrap">
+                <button
+                  type="button"
                   className={`notif-bell-btn ${unreadNotifCount > 0 || pendingFriendRequests.length > 0 ? "has-unread" : ""}`}
-                  onClick={() => setNotifOpen((v) => !v)}
+                  onClick={() => {
+                    setNotifOpen((v) => !v);
+                    setMessengerOpen(false);
+                  }}
                   title={t(lang, "notifBellTitle")}
                 >
                   🔔 {lang === "ar" ? "الإشعارات" : "Alerts"}
@@ -1897,308 +2114,86 @@ export default function App() {
         </>
       )}
 
-      {/* TAB 4: REALTIME TRADE CHAT + MESSENGER FRIENDS SIDEBAR */}
+      {/* TAB 4: STANDALONE GLOBAL TRADE CHAT */}
       {activeTab === "chat" && (
-        <>
-        <section className="card" ref={(el) => { chatPanelRef.current = el; }}>
-          {(() => {
-            const myId = session?.user?.id || "";
-            const dmPeerId = chatRoom.startsWith("dm:")
-              ? chatRoom.split(":").slice(1).find((uid) => uid !== myId) || ""
-              : "";
-            const dmPeer = dmPeerId ? profiles[dmPeerId] : null;
-            const dmPeerOnline = dmPeerId ? onlineUserIds.includes(dmPeerId) : false;
+        <section className="card">
+          <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }} className="gold">
+              {t(lang, "chatTitle")}
+            </h3>
+            <div className="controls-row">
+              <button className={`btn ${chatRoom === "global" ? "btn-primary" : ""}`} onClick={() => setChatRoom("global")}>
+                {t(lang, "roomGlobal")}
+              </button>
+              {chatRoom !== "global" && <span className="badge badge-gold">Room: {chatRoom}</span>}
+              {canModerate && (
+                <button className="btn btn-danger" onClick={() => handleClearChatRoom(chatRoom)}>
+                  {t(lang, "clearRoomBtn")}
+                </button>
+              )}
+            </div>
+          </div>
 
-            const friendIds = new Set<string>();
-            for (const f of friendships) {
-              if (f.status === "accepted") {
-                friendIds.add(f.requester_id === myId ? f.addressee_id : f.requester_id);
-              }
-            }
-            for (const n of notifications) {
-              if (n.kind === "dm" && n.sender_id && n.sender_id !== myId) {
-                friendIds.add(n.sender_id);
-              }
-            }
-            if (dmPeerId) friendIds.add(dmPeerId);
-            const sidebarPeers = Array.from(friendIds)
-              .map((id) => profiles[id])
-              .filter((p): p is ProfileRow => Boolean(p && !p.is_banned));
-
-            return (
-              <>
-                <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                  <h3 style={{ margin: 0 }} className="gold">
-                    {dmPeer ? (
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        <span className={`status-dot ${dmPeerOnline ? "on" : "off"}`} />
-                        <RoleCrown role={dmPeer.site_role} lang={lang} />
-                        {dmPeer.display_name}
-                        <span className={`badge ${dmPeerOnline ? "badge-hot" : "badge-neutral"}`}>
-                          {dmPeerOnline ? t(lang, "onlineNow") : t(lang, "offlineNow")}
-                        </span>
-                      </span>
-                    ) : (
-                      t(lang, "chatTitle")
-                    )}
-                  </h3>
-                  <div className="controls-row">
-                    {session && (
-                      <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {t(lang, "dmPrivacyLabel")}
-                        <select
-                          value={myProfile?.dm_policy || "friends"}
-                          onChange={(e) => handleChangeDmPolicy(e.target.value as "everyone" | "friends" | "closed")}
-                        >
-                          <option value="everyone">{t(lang, "dmPolicyEveryone")}</option>
-                          <option value="friends">{t(lang, "dmPolicyFriends")}</option>
-                          <option value="closed">{t(lang, "dmPolicyClosed")}</option>
-                        </select>
-                      </label>
-                    )}
-                    <button className={`btn ${chatRoom === "global" ? "btn-primary" : ""}`} onClick={() => setChatRoom("global")}>
-                      {t(lang, "roomGlobal")}
-                    </button>
-                    {canModerate && (
-                      <button className="btn btn-danger" onClick={() => handleClearChatRoom(chatRoom)}>
-                        {t(lang, "clearRoomBtn")}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="messenger-layout">
-                  <aside className="messenger-sidebar">
-                    <div className="muted" style={{ fontWeight: 700, marginBottom: 4 }}>
-                      {t(lang, "conversationsTitle")}
-                    </div>
-                    <button
-                      type="button"
-                      className={`conv-item ${chatRoom === "global" ? "active" : ""}`}
-                      onClick={() => setChatRoom("global")}
-                    >
-                      <span>🌐 {t(lang, "roomGlobal")}</span>
-                    </button>
-
-                    {sidebarPeers.length === 0 && (
-                      <div className="muted" style={{ padding: "6px 4px", fontSize: "0.82rem" }}>
-                        {t(lang, "noFriendsYet")}
-                      </div>
-                    )}
-
-                    {sidebarPeers.map((peer) => {
-                      const rk = myId ? dmRoomKey(myId, peer.id) : "";
-                      const isOnline = onlineUserIds.includes(peer.id);
-                      const unreadFromPeer = notifications.filter(
-                        (n) => n.kind === "dm" && !n.is_read && n.sender_id === peer.id
-                      ).length;
-                      return (
+          <div className="chat-box" ref={chatBoxRef}>
+            {messages.map((m) => {
+              const sender = profiles[m.sender_id];
+              const linkCheck = checkSuspiciousLinks(m.body);
+              const canDel = session?.user?.id === m.sender_id || canModerate;
+              return (
+                <div key={m.id} className="chat-msg">
+                  <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      <RoleCrown role={sender?.site_role} lang={lang} />
+                      <strong>{sender?.display_name || "Member"}</strong>{" "}
+                      {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
+                      {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
+                    </span>
+                    <span className="controls-row" style={{ gap: 6 }}>
+                      <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                      {canDel && (
                         <button
-                          key={peer.id}
                           type="button"
-                          className={`conv-item ${chatRoom === rk ? "active" : ""}`}
-                          onClick={() => handleOpenDm(peer.id)}
+                          className="btn btn-danger"
+                          style={{ padding: "2px 7px", fontSize: "0.75rem" }}
+                          onClick={() => handleDeleteChatMessage(m.id)}
+                          title={t(lang, "deleteMsgBtn")}
                         >
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                            <span className={`status-dot ${isOnline ? "on" : "off"}`} />
-                            <RoleCrown role={peer.site_role} lang={lang} />
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {peer.display_name}
-                            </span>
-                          </span>
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                            <span className="muted" style={{ fontSize: "0.72rem" }}>
-                              {isOnline ? t(lang, "onlineNow") : t(lang, "offlineNow")}
-                            </span>
-                            {unreadFromPeer > 0 && <span className="notif-badge">{unreadFromPeer}</span>}
-                          </span>
+                          {t(lang, "deleteMsgBtn")}
                         </button>
-                      );
-                    })}
-                  </aside>
-
-                  <div>
-                    <div className="chat-box" ref={chatBoxRef}>
-                      {messages.map((m) => {
-                        const sender = profiles[m.sender_id];
-                        const linkCheck = checkSuspiciousLinks(m.body);
-                        const canDel = session?.user?.id === m.sender_id || canModerate;
-                        const isMyDm = chatRoom.startsWith("dm:") && m.sender_id === myId;
-                        return (
-                          <div key={m.id} className="chat-msg">
-                            <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                              <span>
-                                <RoleCrown role={sender?.site_role} lang={lang} />
-                                <strong>{sender?.display_name || "Member"}</strong>{" "}
-                                {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
-                                {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
-                              </span>
-                              <span className="controls-row" style={{ gap: 6 }}>
-                                {isMyDm && (
-                                  <span className={m.read_at ? "green" : "muted"} style={{ fontSize: "0.75rem", fontWeight: 700 }}>
-                                    {m.read_at ? t(lang, "msgSeen") : t(lang, "msgSent")}
-                                  </span>
-                                )}
-                                <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
-                                {canDel && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-danger"
-                                    style={{ padding: "2px 7px", fontSize: "0.75rem" }}
-                                    onClick={() => handleDeleteChatMessage(m.id)}
-                                    title={t(lang, "deleteMsgBtn")}
-                                  >
-                                    {t(lang, "deleteMsgBtn")}
-                                  </button>
-                                )}
-                              </span>
-                            </div>
-                            <div style={{ marginTop: 4 }}>{m.body}</div>
-                            {linkCheck.suspiciousDomains.length > 0 && (
-                              <div className="red" style={{ marginTop: 4, fontSize: "0.82rem" }}>
-                                {t(lang, "phishingWarn")}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {messages.length === 0 && <div className="muted">No messages in this room yet.</div>}
-                    </div>
-
-                    {session && !banState.banned ? (
-                      <form onSubmit={handleSendChat} className="controls-row" style={{ marginTop: 10 }}>
-                        <input
-                          ref={chatInputRef}
-                          className="input"
-                          style={{ flex: 1 }}
-                          placeholder={dmPeer ? `${t(lang, "dmInputPh")}${dmPeer.display_name}...` : t(lang, "chatPh")}
-                          value={chatInput}
-                          onChange={(e) => setChatInput(e.target.value)}
-                        />
-                        <button className="btn btn-primary" type="submit">
-                          {t(lang, "sendBtn")}
-                        </button>
-                      </form>
-                    ) : (
-                      <div className="banner-info" style={{ marginTop: 10 }}>
-                        {t(lang, "needLoginMsg")}
-                      </div>
-                    )}
+                      )}
+                    </span>
                   </div>
+                  <div style={{ marginTop: 4 }}>{m.body}</div>
+                  {linkCheck.suspiciousDomains.length > 0 && (
+                    <div className="red" style={{ marginTop: 4, fontSize: "0.82rem" }}>
+                      {t(lang, "phishingWarn")}
+                    </div>
+                  )}
                 </div>
-              </>
-            );
-          })()}
-        </section>
+              );
+            })}
+            {messages.length === 0 && <div className="muted">No messages in this room yet.</div>}
+          </div>
 
-        {session && !banState.banned && (
-          <section className="card">
-            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }} className="gold">
-                {t(lang, "friendsTitle")}
-              </h3>
+          {session && !banState.banned ? (
+            <form onSubmit={handleSendChat} className="controls-row" style={{ marginTop: 10 }}>
               <input
                 className="input"
-                style={{ minWidth: 220 }}
-                placeholder={`${t(lang, "membersDirTitle")}...`}
-                value={friendSearch}
-                onChange={(e) => setFriendSearch(e.target.value)}
+                style={{ flex: 1 }}
+                placeholder={t(lang, "chatPh")}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
               />
+              <button className="btn btn-primary" type="submit">
+                {t(lang, "sendBtn")}
+              </button>
+            </form>
+          ) : (
+            <div className="banner-info" style={{ marginTop: 10 }}>
+              {t(lang, "needLoginMsg")}
             </div>
-
-            <div className="grid-cards">
-              {Object.values(profiles)
-                .filter((p) => {
-                  if (p.id === session.user.id || p.is_banned) return false;
-                  const q = friendSearch.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    p.display_name.toLowerCase().includes(q) ||
-                    (p.roblox_username || "").toLowerCase().includes(q)
-                  );
-                })
-                .sort((a, b) => {
-                  const fa = getFriendshipWith(a.id);
-                  const fb = getFriendshipWith(b.id);
-                  const score = (f?: FriendshipRow) =>
-                    !f
-                      ? 4
-                      : f.status === "pending" && f.addressee_id === session.user.id
-                      ? 0
-                      : f.status === "accepted"
-                      ? 1
-                      : f.status === "pending"
-                      ? 2
-                      : 3;
-                  return score(fa) - score(fb);
-                })
-                .slice(0, 24)
-                .map((p) => {
-                  const fr = getFriendshipWith(p.id);
-                  const isIncoming = fr?.status === "pending" && fr.addressee_id === session.user.id;
-                  const isOutgoing = fr?.status === "pending" && fr.requester_id === session.user.id;
-                  const isFriend = fr?.status === "accepted";
-                  const canDm = canMessageUser(p);
-                  const polLabel =
-                    p.dm_policy === "everyone"
-                      ? "🌐 Open"
-                      : p.dm_policy === "closed"
-                      ? "🔒 Closed"
-                      : "👥 Friends";
-                  return (
-                    <div key={p.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
-                      <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          <span className={`status-dot ${onlineUserIds.includes(p.id) ? "on" : "off"}`} />
-                          <RoleCrown role={p.site_role} lang={lang} />
-                          <strong>{p.display_name}</strong>
-                        </span>
-                        <span className="badge badge-neutral">
-                          {onlineUserIds.includes(p.id) ? `🟢 ${t(lang, "onlineNow")}` : `⚫ ${t(lang, "offlineNow")}`} • {polLabel}
-                        </span>
-                      </div>
-                      <div className="controls-row" style={{ marginTop: 8 }}>
-                        {isFriend ? (
-                          <>
-                            <span className="badge badge-hot">{t(lang, "friendAcceptedBadge")}</span>
-                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
-                              {t(lang, "removeFriendBtn")}
-                            </button>
-                          </>
-                        ) : isIncoming ? (
-                          <>
-                            <button className="btn btn-green" onClick={() => handleFriendAction(p.id, "accept")}>
-                              {t(lang, "acceptFriendBtn")}
-                            </button>
-                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
-                              {t(lang, "declineFriendBtn")}
-                            </button>
-                          </>
-                        ) : isOutgoing ? (
-                          <>
-                            <span className="badge badge-gold">{t(lang, "friendPendingBadge")}</span>
-                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
-                              {t(lang, "cancelRequestBtn")}
-                            </button>
-                          </>
-                        ) : (
-                          <button className="btn btn-primary" onClick={() => handleFriendAction(p.id, "add")}>
-                            {t(lang, "addFriendBtn")}
-                          </button>
-                        )}
-                        {canDm && (
-                          <button className="btn btn-green" onClick={() => handleOpenDm(p.id)}>
-                            {t(lang, "dmChatBtn")}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-          </section>
-        )}
-        </>
+          )}
+        </section>
       )}
 
       {/* TAB 5: ANTI-SCAM CHECKER, REPORTS & ADMIN BAN COURT */}
@@ -2651,6 +2646,98 @@ export default function App() {
           </section>
         </>
       )}
+
+      {session && activeDmUid && (() => {
+        const peer = profiles[activeDmUid];
+        const isOnline = onlineUserIds.includes(activeDmUid);
+        return (
+          <div className="fb-chat-dock">
+            <div className="fb-chat-header" onClick={() => setDmMinimized((v) => !v)}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span className={`status-dot ${isOnline ? "on" : "off"}`} />
+                <RoleCrown role={peer?.site_role} lang={lang} />
+                <strong>{peer?.display_name || "Friend"}</strong>
+                <span className="muted" style={{ fontSize: "0.75rem" }}>
+                  ({isOnline ? t(lang, "onlineNow") : t(lang, "offlineNow")})
+                </span>
+              </span>
+              <span className="controls-row" style={{ gap: 4 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: "2px 8px" }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDmMinimized((v) => !v);
+                  }}
+                >
+                  {dmMinimized ? "▢" : "—"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ padding: "2px 8px" }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActiveDmUid(null);
+                  }}
+                >
+                  ✕
+                </button>
+              </span>
+            </div>
+            {!dmMinimized && (
+              <>
+                <div className="fb-chat-body" ref={dmBoxRef}>
+                  {dmMessages.map((m) => {
+                    const isMe = m.sender_id === session.user.id;
+                    return (
+                      <div key={`dm-${m.id}`} className={`fb-bubble-row ${isMe ? "me" : "them"}`}>
+                        <div className="fb-bubble">{m.body}</div>
+                        <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2, display: "flex", gap: 6 }}>
+                          <span>{new Date(m.created_at).toLocaleTimeString()}</span>
+                          {isMe && (
+                            <span className={m.read_at ? "green" : "muted"}>
+                              {m.read_at ? t(lang, "msgSeen") : t(lang, "msgSent")}
+                            </span>
+                          )}
+                          {isMe && (
+                            <button
+                              type="button"
+                              style={{ background: "none", border: "none", color: "#ff6b6b", cursor: "pointer", padding: 0, fontSize: "0.72rem" }}
+                              onClick={() => handleDeleteDmMessage(m.id)}
+                            >
+                              🗑️
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {dmMessages.length === 0 && (
+                    <div className="muted" style={{ textAlign: "center", marginTop: 24 }}>
+                      {lang === "ar" ? "ابدأ المحادثة الخاصة الآن..." : "Say hi to start chatting..."}
+                    </div>
+                  )}
+                </div>
+                <form onSubmit={handleSendDm} className="fb-chat-input">
+                  <input
+                    ref={dmInputRef}
+                    className="input"
+                    style={{ flex: 1 }}
+                    placeholder={`${t(lang, "dmInputPh")}${peer?.display_name || ""}...`}
+                    value={dmInput}
+                    onChange={(e) => setDmInput(e.target.value)}
+                  />
+                  <button className="btn btn-primary" type="submit">
+                    {t(lang, "sendBtn")}
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       {toastNotif && (
         <div
