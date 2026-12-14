@@ -1,5 +1,13 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Hotfix — ItemPickerModal Category Reset & 1s App Re-Render Fix — Done, 2026-12-14 19:41 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):** وجود `onClose` داخل dependency array لـ `useEffect` في `ItemPickerModal.tsx` بالتوازي مع تحديث `nowMs` كل ثانية داخل `useStock.ts` في `App.tsx` كان يُعيد تصفير `catFilter` إلى `"ALL"` و`query` إلى `""` كل ثانية أثناء فتح نافذة الاختيار.
+- **الإصلاح:**
+  - `web/src/components/ItemPickerModal.tsx`: حفظ `onClose` في `useRef` وتقييد `useEffect` التصفير بـ `[isOpen]` فقط حتى لا تتصفر الفئة أو البحث أثناء فتح النافذة.
+  - `web/src/hooks/useStock.ts` و`web/src/pages/StockPage.tsx`: نقل مؤقت `nowMs` (1 ثانية) إلى داخل `StockPage.tsx` فقط لمنع إعادة رسم `App.tsx` كل ثانية في باقي الصفحات.
+- **الفحوصات:** إعادة بناء `web/` (`tsc && vite build && node scripts/obfuscate.mjs`) + النشر على `gh-pages`.
+
 ## BFV Trade Hub — Phase 4 (Trades Hub Pro, Make Offer, Bag Verified, Anti-Scam Firewall) — Done, 2026-12-14 19:26 Africa/Cairo (+02:00)
 
 - **الفرع:** مكتمل على `feature/bfv-trade-hub` وجاهز للمراجعة والدمج في `main` والنشر.

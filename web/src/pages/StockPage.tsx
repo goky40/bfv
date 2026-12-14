@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import { FruitIcon } from "../components/FruitIcon";
 import { TabId } from "../hooks/useHashRoute";
+import { computeNextCycleEndMs, formatCountdownHhMmSs } from "../hooks/useStock";
 import { computeCashValuation, formatValue } from "../lib/bfvMath";
 import { t } from "../lib/i18n";
 import {
@@ -19,10 +20,6 @@ interface UseStockController {
   mirageCurrent: StockSnapshotRow | null;
   normalPrevious: StockSnapshotRow | null;
   miragePrevious: StockSnapshotRow | null;
-  normalEndMs: number;
-  mirageEndMs: number;
-  normalCountdown: string;
-  mirageCountdown: string;
   alerts: StockAlertRow[];
   alertsBySlug: Map<string, StockAlertRow>;
   alertBusySlug: string;
@@ -114,6 +111,19 @@ export function StockPage({
   const [newAlertSlug, setNewAlertSlug] = useState("kitsune");
   const [historyFilter, setHistoryFilter] = useState<"all" | "normal" | "mirage">("all");
   const [historyOpen, setHistoryOpen] = useState(true);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const normalEndMs = computeNextCycleEndMs(stock.normalCurrent?.cycle_end, 4, nowMs);
+  const mirageEndMs = computeNextCycleEndMs(stock.mirageCurrent?.cycle_end, 2, nowMs);
+  const normalCountdown = formatCountdownHhMmSs(normalEndMs - nowMs);
+  const mirageCountdown = formatCountdownHhMmSs(mirageEndMs - nowMs);
 
   const normalPrevSet = useMemo(
     () => new Set(stock.normalPrevious?.item_slugs ?? []),
@@ -133,8 +143,8 @@ export function StockPage({
     [stock.mirageCurrent, catalogMap]
   );
 
-  const normalTimes = formatUtcAndLocal(stock.normalEndMs);
-  const mirageTimes = formatUtcAndLocal(stock.mirageEndMs);
+  const normalTimes = formatUtcAndLocal(normalEndMs);
+  const mirageTimes = formatUtcAndLocal(mirageEndMs);
 
   const filteredHistory = useMemo(
     () =>
@@ -331,7 +341,7 @@ export function StockPage({
               </span>
             </div>
             <div className="stock-timer-title">{t(lang, "normalStockTitle")}</div>
-            <div className="stock-countdown">{stock.normalCountdown}</div>
+            <div className="stock-countdown">{normalCountdown}</div>
             <div className="muted" style={{ fontSize: "0.82rem" }}>
               {t(lang, "nextResetLabel")}: <strong>{normalTimes.local}</strong> ({normalTimes.utc})
             </div>
@@ -345,7 +355,7 @@ export function StockPage({
               </span>
             </div>
             <div className="stock-timer-title">{t(lang, "mirageStockTitle")}</div>
-            <div className="stock-countdown">{stock.mirageCountdown}</div>
+            <div className="stock-countdown">{mirageCountdown}</div>
             <div className="muted" style={{ fontSize: "0.82rem" }}>
               {t(lang, "nextResetLabel")}: <strong>{mirageTimes.local}</strong> ({mirageTimes.utc})
             </div>

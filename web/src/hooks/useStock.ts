@@ -3,7 +3,7 @@ import { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { StockAlertRow, StockSnapshotRow } from "../lib/types";
 
-function computeNextCycleEndMs(
+export function computeNextCycleEndMs(
   cycleEndIso: string | null | undefined,
   cycleHours: 4 | 2,
   nowMs: number
@@ -36,7 +36,6 @@ export function useStock(session: Session | null) {
   const [snapshots, setSnapshots] = useState<StockSnapshotRow[]>([]);
   const [alerts, setAlerts] = useState<StockAlertRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [alertBusySlug, setAlertBusySlug] = useState<string>("");
 
   const userId = session?.user?.id ?? null;
@@ -92,13 +91,6 @@ export function useStock(session: Session | null) {
     loadStockAlerts();
   }, [loadStockAlerts]);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
   const normalHistory = useMemo(
     () => snapshots.filter((s) => s.stock_type === "normal"),
     [snapshots]
@@ -128,12 +120,6 @@ export function useStock(session: Session | null) {
   }, [mirageHistory, mirageCurrent]);
 
   const recentHistory = useMemo(() => snapshots.slice(0, 10), [snapshots]);
-
-  const normalEndMs = computeNextCycleEndMs(normalCurrent?.cycle_end, 4, nowMs);
-  const mirageEndMs = computeNextCycleEndMs(mirageCurrent?.cycle_end, 2, nowMs);
-
-  const normalCountdown = formatCountdownHhMmSs(normalEndMs - nowMs);
-  const mirageCountdown = formatCountdownHhMmSs(mirageEndMs - nowMs);
 
   const alertsBySlug = useMemo(() => {
     const m = new Map<string, StockAlertRow>();
@@ -231,10 +217,6 @@ export function useStock(session: Session | null) {
     mirageCurrent,
     normalPrevious,
     miragePrevious,
-    normalEndMs,
-    mirageEndMs,
-    normalCountdown,
-    mirageCountdown,
     alerts,
     alertsBySlug,
     alertBusySlug,

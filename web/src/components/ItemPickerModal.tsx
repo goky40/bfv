@@ -34,6 +34,8 @@ export function ItemPickerModal({
   const [catFilter, setCatFilter] = useState<string>("ALL");
   const [mode, setMode] = useState<"physical" | "perm">(defaultMode);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,7 +47,7 @@ export function ItemPickerModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -53,7 +55,9 @@ export function ItemPickerModal({
       window.clearTimeout(tid);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isOpen, defaultMode, onClose]);
+    // Only reset modal filters when transitioning open state
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
