@@ -1,5 +1,11 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Standalone EXE `v2.2.1` Build & Tag Ready — Done, 2026-12-14 21:24 Africa/Cairo (+02:00)
+
+- **التحديث:** رفع `APP_VERSION` إلى `"2.2.1"` في `bfv/web_sync.py`، وبناء `dist\BFV-Overlay.exe` (`311.5 MB` — يشمل إصلاحات `import sys` في `overlay.py` ومحاذاة العربية RTL ومنع القص الأفقي في `account_menu.py`).
+- **الفحوصات:** `unittest` (`73 tests in 0.355s — OK`) + `dist\BFV-Overlay.exe --smoke-test` (`SMOKE_EXIT=0`) + اختبار إقلاع فعلي (`EXE_BOOT_OK`).
+- **الحالة على GitHub / Supabase:** دفع `main` + الوسم `v2.2.1`؛ بانتظار رفع الملف يدوياً إلى GitHub Release `v2.2.1` ثم تفعيل صف `v2.2.1` في `public.app_releases` (لإبقاء زر التحميل الحي على `v2.2.0` عاملاً بدون 404 حتى يكتمل الرفع).
+
 ## BFV Desktop Menu — Eliminate Horizontal Clipping & Unsupported Emojis (`HSCROLL_MAX == 0`) — Done, 2026-12-14 21:17 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):** في `bfv/account_menu.py`، كان عرض بطاقات `tab_home` و`tab_strategy` يتجاوز عرض النافذة (`998–1264px` مقابل `876px` viewport) بسبب أزرار الشبكة والـ Checkboxes والعناوين الطويلة بدون `wordWrap` أو `QSizePolicy.Policy.Ignored`، مما سبّب شريط تمرير أفقي وقصّاً في الحافة اليسرى عند تفعيل RTL (مثل `افتراضي`، `حفظ التوكن`، `كل الأسعار والحاسبة`)، إضافة إلى ظهور رمز مربع مع رموز `🪜` و`🪟` في خط `Segoe UI`.
