@@ -1,5 +1,12 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub — UX-Safe Anti-Theft Protection (`domainLock` + Runtime Origin Guard) — Done, 2026-12-14 20:30 Africa/Cairo (+02:00)
+
+- **التعديلات:**
+  - `web/scripts/obfuscate.mjs`: تفعيل `domainLock: ["goky40.github.io"]` و`domainLockRedirectUrl: "https://goky40.github.io/bfv/"` و`selfDefending: true` مع إبقاء `debugProtection: false` و`deadCodeInjection: false` و`controlFlowFlattening: false` لتفادي التضخم أو تقطيع متصفحات الموبايل.
+  - `web/src/lib/supabase.ts`: إضافة `isAuthorizedRuntimeOrigin()` لحراسة بيئة التشغيل قبل تهيئة `supabase` أو تمرير `callHubApi` في الإنتاج (`!import.meta.env.DEV`) بحيث لا يتصل إلا من `goky40.github.io` ويعيد التوجيه إلى `https://goky40.github.io/bfv/` مع إبقاء وضع التطوير المحلي `DEV` عاملاً كالمعتاد.
+- **الفحوصات والبناء:** `unittest` (`73 tests OK`) + `web/` `npm run build` (`Obfuscated index-Xj2JbICH.js (2755 KB)` مقارنة بـ `3425 KB` سابقاً) + دفع `main` و`gh-pages`.
+
 ## BFV Hub Hotfix — Stock & FruitIcon Fallback + Placeholder Filter — Done, 2026-12-14 20:24 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):**

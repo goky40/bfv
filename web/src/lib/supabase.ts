@@ -1,18 +1,47 @@
 import { createClient, Session } from "@supabase/supabase-js";
 
+const OFFICIAL_HOST = "goky40.github.io";
+const OFFICIAL_APP_URL = "https://goky40.github.io/bfv/";
 const DEFAULT_SUPABASE_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co";
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_ScaUNbo0WPbOB0kTEWtiQQ_te-pAwsZ";
 
-export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL;
-export const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+export function isAuthorizedRuntimeOrigin(): boolean {
+  if (import.meta.env.DEV) return true;
+  if (typeof window === "undefined") return true;
+  return window.location.hostname.toLowerCase() === OFFICIAL_HOST;
+}
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-  },
-});
+const runtimeAllowed = isAuthorizedRuntimeOrigin();
+if (!runtimeAllowed && typeof window !== "undefined") {
+  try {
+    window.location.replace(OFFICIAL_APP_URL);
+  } catch {
+    window.location.href = OFFICIAL_APP_URL;
+  }
+}
+
+export const SUPABASE_URL = runtimeAllowed
+  ? import.meta.env.VITE_SUPABASE_URL || DEFAULT_SUPABASE_URL
+  : "";
+export const SUPABASE_KEY = runtimeAllowed
+  ? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || DEFAULT_SUPABASE_PUBLISHABLE_KEY
+  : "";
+
+export const supabase = runtimeAllowed
+  ? createClient(SUPABASE_URL, SUPABASE_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    })
+  : createClient("https://unauthorized.invalid", "unauthorized", {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
 
 export async function getBrowserSoftSignal(): Promise<string> {
   const storageKey = "bfv_hub_client_id";
@@ -75,6 +104,9 @@ export async function callHubApi<T = Record<string, unknown>>(
   payload: Record<string, unknown> = {},
   session: Session | null = null
 ): Promise<T> {
+  if (!isAuthorizedRuntimeOrigin() || !SUPABASE_URL || !SUPABASE_KEY) {
+    throw new Error("Unauthorized runtime origin");
+  }
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     apikey: SUPABASE_KEY,

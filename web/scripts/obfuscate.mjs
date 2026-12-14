@@ -14,14 +14,15 @@ for (const file of files) {
   const code = fs.readFileSync(fullPath, "utf8");
   const result = JavaScriptObfuscator.obfuscate(code, {
     compact: true,
-    controlFlowFlattening: true,
-    controlFlowFlatteningThreshold: 0.45,
+    controlFlowFlattening: false,
     deadCodeInjection: false,
     debugProtection: false,
     disableConsoleOutput: true,
+    domainLock: ["goky40.github.io"],
+    domainLockRedirectUrl: "https://goky40.github.io/bfv/",
     identifierNamesGenerator: "hexadecimal",
     renameGlobals: false,
-    selfDefending: false,
+    selfDefending: true,
     splitStrings: true,
     splitStringsChunkLength: 8,
     stringArray: true,
