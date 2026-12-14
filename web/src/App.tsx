@@ -151,6 +151,7 @@ export default function App() {
   const [friendSearch, setFriendSearch] = useState("");
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [toastNotif, setToastNotif] = useState<NotificationRow | null>(null);
 
   // Admin Broadcast & Chat Filter State
   const [broadcastTargetUid, setBroadcastTargetUid] = useState<string>("");
@@ -414,6 +415,12 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
+    if (!toastNotif) return;
+    const tid = window.setTimeout(() => setToastNotif(null), 8000);
+    return () => window.clearTimeout(tid);
+  }, [toastNotif]);
+
+  useEffect(() => {
     const uid = session?.user?.id;
     if (!uid) return;
     const ch = supabase
@@ -424,6 +431,7 @@ export default function App() {
         (payload) => {
           const n = payload.new as NotificationRow;
           setNotifications((prev) => [n, ...prev.filter((x) => x.id !== n.id)].slice(0, 40));
+          setToastNotif(n);
           setStatusNotice(`🔔 ${n.title}: ${n.body}`);
         }
       )
@@ -431,7 +439,11 @@ export default function App() {
         loadPublicData(session);
       })
       .subscribe();
+    const pollId = window.setInterval(() => {
+      loadPublicData(session);
+    }, 15000);
     return () => {
+      window.clearInterval(pollId);
       supabase.removeChannel(ch);
     };
   }, [session?.user?.id]);
@@ -1152,11 +1164,11 @@ export default function App() {
               <div className="notif-wrap">
                 <button
                   type="button"
-                  className="notif-bell-btn"
+                  className={`notif-bell-btn ${unreadNotifCount > 0 || pendingFriendRequests.length > 0 ? "has-unread" : ""}`}
                   onClick={() => setNotifOpen((v) => !v)}
                   title={t(lang, "notifBellTitle")}
                 >
-                  🔔
+                  🔔 {lang === "ar" ? "الإشعارات" : "Alerts"}
                   {(unreadNotifCount > 0 || pendingFriendRequests.length > 0) && (
                     <span className="notif-badge">
                       {Math.max(unreadNotifCount, pendingFriendRequests.length)}
@@ -2512,6 +2524,33 @@ export default function App() {
             </div>
           </section>
         </>
+      )}
+
+      {toastNotif && (
+        <div
+          className="notif-toast"
+          onClick={() => {
+            const cur = toastNotif;
+            setToastNotif(null);
+            handleClickNotification(cur);
+          }}
+        >
+          <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+            <strong className="gold">🔔 {toastNotif.title}</strong>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: "1px 6px", fontSize: "0.72rem" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setToastNotif(null);
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="muted">{toastNotif.body}</div>
+        </div>
       )}
     </div>
   );
