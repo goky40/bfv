@@ -8,6 +8,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from bfv.account_menu import AccountControlMenu
@@ -58,11 +59,13 @@ class TestI18nAndLanguage(unittest.TestCase):
 
                 menu._apply_ui_language("ar", save=True)
                 self.assertEqual(menu._ui_lang, "ar")
+                self.assertEqual(menu.layoutDirection(), Qt.LayoutDirection.RightToLeft)
                 self.assertEqual(load_config(tdir / "config.json").ui_language, "ar")
                 self.assertIn("الحسابات", menu.main_tabs.tabText(0))
 
                 menu._apply_ui_language("en", save=True)
                 self.assertEqual(menu._ui_lang, "en")
+                self.assertEqual(menu.layoutDirection(), Qt.LayoutDirection.LeftToRight)
                 self.assertEqual(load_config(tdir / "config.json").ui_language, "en")
                 self.assertIn("Accounts", menu.main_tabs.tabText(0))
             finally:

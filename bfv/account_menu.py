@@ -1216,6 +1216,7 @@ class AccountControlMenu(QWidget):
         self._i18n_bindings.append((lbl_url, "lbl_server_url"))
         row2.addWidget(lbl_url)
         self.url_edit = QLineEdit(str(self.settings.get("target_url") or DEFAULT_BLOX_FRUITS_URL))
+        self.url_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.url_edit.setPlaceholderText(DEFAULT_BLOX_FRUITS_URL)
         self.url_edit.editingFinished.connect(self._save_launcher_prefs)
         row2.addWidget(self.url_edit, 1)
@@ -1226,10 +1227,10 @@ class AccountControlMenu(QWidget):
         row2.addWidget(reset_url_btn)
         lc_lay.addLayout(row2)
 
-        hint = QLabel(
-            "💡 Opens an isolated Sandbox INSIDE our app (no Chrome/Edge!) → log in once & it stays saved forever!"
-        )
+        hint = QLabel(tr(self._ui_lang, "sandbox_hint"))
         hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        self._i18n_bindings.append((hint, "sandbox_hint"))
         lc_lay.addWidget(hint)
         home_lay.addWidget(launch_card)
 
@@ -1258,14 +1259,15 @@ class AccountControlMenu(QWidget):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setMinimumHeight(180)
+        self.scroll.setMinimumHeight(145)
+        self.scroll.setMaximumHeight(210)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.acc_container = QWidget()
         self.acc_layout = QVBoxLayout(self.acc_container)
         self.acc_layout.setContentsMargins(0, 0, 4, 0)
         self.acc_layout.setSpacing(7)
         self.scroll.setWidget(self.acc_container)
-        home_lay.addWidget(self.scroll, 1)
+        home_lay.addWidget(self.scroll)
 
         # Cash Valuation Settings & Sub-Menu Card (EGP / USDT anchored to live Kitsune)
         cash_card = QFrame()
@@ -1292,6 +1294,7 @@ class AccountControlMenu(QWidget):
         self._i18n_bindings.append((lbl_kit, "lbl_kitsune_price"))
         cash_inputs.addWidget(lbl_kit)
         self.spin_kit_egp = QDoubleSpinBox()
+        self.spin_kit_egp.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.spin_kit_egp.setRange(1.0, 100_000.0)
         self.spin_kit_egp.setDecimals(1)
         self.spin_kit_egp.setSingleStep(5.0)
@@ -1300,8 +1303,11 @@ class AccountControlMenu(QWidget):
         cash_inputs.addWidget(self.spin_kit_egp)
 
         cash_inputs.addSpacing(10)
-        cash_inputs.addWidget(QLabel("1 USDT ="))
+        lbl_usdt_eq = QLabel("1 USDT =")
+        lbl_usdt_eq.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        cash_inputs.addWidget(lbl_usdt_eq)
         self.spin_usdt_egp = QDoubleSpinBox()
+        self.spin_usdt_egp.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.spin_usdt_egp.setRange(1.0, 10_000.0)
         self.spin_usdt_egp.setDecimals(2)
         self.spin_usdt_egp.setSingleStep(0.5)
@@ -1314,19 +1320,22 @@ class AccountControlMenu(QWidget):
         self.btn_lock_cash_rates.setToolTip("Lock/Unlock Kitsune EGP & 1 USDT = EGP fields")
         self.btn_lock_cash_rates.toggled.connect(self._on_lock_cash_toggled)
         cash_inputs.addWidget(self.btn_lock_cash_rates)
+        cash_inputs.addStretch(1)
+        cash_lay.addLayout(cash_inputs)
 
-        cash_inputs.addSpacing(8)
+        cash_opts_row = QHBoxLayout()
+        cash_opts_row.setSpacing(14)
         self.chk_show_cash = QCheckBox("Show EGP/$ on Overlay")
         self._i18n_bindings.append((self.chk_show_cash, "chk_show_cash"))
         self.chk_show_cash.toggled.connect(self._on_cash_settings_changed)
-        cash_inputs.addWidget(self.chk_show_cash)
+        cash_opts_row.addWidget(self.chk_show_cash)
         self.chk_goal_hud = QCheckBox("Goal Step HUD")
         self._i18n_bindings.append((self.chk_goal_hud, "chk_goal_hud"))
         self.chk_goal_hud.setToolTip("Show active Goal Step summary in the top overlay HUD")
         self.chk_goal_hud.toggled.connect(self._on_toggle_config_flags)
-        cash_inputs.addWidget(self.chk_goal_hud)
-        cash_inputs.addStretch(1)
-        cash_lay.addLayout(cash_inputs)
+        cash_opts_row.addWidget(self.chk_goal_hud)
+        cash_opts_row.addStretch(1)
+        cash_lay.addLayout(cash_opts_row)
 
         self.lbl_cash_rate = QLabel("Live Kitsune: syncing...")
         self.lbl_cash_rate.setObjectName("Muted")
@@ -1382,12 +1391,13 @@ class AccountControlMenu(QWidget):
         )
         for idx, cb in enumerate(all_cbs):
             cb.toggled.connect(self._on_toggle_config_flags)
-            toggles_grid.addWidget(cb, idx // 4, idx % 4)
+            toggles_grid.addWidget(cb, idx // 3, idx % 3)
         toggles_r3 = QHBoxLayout()
         lbl_mfont = QLabel("🔤 Menu text size:")
         self._i18n_bindings.append((lbl_mfont, "lbl_menu_font"))
         toggles_r3.addWidget(lbl_mfont)
         self.spin_menu_font_pct = QSpinBox()
+        self.spin_menu_font_pct.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.spin_menu_font_pct.setRange(75, 150)
         self.spin_menu_font_pct.setSingleStep(5)
         self.spin_menu_font_pct.setSuffix("%")
@@ -1399,6 +1409,7 @@ class AccountControlMenu(QWidget):
         self._i18n_bindings.append((lbl_ofont, "lbl_overlay_font"))
         toggles_r3.addWidget(lbl_ofont)
         self.spin_overlay_font_pct = QSpinBox()
+        self.spin_overlay_font_pct.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.spin_overlay_font_pct.setRange(75, 150)
         self.spin_overlay_font_pct.setSingleStep(5)
         self.spin_overlay_font_pct.setSuffix("%")
@@ -1417,13 +1428,20 @@ class AccountControlMenu(QWidget):
         self.btn_mode = QPushButton("💎 Physical / Perm (F10)")
         self.btn_ladder = QPushButton("🪜 Trade Ladder (F2)")
         self.btn_source = QPushButton("🪟 Roblox / Screen (F7)")
-        self.btn_sync = QPushButton("🔄 Refresh Prices (F9)")
-        self.btn_ml = QPushButton("🧠 Train ML Now (F4)")
-        self.btn_reset_bag = QPushButton("🧹 Reset Active Bag (F5)")
-        self.btn_copy_neg = QPushButton("💬 Copy Negotiation")
+        self.btn_sync = QPushButton(tr(self._ui_lang, "btn_refresh_prices"))
+        self.btn_ml = QPushButton(tr(self._ui_lang, "btn_train_ml"))
+        self.btn_reset_bag = QPushButton(tr(self._ui_lang, "btn_reset_bag"))
+        self.btn_copy_neg = QPushButton(tr(self._ui_lang, "btn_copy_neg"))
         self.btn_copy_neg.setToolTip("Copy a short English negotiation reply to clipboard (only when Chat Mode is ON)")
-        self.btn_quit = QPushButton("✖ Quit Overlay (F12)")
+        self.btn_quit = QPushButton(tr(self._ui_lang, "btn_quit_overlay"))
         self.btn_quit.setObjectName("DangerBtn")
+        self._i18n_bindings.extend([
+            (self.btn_sync, "btn_refresh_prices"),
+            (self.btn_ml, "btn_train_ml"),
+            (self.btn_reset_bag, "btn_reset_bag"),
+            (self.btn_copy_neg, "btn_copy_neg"),
+            (self.btn_quit, "btn_quit_overlay"),
+        ])
 
         self.btn_vis.clicked.connect(lambda: self._run_action("toggle_visible", "Overlay visibility toggled"))
         self.btn_mode.clicked.connect(lambda: self._run_action("toggle_mode", "Switched Physical / Perm mode"))
@@ -1435,7 +1453,7 @@ class AccountControlMenu(QWidget):
         self.btn_copy_neg.clicked.connect(lambda: self._run_action("copy_negotiation", "Checked negotiation reply"))
         self.btn_quit.clicked.connect(self._on_quit_overlay)
 
-        for b in (
+        action_btns = (
             self.btn_vis,
             self.btn_mode,
             self.btn_ladder,
@@ -1445,18 +1463,10 @@ class AccountControlMenu(QWidget):
             self.btn_reset_bag,
             self.btn_copy_neg,
             self.btn_quit,
-        ):
+        )
+        for idx, b in enumerate(action_btns):
             b.setMinimumHeight(34)
-
-        grid.addWidget(self.btn_vis, 0, 0)
-        grid.addWidget(self.btn_mode, 0, 1)
-        grid.addWidget(self.btn_ladder, 0, 2)
-        grid.addWidget(self.btn_source, 0, 3)
-        grid.addWidget(self.btn_sync, 1, 0)
-        grid.addWidget(self.btn_ml, 1, 1)
-        grid.addWidget(self.btn_reset_bag, 1, 2)
-        grid.addWidget(self.btn_quit, 1, 3)
-        grid.addWidget(self.btn_copy_neg, 2, 0, 1, 2)
+            grid.addWidget(b, idx // 3, idx % 3)
         opt_lay.addLayout(grid)
         home_lay.addWidget(opt_card)
 
@@ -1474,6 +1484,7 @@ class AccountControlMenu(QWidget):
 
         hub_tok_row = QHBoxLayout()
         self.web_token_edit = QLineEdit(self.web_sync.load_token())
+        self.web_token_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         self.web_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.web_token_edit.setPlaceholderText(tr(self._ui_lang, "web_token_ph"))
         hub_tok_row.addWidget(self.web_token_edit, 1)
@@ -1695,6 +1706,9 @@ class AccountControlMenu(QWidget):
     def _apply_ui_language(self, lang: str, save: bool = False) -> None:
         code = normalize_lang(lang)
         self._ui_lang = code
+        self.setLayoutDirection(
+            Qt.LayoutDirection.RightToLeft if code == "ar" else Qt.LayoutDirection.LeftToRight
+        )
         self.setWindowTitle(tr(code, "window_title"))
         for widget, key in self._i18n_bindings:
             try:
@@ -3239,14 +3253,24 @@ class AccountControlMenu(QWidget):
 
         if self.state_getter is not None:
             st = self.state_getter()
-            vis_s = "Hide" if st.get("visible", True) else "Show"
-            self.btn_vis.setText(f"👁 {vis_s} Overlay (F8)")
-            mode_s = "PERM" if st.get("price_mode") == "perm" else "PHYS"
-            self.btn_mode.setText(f"💎 Mode: {mode_s} (F10)")
-            lad_s = "ON" if st.get("ladder_on") else "OFF"
-            self.btn_ladder.setText(f"🪜 Ladder: {lad_s} (F2)")
-            src_s = "Roblox" if st.get("roblox_only", True) else "Screen"
-            self.btn_source.setText(f"🪟 Capture: {src_s} (F7)")
+            if self._ui_lang == "ar":
+                vis_s = "إخفاء" if st.get("visible", True) else "إظهار"
+                self.btn_vis.setText(f"👁 {vis_s} الأوفرلاي (F8)")
+                mode_s = "بيرم" if st.get("price_mode") == "perm" else "عادي"
+                self.btn_mode.setText(f"💎 الوضع: {mode_s} (F10)")
+                lad_s = "مفعّل" if st.get("ladder_on") else "متوقف"
+                self.btn_ladder.setText(f"🪜 السلم: {lad_s} (F2)")
+                src_s = "روبلوكس" if st.get("roblox_only", True) else "الشاشة"
+                self.btn_source.setText(f"🪟 الالتقاط: {src_s} (F7)")
+            else:
+                vis_s = "Hide" if st.get("visible", True) else "Show"
+                self.btn_vis.setText(f"👁 {vis_s} Overlay (F8)")
+                mode_s = "PERM" if st.get("price_mode") == "perm" else "PHYS"
+                self.btn_mode.setText(f"💎 Mode: {mode_s} (F10)")
+                lad_s = "ON" if st.get("ladder_on") else "OFF"
+                self.btn_ladder.setText(f"🪜 Ladder: {lad_s} (F2)")
+                src_s = "Roblox" if st.get("roblox_only", True) else "Screen"
+                self.btn_source.setText(f"🪟 Capture: {src_s} (F7)")
 
         # Reload accounts list (including any newly auto-discovered Roblox accounts!)
         self.settings = self.store.load_settings()
@@ -3319,17 +3343,17 @@ class AccountControlMenu(QWidget):
                 info_col.addWidget(sub_lbl)
                 rl.addLayout(info_col, 1)
 
-                bag_btn = QPushButton(f"🎒 Bag ({sum(uid_stock.values()) if uid_stock else 0})")
+                bag_btn = QPushButton(f"{tr(self._ui_lang, 'btn_bag')} ({sum(uid_stock.values()) if uid_stock else 0})")
                 bag_btn.setToolTip("View all fruits & EGP/USDT prices inside this account's saved bag")
                 bag_btn.clicked.connect(lambda _=False, e=dict(entry): self._open_account_bag(e))
                 rl.addWidget(bag_btn)
 
-                econ_btn = QPushButton("💰 Economy")
+                econ_btn = QPushButton(tr(self._ui_lang, "btn_economy"))
                 econ_btn.setToolTip("Manage isolated per-account targets, cost basis, and view 4 accounting metrics")
                 econ_btn.clicked.connect(lambda _=False, e=dict(entry): self._open_account_economy(e))
                 rl.addWidget(econ_btn)
 
-                play_btn = QPushButton("▶ Open Sandbox")
+                play_btn = QPushButton(tr(self._ui_lang, "btn_open_sandbox"))
                 play_btn.setObjectName("PlayBtn")
                 play_btn.clicked.connect(lambda _=False, e=dict(entry): self._launch_account(e))
                 rl.addWidget(play_btn)

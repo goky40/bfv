@@ -1,5 +1,15 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Desktop Menu — Arabic RTL Alignment & 3x3 Layout Fix — Done, 2026-12-14 21:08 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):**
+  - في `bfv/account_menu.py`: دالة `_apply_ui_language` كانت تترجم النصوص للعربية مع إبقاء اتجاه النافذة `LeftToRight`، مما سبّب انعكاس علامات مثل `+ إضافة حساب` و`اختصار Alt+A للقائمة` ومحاذات غير متسقة للـ Checkboxes والتبويبات.
+  - قائمة الحسابات `self.scroll` أخذت تمدد `stretch=1` فوق `cash_card` و`opt_card` فدفعت صفوف الخيارات والأزرار السفلية للأسفل وتسببت في قص الصف الثاني من `toggles_grid`، كما كان `cash_inputs` مكدساً بـ 7 عناصر في صف واحد، و`toggles_grid` و`grid` بـ 4 أعمدة غير متساوية لـ 9 عناصر.
+- **الإصلاح:**
+  - `bfv/account_menu.py`: تفعيل `Qt.LayoutDirection.RightToLeft` في العربية (`LeftToRight` للإنجليزية) مع إبقاء حقول الأرقام والروابط والتوكن `LeftToRight`، وتحديد ارتفاع متوازن لـ `self.scroll` (`145–210px`)، وفصل خيارات العرض (`chk_show_cash`, `chk_goal_hud`) في صف مستقل داخل `cash_card`، وتنسيق الـ 9 خيارات والـ 9 أزرار في شبكتين متساويتين **3×3** (`idx // 3, idx % 3`)، وتعريب أزرار البطاقات والأوفرلاي في `bfv/i18n.py` و`refresh_ui()`.
+  - `tests/test_i18n_and_language.py`: إضافة تحقق من تبدّل `layoutDirection()` بين `RightToLeft` و`LeftToRight`.
+- **الفحوصات:** `py_compile` + `unittest` (`73 tests in 0.328s — OK`).
+
 ## BFV Hub — Auto Country Language Detection (AR / EN) — Done, 2026-12-14 21:01 Africa/Cairo (+02:00)
 
 - **التعديلات:**
