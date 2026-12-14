@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import {
+  AdminMemberRow,
   AppReleaseRow,
   BagEntry,
   BagSnapshotRow,
@@ -25,7 +26,7 @@ import {
 import { t } from "./lib/i18n";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
 
-type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety";
+type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety" | "admin";
 
 function FruitIcon({ slug, name, size = 24 }: { slug: string; name?: string; size?: number }) {
   return (
@@ -50,6 +51,8 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [myProfile, setMyProfile] = useState<ProfileRow | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdminDevice, setIsAdminDevice] = useState(false);
+  const [adminMembers, setAdminMembers] = useState<AdminMemberRow[]>([]);
   const [banState, setBanState] = useState<{ banned: boolean; reason: string }>({ banned: false, reason: "" });
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [deviceCode, setDeviceCode] = useState<string>("");
@@ -150,7 +153,7 @@ export default function App() {
   }, [bags]);
 
   async function loadPublicData(activeSession: Session | null = session) {
-    const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }, { data: relRows }] =
+    const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }, { data: relRows }, { data: siteRow }] =
       await Promise.all([
         supabase.from("catalog_items").select("*").order("physical_value", { ascending: false }),
         supabase.from("profiles").select("*").order("trust_score", { ascending: false }),
@@ -158,9 +161,14 @@ export default function App() {
         supabase.from("market_listings").select("*").eq("status", "active").order("created_at", { ascending: false }),
         supabase.from("scammer_blacklist").select("*").order("banned_at", { ascending: false }),
         supabase.from("app_releases").select("*").eq("is_latest", true).limit(1),
+        supabase.from("site_settings").select("*").eq("id", 1).maybeSingle(),
       ]);
 
     if (relRows?.[0]) setLatestRelease(relRows[0] as AppReleaseRow);
+    if (siteRow) {
+      setAnchorEgp(Number((siteRow as Record<string, unknown>).anchor_price_egp ?? 95));
+      setUsdtEgp(Number((siteRow as Record<string, unknown>).usdt_to_egp ?? 55));
+    }
 
     if (catRows) setCatalog(catRows as CatalogItem[]);
     if (profRows) {
@@ -194,10 +202,27 @@ export default function App() {
     if (data) setMessages(data as ChatMessageRow[]);
   }
 
+  async function loadAdminMembers(sess: Session | null) {
+    if (!sess) return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      const res = await callHubApi<{ ok: boolean; members: AdminMemberRow[] }>(
+        "admin_list_members",
+        { web_fp: fp },
+        sess
+      );
+      if (Array.isArray(res.members)) setAdminMembers(res.members);
+    } catch {
+      // Not an admin device
+    }
+  }
+
   async function runBanAndSessionCheck(sess: Session | null) {
     if (!sess) {
       setMyProfile(null);
       setIsAdmin(false);
+      setIsAdminDevice(false);
+      setAdminMembers([]);
       setDeviceCode("");
       setEmailNormalized("");
       setMyDevices([]);
@@ -212,12 +237,19 @@ export default function App() {
         banned: boolean;
         ban_reason: string;
         is_admin: boolean;
+        is_admin_device?: boolean;
         device_code?: string;
         email_normalized?: string;
         devices?: DeviceEntry[];
         profile: ProfileRow | null;
       }>("check_session", { web_fp: fp, device_label: meta.device_label, platform_kind: meta.platform_kind }, sess);
-      setIsAdmin(Boolean(res.is_admin));
+      const adm = Boolean(res.is_admin);
+      const admDev = Boolean(res.is_admin_device);
+      setIsAdmin(adm);
+      setIsAdminDevice(admDev);
+      if (adm && admDev) {
+        loadAdminMembers(sess);
+      }
       setDeviceCode(String(res.device_code || ""));
       setEmailNormalized(String(res.email_normalized || sess.user.email || ""));
       setMyDevices(Array.isArray(res.devices) ? res.devices : []);
@@ -635,16 +667,54 @@ export default function App() {
   }
 
   async function handleAdminBan(rep: ScamReportRow) {
-    if (!session || !isAdmin) return;
+    if (!session || !isAdmin || !isAdminDevice) return;
     try {
+      const fp = await getBrowserSoftSignal();
       const res = await callHubApi<{ ok: boolean; devices_banned: number }>(
         "admin_ban",
-        { accused_id: rep.accused_id, reason: rep.reason, report_id: rep.id },
+        { accused_id: rep.accused_id, reason: rep.reason, report_id: rep.id, web_fp: fp },
         session
       );
       setStatusNotice(
         `🔨 Multi-factor ban applied! Devices banned: ${res.devices_banned ?? 0} + Google Sub + Normalized Gmail + Roblox ID.`
       );
+      loadPublicData(session);
+      loadAdminMembers(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleAdminBanMemberDirect(memberId: string, name: string) {
+    if (!session || !isAdmin || !isAdminDevice) return;
+    const reason = window.prompt(`Ban ${name} (Gmail + All Devices + Roblox ID)? Reason:`, "Confirmed scam / fraud");
+    if (!reason) return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      const res = await callHubApi<{ ok: boolean; devices_banned: number }>(
+        "admin_ban",
+        { accused_id: memberId, reason, web_fp: fp },
+        session
+      );
+      setStatusNotice(`🔨 Banned ${name} (${res.devices_banned ?? 0} device(s) + Gmail + Roblox ID).`);
+      loadPublicData(session);
+      loadAdminMembers(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleAdminSaveRates(e: FormEvent) {
+    e.preventDefault();
+    if (!session || !isAdmin || !isAdminDevice) return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      await callHubApi(
+        "admin_set_rates",
+        { anchor_price_egp: anchorEgp, usdt_to_egp: usdtEgp, web_fp: fp },
+        session
+      );
+      setStatusNotice(`✓ Global site rate updated: Kitsune = ${anchorEgp} EGP | 1 USDT = ${usdtEgp} EGP`);
       loadPublicData(session);
     } catch (err) {
       setStatusNotice(String(err));
@@ -675,8 +745,9 @@ export default function App() {
 
   async function handleAdminAdjustWallet(e: FormEvent) {
     e.preventDefault();
-    if (!session || !isAdmin || !walletTargetUid) return;
+    if (!session || !isAdmin || !isAdminDevice || !walletTargetUid) return;
     try {
+      const fp = await getBrowserSoftSignal();
       const res = await callHubApi<{ ok: boolean; wallet_egp: number; wallet_usdt: number }>(
         "admin_adjust_wallet",
         {
@@ -684,6 +755,7 @@ export default function App() {
           delta_egp: Number(walletDeltaEgp) || 0,
           delta_usdt: Number(walletDeltaUsdt) || 0,
           note: walletNote.trim(),
+          web_fp: fp,
         },
         session
       );
@@ -692,6 +764,7 @@ export default function App() {
       setWalletNote("");
       setStatusNotice(`✓ Wallet updated -> ${res.wallet_egp} EGP / $${res.wallet_usdt}`);
       loadPublicData(session);
+      loadAdminMembers(session);
     } catch (err) {
       setStatusNotice(String(err));
     }
@@ -715,28 +788,9 @@ export default function App() {
               {t(lang, "downloadAppBtn")} v{latestRelease.version}
             </a>
           )}
-          <label className="muted">
-            {t(lang, "kitsuneLabel")}{" "}
-            <input
-              type="number"
-              className="input"
-              style={{ width: 82 }}
-              value={anchorEgp}
-              min={1}
-              onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
-            />
-          </label>
-          <label className="muted">
-            {t(lang, "usdtLabel")}{" "}
-            <input
-              type="number"
-              className="input"
-              style={{ width: 76 }}
-              value={usdtEgp}
-              min={1}
-              onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
-            />
-          </label>
+          <span className="badge badge-neutral">
+            Kitsune = {anchorEgp} EGP • 1$ = {usdtEgp}
+          </span>
           <select className="input" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
             <option value="en">🌐 EN</option>
             <option value="ar">🌐 العربية</option>
@@ -776,7 +830,7 @@ export default function App() {
       {/* Main Navigation */}
       <nav className="tabbar">
         {(["catalog", "sellers", "bags", "chat", "safety"] as TabId[]).map((tb) => {
-          const mapKey: Record<TabId, string> = {
+          const mapKey: Record<string, string> = {
             catalog: "tabCatalog",
             sellers: "tabSellers",
             bags: "tabBags",
@@ -793,11 +847,114 @@ export default function App() {
             </button>
           );
         })}
+        {isAdmin && isAdminDevice && (
+          <button
+            className={`tab-btn ${activeTab === "admin" ? "active" : ""}`}
+            style={{ borderColor: "#ffd666" }}
+            onClick={() => {
+              setActiveTab("admin");
+              loadAdminMembers(session);
+            }}
+          >
+            {t(lang, "tabAdmin")}
+          </button>
+        )}
       </nav>
 
-      {/* TAB 1: LIVE CATALOG */}
+      {/* TAB 1: LIVE CATALOG + HORIZONTAL RISING/DROPPING SCROLLER + MEMBER OFFERS */}
       {activeTab === "catalog" && (
-        <section className="card">
+        <>
+          <section className="card">
+            <h4 style={{ margin: "0 0 8px 0" }} className="green">
+              {t(lang, "risingStripTitle")}
+            </h4>
+            <div className="h-scroll-strip">
+              {catalog
+                .filter((c) => ["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
+                .slice(0, 20)
+                .map((it) => {
+                  const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+                  return (
+                    <div key={it.slug} className="h-scroll-card">
+                      <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
+                        <FruitIcon slug={it.slug} name={it.name} size={24} />
+                        <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
+                      </div>
+                      <div className="gold" style={{ fontWeight: 700 }}>
+                        {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
+                      </div>
+                      <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                        <span className="muted">D{it.demand}/10</span>
+                        <span className="badge badge-hot">{it.trend}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <h4 style={{ margin: "12px 0 8px 0" }} className="amber">
+              {t(lang, "otherStripTitle")}
+            </h4>
+            <div className="h-scroll-strip">
+              {catalog
+                .filter((c) => !["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
+                .slice(0, 20)
+                .map((it) => {
+                  const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+                  return (
+                    <div key={it.slug} className="h-scroll-card">
+                      <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
+                        <FruitIcon slug={it.slug} name={it.name} size={24} />
+                        <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
+                      </div>
+                      <div className="gold" style={{ fontWeight: 700 }}>
+                        {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
+                      </div>
+                      <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                        <span className="muted">D{it.demand}/10</span>
+                        <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </section>
+
+          {listings.length > 0 && (
+            <section className="card">
+              <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                <h4 style={{ margin: 0 }} className="gold">
+                  {t(lang, "memberOffersTitle")}
+                </h4>
+                <button className="btn" onClick={() => setActiveTab("sellers")}>
+                  {t(lang, "tabSellers")} →
+                </button>
+              </div>
+              <div className="h-scroll-strip">
+                {listings.slice(0, 12).map((l) => {
+                  const seller = profiles[l.seller_id];
+                  return (
+                    <div key={l.id} className="h-scroll-card" style={{ minWidth: 230 }}>
+                      <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
+                        <strong>{seller?.display_name || "Trader"}</strong>
+                        <span className="badge badge-neutral">{l.listing_type}</span>
+                      </div>
+                      <div className="green" style={{ fontSize: "0.85rem" }}>
+                        {(l.offering_json ?? []).map((x) => x.name).join(" + ")} ({formatValue(l.offering_bfv)})
+                      </div>
+                      <div className="amber" style={{ fontSize: "0.85rem" }}>
+                        {l.listing_type === "cash_sell"
+                          ? `${l.cash_price_egp ?? "—"} EGP`
+                          : `${(l.wanting_json ?? []).map((x) => x.name).join(" + ") || "Open"} (${formatValue(l.wanting_bfv)})`}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <section className="card">
           <div className="controls-row" style={{ marginBottom: 12 }}>
             <input
               className="input"
@@ -879,6 +1036,7 @@ export default function App() {
             </table>
           </div>
         </section>
+        </>
       )}
 
       {/* TAB 2: VERIFIED SELLERS & OFFERS */}
@@ -1367,7 +1525,7 @@ export default function App() {
             </section>
           )}
 
-          {isAdmin && (
+          {isAdmin && isAdminDevice && (
             <section className="card">
               <h3 style={{ marginTop: 0 }} className="red">
                 {t(lang, "adminCourtTitle")}
@@ -1437,6 +1595,147 @@ export default function App() {
               </form>
             </section>
           )}
+        </>
+      )}
+      {/* TAB 6: DEDICATED ADMIN CPANEL (Gmail + Admin Device Fingerprint Verified Only!) */}
+      {activeTab === "admin" && isAdmin && isAdminDevice && (
+        <>
+          <section className="card">
+            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }} className="gold">
+                {t(lang, "adminRatesTitle")}
+              </h3>
+              <span className="badge badge-hot">👑 Admin Device Verified: {deviceCode}</span>
+            </div>
+            <form onSubmit={handleAdminSaveRates} className="controls-row">
+              <label className="muted">
+                {t(lang, "kitsuneLabel")}{" "}
+                <input
+                  type="number"
+                  className="input"
+                  style={{ width: 95 }}
+                  value={anchorEgp}
+                  min={1}
+                  onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
+                />
+              </label>
+              <label className="muted">
+                {t(lang, "usdtLabel")}{" "}
+                <input
+                  type="number"
+                  className="input"
+                  style={{ width: 95 }}
+                  value={usdtEgp}
+                  min={1}
+                  onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
+                />
+              </label>
+              <button className="btn btn-green" type="submit">
+                💾 Save Global Rates
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "adminWalletTitle")}
+            </h3>
+            <form onSubmit={handleAdminAdjustWallet} className="controls-row">
+              <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
+                <option value="">Select Member...</option>
+                {adminMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.display_name} ({m.email_normalized}) — {Number(m.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(m.wallet_usdt ?? 0).toFixed(2)}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input"
+                type="number"
+                step="0.5"
+                style={{ width: 110 }}
+                placeholder="+/- EGP"
+                value={walletDeltaEgp}
+                onChange={(e) => setWalletDeltaEgp(e.target.value)}
+              />
+              <input
+                className="input"
+                type="number"
+                step="0.5"
+                style={{ width: 110 }}
+                placeholder="+/- USDT"
+                value={walletDeltaUsdt}
+                onChange={(e) => setWalletDeltaUsdt(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 160 }}
+                placeholder="Note..."
+                value={walletNote}
+                onChange={(e) => setWalletNote(e.target.value)}
+              />
+              <button className="btn btn-green" type="submit">
+                {t(lang, "applyWalletBtn")}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }} className="gold">
+                {t(lang, "adminMembersTitle")}
+              </h3>
+              <button className="btn" onClick={() => loadAdminMembers(session)}>
+                🔄 Refresh Members
+              </button>
+            </div>
+            <div className="grid-cards">
+              {adminMembers.map((m) => (
+                <div key={m.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
+                  <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                    <strong>{m.display_name}</strong>
+                    <span className={`badge ${m.is_banned ? "badge-warn" : "badge-hot"}`}>
+                      {m.is_banned ? "BANNED" : m.seller_tier}
+                    </span>
+                  </div>
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    Gmail: <strong className="gold">{m.email_normalized || "—"}</strong>
+                  </div>
+                  <div className="muted">
+                    Bag: <strong className="gold">{formatValue(m.bag_total_bfv)}</strong> ({m.bag_items_count} types) • Wallet:{" "}
+                    <strong className="green">
+                      {Number(m.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(m.wallet_usdt ?? 0).toFixed(2)}
+                    </strong>
+                  </div>
+                  {m.roblox_username && (
+                    <div className="muted">
+                      Roblox: {m.roblox_username} (ID: {m.roblox_user_id})
+                    </div>
+                  )}
+                  <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                    {(m.devices ?? []).map((d) => (
+                      <div key={d.id} className="controls-row" style={{ justifyContent: "space-between", background: "#0b1019", padding: "4px 8px", borderRadius: 5, fontSize: "0.82rem" }}>
+                        <span>
+                          {d.device_label} <span className="badge badge-neutral">{d.device_code}</span>
+                        </span>
+                        <span className="muted">{d.signal_type}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="controls-row" style={{ marginTop: 10 }}>
+                    <button className="btn btn-green" onClick={() => setWalletTargetUid(m.id)}>
+                      💳 Select for Wallet
+                    </button>
+                    {!m.is_banned && (
+                      <button className="btn btn-danger" onClick={() => handleAdminBanMemberDirect(m.id, m.display_name)}>
+                        🔨 Ban All Devices + Gmail
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         </>
       )}
     </div>

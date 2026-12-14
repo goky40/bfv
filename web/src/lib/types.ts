@@ -79,6 +79,26 @@ export interface WalletTxRow {
   created_at: string;
 }
 
+export interface AdminMemberRow {
+  id: string;
+  display_name: string;
+  email_normalized: string;
+  roblox_user_id: string | null;
+  roblox_username: string;
+  roblox_verified: boolean;
+  desktop_verified: boolean;
+  seller_tier: string;
+  trust_score: number;
+  report_count: number;
+  wallet_egp: number;
+  wallet_usdt: number;
+  is_banned: boolean;
+  ban_reason: string;
+  bag_total_bfv: number;
+  bag_items_count: number;
+  devices: DeviceEntry[];
+}
+
 export interface BagSnapshotRow {
   user_id: string;
   items_json: BagEntry[];

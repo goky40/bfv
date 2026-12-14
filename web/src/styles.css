@@ -268,3 +268,25 @@ tr:hover td {
 .red {
   color: var(--red);
 }
+
+.h-scroll-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.h-scroll-card {
+  min-width: 190px;
+  flex: 0 0 auto;
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 10px;
+}
+
+.h-scroll-card:hover {
+  border-color: var(--blue);
+}
