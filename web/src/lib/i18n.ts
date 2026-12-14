@@ -72,6 +72,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     devicesTitle: "📱 Your Gmail & Registered Devices (VPN-Resistant ID)",
     adminWalletTitle: "💳 Admin Wallet Manager (Adjust User Balance)",
     applyWalletBtn: "Update User Balance",
+    tabAdmin: "👑 Admin CPanel",
+    risingStripTitle: "🔥 Rising & Hot Fruits (Scroll →)",
+    otherStripTitle: "⚠️ Dropping & Watchlist (Scroll →)",
+    memberOffersTitle: "🤝 Member Trade & Sell Values",
+    adminRatesTitle: "💵 Global Cash Anchor Settings (Admin Only)",
+    adminMembersTitle: "👥 All Members, Gmail, Devices & Bag Values",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -144,6 +150,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     devicesTitle: "📱 حساب Gmail والأجهزة المسجلة (معرّف ثابت حتى مع VPN)",
     adminWalletTitle: "💳 إدارة الأرصدة (للأدمن فقط — شحن/تعديل رصيد أي عضو)",
     applyWalletBtn: "تحديث رصيد العضو",
+    tabAdmin: "👑 لوحة الأدمن CPanel",
+    risingStripTitle: "🔥 الأسعار الصاعدة والمطلوبة حالياً (اسحب بالجنب ←)",
+    otherStripTitle: "⚠️ أسعار هابطة ومراقبة (اسحب بالجنب ←)",
+    memberOffersTitle: "🤝 قيمة التبادل والبيع لكل مستخدم",
+    adminRatesTitle: "💵 تسعير كيتسوني والدولار العام للموقع (للأدمن فقط)",
+    adminMembersTitle: "👥 جميع الأعضاء + Gmail + كل الأجهزة + قيمة الشنطة",
   },
 };
 
