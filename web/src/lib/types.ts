@@ -164,6 +164,7 @@ export interface ChatMessageRow {
     beli_ok: boolean;
     mode: string;
   } | null;
+  read_at?: string | null;
   created_at: string;
 }
 

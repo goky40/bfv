@@ -118,6 +118,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     broadcastTitlePh: "Notification title (e.g. Site Update / Event)...",
     broadcastBodyPh: "Write notification message for members...",
     sendBroadcastBtn: "📢 Send Notification",
+    onlineNow: "Online",
+    offlineNow: "Offline",
+    conversationsTitle: "💬 Friends & Chats",
+    noFriendsYet: "No accepted friends yet. Send a friend request below!",
+    msgSeen: "✓✓ Seen",
+    msgSent: "✓ Sent",
+    dmInputPh: "Write a private message to ",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -236,6 +243,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     broadcastTitlePh: "عنوان الإشعار (مثال: تحديث مهم / تنبيه)...",
     broadcastBodyPh: "اكتب نص الإشعار للأعضاء...",
     sendBroadcastBtn: "📢 إرسال الإشعار",
+    onlineNow: "فاتح الآن",
+    offlineNow: "قافل",
+    conversationsTitle: "💬 الأصدقاء والمحادثات",
+    noFriendsYet: "لا يوجد أصدقاء مقبولون بعد — أرسل طلب صداقة من الأسفل!",
+    msgSeen: "✓✓ تمت القراءة",
+    msgSent: "✓ تم الإرسال",
+    dmInputPh: "اكتب رسالة خاصة إلى ",
   },
 };
 

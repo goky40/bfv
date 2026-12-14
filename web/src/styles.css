@@ -418,6 +418,73 @@ tr:hover td {
   cursor: pointer;
 }
 
+.messenger-layout {
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .messenger-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.messenger-sidebar {
+  background: #0b1019;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+  max-height: 455px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conv-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card-alt);
+  color: var(--text);
+  cursor: pointer;
+  text-align: start;
+  width: 100%;
+  font-family: inherit;
+}
+
+.conv-item.active {
+  border-color: var(--gold);
+  background: #1c2a42;
+}
+
+.conv-item:hover {
+  border-color: var(--blue);
+}
+
+.status-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-dot.on {
+  background: #22c55e;
+  box-shadow: 0 0 6px #22c55e;
+}
+
+.status-dot.off {
+  background: #64748b;
+}
+
 .notif-item {
   background: var(--card-alt);
   border: 1px solid var(--border);
