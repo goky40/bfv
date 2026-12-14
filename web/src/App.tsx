@@ -1156,6 +1156,33 @@ export default function App() {
     }
   }
 
+  async function handleAdminRenameMember(m: AdminMemberRow, resetToGoogle = false) {
+    if (!session || !isAdmin || !isAdminDevice) return;
+    let nextName = "";
+    if (!resetToGoogle) {
+      const entered = window.prompt(
+        lang === "ar"
+          ? `اكتب الاسم الجديد للعضو ${m.display_name} (أو اتركه فارغاً للعودة لاسم جوجل):`
+          : `New display name for ${m.display_name} (leave empty to reset to Google name):`,
+        m.display_name
+      );
+      if (entered === null) return;
+      nextName = entered.trim();
+    }
+    const { data, error } = await supabase.rpc("bfv_admin_set_display_name", {
+      p_target_uid: m.id,
+      p_new_name: nextName,
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    const updatedName = (data as { display_name?: string } | null)?.display_name || nextName;
+    setStatusNotice(`✓ Updated display name -> ${updatedName}`);
+    loadAdminMembers(session);
+    loadPublicData(session);
+  }
+
   async function handleAdminSaveRates(e: FormEvent) {
     e.preventDefault();
     if (!session || !isAdmin || !isAdminDevice) return;
@@ -2628,6 +2655,12 @@ export default function App() {
                   <div className="controls-row" style={{ marginTop: 10 }}>
                     <button className="btn btn-green" onClick={() => setWalletTargetUid(m.id)}>
                       💳 Select for Wallet
+                    </button>
+                    <button className="btn" onClick={() => handleAdminRenameMember(m, false)}>
+                      {t(lang, "adminRenameBtn")}
+                    </button>
+                    <button className="btn" onClick={() => handleAdminRenameMember(m, true)}>
+                      {t(lang, "adminResetNameBtn")}
                     </button>
                     {m.site_role !== "admin" && (
                       <button className="btn btn-primary" onClick={() => handleAdminToggleMod(m)}>

@@ -127,6 +127,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     dmInputPh: "Write a private message to ",
     messengerBtn: "Messenger",
     messengerTitle: "💬 Friends Messenger",
+    adminRenameBtn: "✏️ Rename",
+    adminResetNameBtn: "🔄 Google Name",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -254,6 +256,8 @@ const DICT: Record<Lang, Record<string, string>> = {
     dmInputPh: "اكتب رسالة خاصة إلى ",
     messengerBtn: "الرسائل",
     messengerTitle: "💬 ماسنجر الأصدقاء",
+    adminRenameBtn: "✏️ تعديل الاسم",
+    adminResetNameBtn: "🔄 اسم جوجل",
   },
 };
 
