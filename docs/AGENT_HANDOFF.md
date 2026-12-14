@@ -1,5 +1,14 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Hotfix — Stock & FruitIcon Fallback + Placeholder Filter — Done, 2026-12-14 20:24 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):**
+  - `web/src/components/FruitIcon.tsx` لم يكن يمتلك سلسلة fallback عند فشل `onError` للصور الخارجية (`catalog_items.icon_url` يشير في 93/93 صفاً إلى `bloxfruitsvalues.com/media/...`) بل كان يخفي الصورة فوراً بـ `display: "none"`؛ كما أن 28 صفاً في `catalog_items` (منها 9 من أصل 11 فاكهة في الستوك الحالي: `rocket`, `spin`, `blade`, `spring`, `bomb`, `flame`, `rubber`, `magma`, `love`) تشير إلى صورة placeholder مكررة (`a1653fee76848028980835519727c777.webp`) رغم وجود الأيقونات الحقيقية الـ 93 محلياً في `web/public/icons/`.
+- **الإصلاح:**
+  - `web/src/components/FruitIcon.tsx`: إضافة `normalizeIconUrl` لتطبيع المسارات النسبية (`/icons/...` → `./icons/...`) وتصفية رابط الـ placeholder المكرر، وبناء سلسلة fallback متدرجة (`iconUrl` المطبّع → `./icons/${slug}.png?v=2` → `./icons/${strippedSlug}.png?v=2` → شارة أحرف أنيقة) مع إعادة ضبط `attemptIdx` عند تغيّر العنصر.
+  - `web/src/pages/StockPage.tsx`: تحسين `resolveSnapshotEntries` لمطابقة `slug`/`name` بدون حساسية لحالة الأحرف وبإزالة لاحقة `-fruit` وتمرير مسار `./icons/${resolvedSlug}.png` كـ fallback صريح.
+- **الفحوصات والبناء:** `unittest` (`73 tests OK`) + `web/` `npm run build` (`Obfuscated index-Ryj420QN.js (3425 KB)`) + التأكد من وجود 93 ملف PNG في `web/dist/icons/` + رفع `main` و`gh-pages`.
+
 ## BFV Hub — Phase 6B (Special "Looking For" Intent Tokens) — Done, 2026-12-14 20:00 Africa/Cairo (+02:00)
 
 - **المكوّنات الجديدة والمعدّلة:**

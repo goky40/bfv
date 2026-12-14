@@ -42,12 +42,13 @@ function formatUtcAndLocal(ms: number): { local: string; utc: string } {
 
 function resolveSnapshotEntries(
   snapshot: StockSnapshotRow | null,
-  catalogMap: Map<string, CatalogItem>
+  catalogMap: Map<string, CatalogItem>,
+  catalog: CatalogItem[]
 ): Array<{
   slug: string;
   name: string;
   arabicName: string;
-  iconUrl?: string;
+  iconUrl: string;
   beliPrice: number;
   robuxPrice: number;
   bfvValue: number;
@@ -56,23 +57,41 @@ function resolveSnapshotEntries(
   if (!snapshot) return [];
   const rawBySlug = new Map<string, StockRawItem>();
   for (const r of snapshot.raw_items ?? []) {
-    if (r?.slug) rawBySlug.set(r.slug, r);
+    const rSlug = (r?.slug || "").trim().toLowerCase();
+    if (rSlug) rawBySlug.set(rSlug, r);
   }
+
+  const bySlugLower = new Map<string, CatalogItem>();
+  const byNameLower = new Map<string, CatalogItem>();
+  for (const c of catalog) {
+    const sLow = (c.slug || "").trim().toLowerCase();
+    if (sLow) bySlugLower.set(sLow, c);
+    const nLow = (c.name || "").trim().toLowerCase();
+    if (nLow) byNameLower.set(nLow, c);
+  }
+
   const slugs =
     snapshot.item_slugs?.length > 0
       ? snapshot.item_slugs
       : Array.from(rawBySlug.keys());
 
-  return slugs.map((slug) => {
-    const raw = rawBySlug.get(slug);
-    const cat = catalogMap.get(slug);
+  return slugs.map((rawItemSlug) => {
+    const normSlug = String(rawItemSlug || "").trim().toLowerCase();
+    const strippedSlug = normSlug.replace(/-fruit$/, "");
+    const raw = rawBySlug.get(normSlug) || rawBySlug.get(strippedSlug);
+    const cat =
+      catalogMap.get(normSlug) ||
+      bySlugLower.get(normSlug) ||
+      bySlugLower.get(strippedSlug) ||
+      (raw?.name ? byNameLower.get(raw.name.trim().toLowerCase()) : undefined);
+    const resolvedSlug = cat?.slug || strippedSlug || normSlug;
     const beliPrice = raw?.beli_price || cat?.beli_price || 0;
     const robuxPrice = raw?.robux_price || cat?.robux_price || 0;
     return {
-      slug,
-      name: cat?.name || raw?.name || slug,
+      slug: resolvedSlug,
+      name: cat?.name || raw?.name || resolvedSlug,
       arabicName: cat?.arabic_name || "",
-      iconUrl: cat?.icon_url,
+      iconUrl: cat?.icon_url || `./icons/${resolvedSlug}.png`,
       beliPrice,
       robuxPrice,
       bfvValue: cat?.physical_value || 0,
@@ -135,12 +154,12 @@ export function StockPage({
   );
 
   const normalEntries = useMemo(
-    () => resolveSnapshotEntries(stock.normalCurrent, catalogMap),
-    [stock.normalCurrent, catalogMap]
+    () => resolveSnapshotEntries(stock.normalCurrent, catalogMap, catalog),
+    [stock.normalCurrent, catalogMap, catalog]
   );
   const mirageEntries = useMemo(
-    () => resolveSnapshotEntries(stock.mirageCurrent, catalogMap),
-    [stock.mirageCurrent, catalogMap]
+    () => resolveSnapshotEntries(stock.mirageCurrent, catalogMap, catalog),
+    [stock.mirageCurrent, catalogMap, catalog]
   );
 
   const normalTimes = formatUtcAndLocal(normalEndMs);
@@ -533,7 +552,7 @@ export function StockPage({
                 const times = Number.isFinite(tsMs)
                   ? formatUtcAndLocal(tsMs)
                   : { local: snap.created_at, utc: "" };
-                const entries = resolveSnapshotEntries(snap, catalogMap);
+                const entries = resolveSnapshotEntries(snap, catalogMap, catalog);
                 return (
                   <div key={snap.id} className="stock-history-row">
                     <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
