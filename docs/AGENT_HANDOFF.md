@@ -1,5 +1,11 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Overlay Hotfix — Missing `import sys` in `bfv/overlay.py` (`run.bat` Startup Crash) — Done, 2026-12-14 21:11 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):** في `bfv/overlay.py` (سطر 289)، استُخدم `sys.executable` و`getattr(sys, "frozen", False)` دون استيراد `import sys`، مما سبّب `NameError: name 'sys' is not defined` فور تشغيل `main.py` عبر `run.bat` (وتوقف `live_runner.py` بعد 5 محاولات).
+- **الإصلاح:** إضافة `import sys` أعلى `bfv/overlay.py`.
+- **الفحوصات:** `py_compile` + `unittest` (`73 tests in 0.330s — OK`) + اختبار تشغيل `main.py --debug` لمدة 5 ثوانٍ (`STARTUP_OK_RUNNING`).
+
 ## BFV Desktop Menu — Arabic RTL Alignment & 3x3 Layout Fix — Done, 2026-12-14 21:08 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):**
