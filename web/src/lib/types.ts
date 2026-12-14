@@ -47,8 +47,18 @@ export interface ProfileRow {
   wallet_egp: number;
   wallet_usdt: number;
   site_role?: "member" | "mod" | "admin";
+  dm_policy?: "everyone" | "friends" | "closed";
   is_banned: boolean;
   ban_reason: string;
+  updated_at?: string;
+}
+
+export interface FriendshipRow {
+  id: number;
+  requester_id: string;
+  addressee_id: string;
+  status: "pending" | "accepted" | "blocked";
+  created_at?: string;
   updated_at?: string;
 }
 

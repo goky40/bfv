@@ -8,6 +8,7 @@ import {
   CatalogItem,
   ChatMessageRow,
   DeviceEntry,
+  FriendshipRow,
   Lang,
   MarketListingRow,
   ProfileRow,
@@ -145,6 +146,14 @@ export default function App() {
   const [chatRoom, setChatRoom] = useState("global");
   const [chatInput, setChatInput] = useState("");
   const [lastChatSentAt, setLastChatSentAt] = useState(0);
+  const [friendships, setFriendships] = useState<FriendshipRow[]>([]);
+  const [friendSearch, setFriendSearch] = useState("");
+
+  // Admin Chat Filter State
+  const [autoDeleteLinks, setAutoDeleteLinks] = useState(true);
+  const [allowRobloxLinks, setAllowRobloxLinks] = useState(false);
+  const [autoDeleteProfanity, setAutoDeleteProfanity] = useState(true);
+  const [blockedWordsInput, setBlockedWordsInput] = useState("");
 
   // Safety & Scam Report state
   const [lookupInput, setLookupInput] = useState("");
@@ -204,8 +213,13 @@ export default function App() {
 
     if (relRows?.[0]) setLatestRelease(relRows[0] as AppReleaseRow);
     if (siteRow) {
-      setAnchorEgp(Number((siteRow as Record<string, unknown>).anchor_price_egp ?? 95));
-      setUsdtEgp(Number((siteRow as Record<string, unknown>).usdt_to_egp ?? 55));
+      const sr = siteRow as Record<string, unknown>;
+      setAnchorEgp(Number(sr.anchor_price_egp ?? 95));
+      setUsdtEgp(Number(sr.usdt_to_egp ?? 55));
+      if (sr.auto_delete_links !== undefined) setAutoDeleteLinks(Boolean(sr.auto_delete_links));
+      if (sr.allow_roblox_links !== undefined) setAllowRobloxLinks(Boolean(sr.allow_roblox_links));
+      if (sr.auto_delete_profanity !== undefined) setAutoDeleteProfanity(Boolean(sr.auto_delete_profanity));
+      if (Array.isArray(sr.blocked_words)) setBlockedWordsInput((sr.blocked_words as string[]).join(", "));
     }
 
     if (catRows) setCatalog(catRows as CatalogItem[]);
@@ -222,11 +236,14 @@ export default function App() {
     if (blRows) setBlacklist(blRows as ScammerBlacklistRow[]);
 
     if (activeSession?.user) {
-      const { data: repRows } = await supabase
-        .from("scam_reports")
-        .select("*")
-        .order("created_at", { ascending: false });
+      const [{ data: repRows }, { data: frRows }] = await Promise.all([
+        supabase.from("scam_reports").select("*").order("created_at", { ascending: false }),
+        supabase.from("friendships").select("*").order("updated_at", { ascending: false }),
+      ]);
       if (repRows) setReports(repRows as ScamReportRow[]);
+      if (frRows) setFriendships(frRows as FriendshipRow[]);
+    } else {
+      setFriendships([]);
     }
   }
 
@@ -356,6 +373,14 @@ export default function App() {
         { event: "INSERT", schema: "public", table: "chat_messages", filter: `room_key=eq.${chatRoom}` },
         (payload) => {
           setMessages((prev) => [...prev.slice(-79), payload.new as ChatMessageRow]);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "chat_messages" },
+        (payload) => {
+          const oldId = (payload.old as { id?: number } | null)?.id;
+          if (oldId) setMessages((prev) => prev.filter((m) => m.id !== oldId));
         }
       )
       .subscribe();
@@ -655,6 +680,128 @@ export default function App() {
     }
     setLastChatSentAt(now);
     setChatInput("");
+  }
+
+  function dmRoomKey(u1: string, u2: string): string {
+    return u1 < u2 ? `dm:${u1}:${u2}` : `dm:${u2}:${u1}`;
+  }
+
+  function getFriendshipWith(otherUid: string): FriendshipRow | undefined {
+    const myId = session?.user?.id;
+    if (!myId) return undefined;
+    return friendships.find(
+      (f) =>
+        (f.requester_id === myId && f.addressee_id === otherUid) ||
+        (f.requester_id === otherUid && f.addressee_id === myId)
+    );
+  }
+
+  function canMessageUser(other: ProfileRow): boolean {
+    const myId = session?.user?.id;
+    if (!myId || other.id === myId || other.is_banned) return false;
+    const f = getFriendshipWith(other.id);
+    if (f?.status === "blocked") return false;
+    const pol = other.dm_policy ?? "friends";
+    if (pol === "closed") return false;
+    if (pol === "everyone") return true;
+    return f?.status === "accepted";
+  }
+
+  async function handleChangeDmPolicy(policy: "everyone" | "friends" | "closed") {
+    if (!session?.user) return;
+    const { error } = await supabase
+      .from("profiles")
+      .update({ dm_policy: policy, updated_at: new Date().toISOString() })
+      .eq("id", session.user.id);
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setStatusNotice(`✓ DM privacy set to: ${policy}`);
+    loadPublicData(session);
+  }
+
+  async function handleFriendAction(targetUid: string, op: "add" | "accept" | "remove") {
+    if (!session?.user || banState.banned) return;
+    const existing = getFriendshipWith(targetUid);
+    if (op === "add") {
+      if (existing) return;
+      const { error } = await supabase.from("friendships").insert({
+        requester_id: session.user.id,
+        addressee_id: targetUid,
+        status: "pending",
+      });
+      if (error) setStatusNotice(error.message);
+      else loadPublicData(session);
+      return;
+    }
+    if (op === "accept" && existing) {
+      const { error } = await supabase
+        .from("friendships")
+        .update({ status: "accepted", updated_at: new Date().toISOString() })
+        .eq("id", existing.id);
+      if (error) setStatusNotice(error.message);
+      else loadPublicData(session);
+      return;
+    }
+    if (op === "remove" && existing) {
+      const { error } = await supabase.from("friendships").delete().eq("id", existing.id);
+      if (error) setStatusNotice(error.message);
+      else loadPublicData(session);
+    }
+  }
+
+  function handleOpenDm(otherUid: string) {
+    if (!session?.user) return;
+    setChatRoom(dmRoomKey(session.user.id, otherUid));
+    setActiveTab("chat");
+  }
+
+  async function handleDeleteChatMessage(msgId: number) {
+    if (!session?.user) return;
+    const { error } = await supabase.from("chat_messages").delete().eq("id", msgId);
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setMessages((prev) => prev.filter((m) => m.id !== msgId));
+  }
+
+  async function handleClearChatRoom(roomKey: string) {
+    if (!session?.user || !canModerate) return;
+    if (roomKey === "__ALL__" && !window.confirm("Clear ALL chat rooms permanently?")) return;
+    const { data, error } = await supabase.rpc("bfv_mod_delete_chat", {
+      p_message_id: null,
+      p_room_key: roomKey,
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    const deleted = (data as { deleted?: number } | null)?.deleted ?? 0;
+    setStatusNotice(`🧹 Deleted ${deleted} message(s).`);
+    loadChatMessages(chatRoom);
+  }
+
+  async function handleAdminSaveChatFilter(e: FormEvent) {
+    e.preventDefault();
+    if (!session || !isAdmin || !isAdminDevice) return;
+    const words = blockedWordsInput
+      .split(",")
+      .map((w) => w.trim())
+      .filter((w) => w.length >= 2);
+    const { error } = await supabase.rpc("bfv_admin_update_chat_settings", {
+      p_auto_links: autoDeleteLinks,
+      p_allow_roblox: allowRobloxLinks,
+      p_auto_profanity: autoDeleteProfanity,
+      p_blocked_words: words,
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setStatusNotice("✓ Chat auto-filter settings saved!");
+    loadPublicData(session);
   }
 
   function handleCheckScammerId(e: FormEvent) {
@@ -1481,18 +1628,50 @@ export default function App() {
         </>
       )}
 
-      {/* TAB 4: REALTIME TRADE CHAT */}
+      {/* TAB 4: REALTIME TRADE CHAT + FRIENDS & PRIVATE DMs */}
       {activeTab === "chat" && (
+        <>
         <section className="card">
           <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
             <h3 style={{ margin: 0 }} className="gold">
               {t(lang, "chatTitle")}
             </h3>
             <div className="controls-row">
+              {session && (
+                <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  {t(lang, "dmPrivacyLabel")}
+                  <select
+                    value={myProfile?.dm_policy || "friends"}
+                    onChange={(e) => handleChangeDmPolicy(e.target.value as "everyone" | "friends" | "closed")}
+                  >
+                    <option value="everyone">{t(lang, "dmPolicyEveryone")}</option>
+                    <option value="friends">{t(lang, "dmPolicyFriends")}</option>
+                    <option value="closed">{t(lang, "dmPolicyClosed")}</option>
+                  </select>
+                </label>
+              )}
               <button className={`btn ${chatRoom === "global" ? "btn-primary" : ""}`} onClick={() => setChatRoom("global")}>
                 {t(lang, "roomGlobal")}
               </button>
-              {chatRoom !== "global" && <span className="badge badge-gold">Room: {chatRoom}</span>}
+              {chatRoom !== "global" && (
+                <span className="badge badge-gold">
+                  {chatRoom.startsWith("dm:")
+                    ? `DM: ${
+                        profiles[
+                          chatRoom
+                            .split(":")
+                            .slice(1)
+                            .find((uid) => uid !== session?.user?.id) || ""
+                        ]?.display_name || "Private"
+                      }`
+                    : `Room: ${chatRoom}`}
+                </span>
+              )}
+              {canModerate && (
+                <button className="btn btn-danger" onClick={() => handleClearChatRoom(chatRoom)}>
+                  {t(lang, "clearRoomBtn")}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1500,6 +1679,7 @@ export default function App() {
             {messages.map((m) => {
               const sender = profiles[m.sender_id];
               const linkCheck = checkSuspiciousLinks(m.body);
+              const canDel = session?.user?.id === m.sender_id || canModerate;
               return (
                 <div key={m.id} className="chat-msg">
                   <div className="controls-row" style={{ justifyContent: "space-between" }}>
@@ -1509,7 +1689,20 @@ export default function App() {
                       {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
                       {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
                     </span>
-                    <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                    <span className="controls-row" style={{ gap: 6 }}>
+                      <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                      {canDel && (
+                        <button
+                          type="button"
+                          className="btn btn-danger"
+                          style={{ padding: "2px 7px", fontSize: "0.75rem" }}
+                          onClick={() => handleDeleteChatMessage(m.id)}
+                          title={t(lang, "deleteMsgBtn")}
+                        >
+                          {t(lang, "deleteMsgBtn")}
+                        </button>
+                      )}
+                    </span>
                   </div>
                   <div style={{ marginTop: 4 }}>{m.body}</div>
                   {linkCheck.suspiciousDomains.length > 0 && (
@@ -1542,6 +1735,97 @@ export default function App() {
             </div>
           )}
         </section>
+
+        {session && !banState.banned && (
+          <section className="card">
+            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }} className="gold">
+                {t(lang, "friendsTitle")}
+              </h3>
+              <input
+                className="input"
+                style={{ minWidth: 220 }}
+                placeholder={`${t(lang, "membersDirTitle")}...`}
+                value={friendSearch}
+                onChange={(e) => setFriendSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="grid-cards">
+              {Object.values(profiles)
+                .filter((p) => {
+                  if (p.id === session.user.id || p.is_banned) return false;
+                  const q = friendSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    p.display_name.toLowerCase().includes(q) ||
+                    (p.roblox_username || "").toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 24)
+                .map((p) => {
+                  const fr = getFriendshipWith(p.id);
+                  const isIncoming = fr?.status === "pending" && fr.addressee_id === session.user.id;
+                  const isOutgoing = fr?.status === "pending" && fr.requester_id === session.user.id;
+                  const isFriend = fr?.status === "accepted";
+                  const canDm = canMessageUser(p);
+                  const polLabel =
+                    p.dm_policy === "everyone"
+                      ? "🌐 Open"
+                      : p.dm_policy === "closed"
+                      ? "🔒 Closed"
+                      : "👥 Friends";
+                  return (
+                    <div key={p.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
+                      <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                        <span>
+                          <RoleCrown role={p.site_role} lang={lang} />
+                          <strong>{p.display_name}</strong>
+                        </span>
+                        <span className="badge badge-neutral">{polLabel}</span>
+                      </div>
+                      <div className="controls-row" style={{ marginTop: 8 }}>
+                        {isFriend ? (
+                          <>
+                            <span className="badge badge-hot">{t(lang, "friendAcceptedBadge")}</span>
+                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
+                              {t(lang, "removeFriendBtn")}
+                            </button>
+                          </>
+                        ) : isIncoming ? (
+                          <>
+                            <button className="btn btn-green" onClick={() => handleFriendAction(p.id, "accept")}>
+                              {t(lang, "acceptFriendBtn")}
+                            </button>
+                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
+                              {t(lang, "declineFriendBtn")}
+                            </button>
+                          </>
+                        ) : isOutgoing ? (
+                          <>
+                            <span className="badge badge-gold">{t(lang, "friendPendingBadge")}</span>
+                            <button className="btn" onClick={() => handleFriendAction(p.id, "remove")}>
+                              ✕
+                            </button>
+                          </>
+                        ) : (
+                          <button className="btn btn-primary" onClick={() => handleFriendAction(p.id, "add")}>
+                            {t(lang, "addFriendBtn")}
+                          </button>
+                        )}
+                        {canDm && (
+                          <button className="btn btn-green" onClick={() => handleOpenDm(p.id)}>
+                            {t(lang, "dmChatBtn")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </section>
+        )}
+        </>
       )}
 
       {/* TAB 5: ANTI-SCAM CHECKER, REPORTS & ADMIN BAN COURT */}
@@ -1840,6 +2124,57 @@ export default function App() {
               />
               <button className="btn btn-green" type="submit">
                 {t(lang, "applyWalletBtn")}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "adminChatModTitle")}
+            </h3>
+            <form onSubmit={handleAdminSaveChatFilter} className="controls-row" style={{ marginBottom: 10 }}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={autoDeleteLinks}
+                  onChange={(e) => setAutoDeleteLinks(e.target.checked)}
+                />{" "}
+                {t(lang, "autoLinksLabel")}
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={allowRobloxLinks}
+                  onChange={(e) => setAllowRobloxLinks(e.target.checked)}
+                />{" "}
+                {t(lang, "allowRobloxLabel")}
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={autoDeleteProfanity}
+                  onChange={(e) => setAutoDeleteProfanity(e.target.checked)}
+                />{" "}
+                {t(lang, "autoProfanityLabel")}
+              </label>
+              <div style={{ width: "100%" }}>
+                <div className="muted" style={{ marginBottom: 4 }}>{t(lang, "blockedWordsLabel")}</div>
+                <input
+                  className="input"
+                  style={{ width: "100%" }}
+                  value={blockedWordsInput}
+                  onChange={(e) => setBlockedWordsInput(e.target.value)}
+                  placeholder="scam, cheat, hack, ..."
+                />
+              </div>
+              <button className="btn btn-green" type="submit">
+                {t(lang, "saveChatFilterBtn")}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => handleClearChatRoom("global")}>
+                {t(lang, "clearGlobalChatBtn")}
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => handleClearChatRoom("__ALL__")}>
+                {t(lang, "clearAllChatsBtn")}
               </button>
             </form>
           </section>
