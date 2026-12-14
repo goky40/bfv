@@ -40,7 +40,7 @@ function FruitIcon({
   iconUrl?: string;
   size?: number;
 }) {
-  const src = iconUrl && iconUrl.trim() ? iconUrl.trim() : `./icons/${slug}.png`;
+  const src = iconUrl && iconUrl.trim() ? iconUrl.trim() : `./icons/${slug}.png?v=2`;
   return (
     <img
       src={src}
