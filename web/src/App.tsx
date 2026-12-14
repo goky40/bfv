@@ -788,9 +788,6 @@ export default function App() {
               {t(lang, "downloadAppBtn")} v{latestRelease.version}
             </a>
           )}
-          <span className="badge badge-neutral">
-            Kitsune = {anchorEgp} EGP • 1$ = {usdtEgp}
-          </span>
           <select className="input" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
             <option value="en">🌐 EN</option>
             <option value="ar">🌐 العربية</option>
