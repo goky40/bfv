@@ -229,6 +229,10 @@ class FruitItem:
     local_icon: str = ""      # Local cached file path
     aliases: list[str] = field(default_factory=list)
     valuation_status: str = "unpriced"  # priced, offer_only (O/C/C/C), or unpriced
+    robux_price: int = 0
+    perm_demand: int = 0
+    value_min: int = 0
+    value_max: int = 0
 
     def value_for_mode(self, mode: str = "physical") -> int:
         if mode == "perm":
@@ -271,6 +275,10 @@ class FruitItem:
             "local_icon": self.local_icon,
             "aliases": self.aliases,
             "valuation_status": self.valuation_status,
+            "robux_price": self.robux_price,
+            "perm_demand": self.perm_demand,
+            "value_min": self.value_min,
+            "value_max": self.value_max,
         }
 
     @classmethod
@@ -299,6 +307,10 @@ class FruitItem:
             local_icon=d.get("local_icon", ""),
             aliases=list(d.get("aliases", [])),
             valuation_status=raw_status,
+            robux_price=int(d.get("robux_price", 0) or 0),
+            perm_demand=int(d.get("perm_demand", 0) or 0),
+            value_min=int(d.get("value_min", 0) or 0),
+            value_max=int(d.get("value_max", 0) or 0),
         )
 
 

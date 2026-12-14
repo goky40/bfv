@@ -3,7 +3,6 @@ import { Session } from "@supabase/supabase-js";
 import {
   AdminMemberRow,
   AppReleaseRow,
-  BagEntry,
   BagSnapshotRow,
   CatalogItem,
   ChatMessageRow,
@@ -18,64 +17,23 @@ import {
 } from "./lib/types";
 import {
   checkSuspiciousLinks,
-  computeBeliCheck,
   computeCashValuation,
-  evaluateListingForMyBag,
   formatValue,
-  itemValueForMode,
-  trendColorClass,
 } from "./lib/bfvMath";
 import { t } from "./lib/i18n";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
-
-type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety" | "admin";
-
-function FruitIcon({
-  slug,
-  name,
-  iconUrl,
-  size = 24,
-}: {
-  slug: string;
-  name?: string;
-  iconUrl?: string;
-  size?: number;
-}) {
-  const src = iconUrl && iconUrl.trim() ? iconUrl.trim() : `./icons/${slug}.png?v=2`;
-  return (
-    <img
-      src={src}
-      alt={name || slug}
-      width={size}
-      height={size}
-      loading="lazy"
-      style={{ borderRadius: 5, objectFit: "cover", verticalAlign: "middle", flexShrink: 0 }}
-      onError={(e) => {
-        (e.currentTarget as HTMLImageElement).style.display = "none";
-      }}
-    />
-  );
-}
-
-function RoleCrown({ role, lang }: { role?: string; lang: Lang }) {
-  if (role !== "admin" && role !== "mod") return null;
-  const isAdm = role === "admin";
-  const label = t(lang, isAdm ? "roleAdmin" : "roleMod");
-  return (
-    <img
-      src={isAdm ? "./badges/crown_admin.png" : "./badges/crown_mod.png"}
-      alt={label}
-      title={label}
-      width={18}
-      height={18}
-      style={{ verticalAlign: "middle", marginInlineEnd: 4, imageRendering: "pixelated", flexShrink: 0 }}
-    />
-  );
-}
+import { FruitIcon, RoleCrown } from "./components/FruitIcon";
+import { CommandSearch } from "./components/CommandSearch";
+import { TabId, useHashRoute } from "./hooks/useHashRoute";
+import { useStock } from "./hooks/useStock";
+import { ValueListPage } from "./pages/ValueListPage";
+import { StockPage } from "./pages/StockPage";
+import { CalculatorPage } from "./pages/CalculatorPage";
+import { TradesPage } from "./pages/TradesPage";
 
 export default function App() {
   const [lang, setLang] = useState<Lang>("en");
-  const [activeTab, setActiveTab] = useState<TabId>("catalog");
+  const { activeTab, query: routeQuery, navigate, setActiveTab } = useHashRoute();
 
   const [session, setSession] = useState<Session | null>(null);
   const [myProfile, setMyProfile] = useState<ProfileRow | null>(null);
@@ -120,25 +78,12 @@ export default function App() {
 
   // Catalog filters
   const [catQuery, setCatQuery] = useState("");
-  const [catFilter, setCatFilter] = useState("ALL");
   const [priceMode, setPriceMode] = useState<"physical" | "perm">("physical");
 
-  // Sellers filters & offer creator
-  const [sellerFruitFilter, setSellerFruitFilter] = useState("");
-  const [onlyCanDoNow, setOnlyCanDoNow] = useState(false);
-  const [onlyDesktopSynced, setOnlyDesktopSynced] = useState(false);
-  const [onlyRobloxVerified, setOnlyRobloxVerified] = useState(false);
-  const [onlyCashSellers, setOnlyCashSellers] = useState(false);
+  const stock = useStock(session);
 
-  const [newOfferType, setNewOfferType] = useState<"trade" | "cash_sell" | "cash_buy">("trade");
-  const [newOfferSource, setNewOfferSource] = useState<"bag" | "catalog">("bag");
-  const [newOfferSlug, setNewOfferSlug] = useState("kitsune");
-  const [newOfferQty, setNewOfferQty] = useState<number>(1);
-  const [newOfferBundle, setNewOfferBundle] = useState<Array<{ slug: string; qty: number }>>([]);
-  const [newOfferPricing, setNewOfferPricing] = useState<"site" | "custom">("site");
-  const [newWantSlug, setNewWantSlug] = useState("yeti");
-  const [newCashEgp, setNewCashEgp] = useState<string>("");
-  const [newOfferNotes, setNewOfferNotes] = useState("");
+  // Sellers / Trades filter
+  const [sellerFruitFilter, setSellerFruitFilter] = useState("");
 
   // Bag & Desktop Bridge + Roblox Verification
   const [syncTokenOut, setSyncTokenOut] = useState("");
@@ -570,139 +515,21 @@ export default function App() {
     setBanState({ banned: false, reason: "" });
   }
 
-  const filteredCatalog = useMemo(() => {
-    const q = catQuery.trim().toLowerCase();
-    return catalog.filter((it) => {
-      if (catFilter !== "ALL" && it.category !== catFilter) return false;
-      if (!q) return true;
-      return (
-        it.name.toLowerCase().includes(q) ||
-        it.slug.toLowerCase().includes(q) ||
-        (it.arabic_name || "").toLowerCase().includes(q)
-      );
-    });
-  }, [catalog, catQuery, catFilter]);
+  const urlQueryQ = routeQuery.get("q") || "";
+  const urlQueryItem = routeQuery.get("item") || "";
 
-  const filteredListings = useMemo(() => {
-    const fq = sellerFruitFilter.trim().toLowerCase();
-    return listings.filter((l) => {
-      const seller = profiles[l.seller_id];
-      if (!seller || seller.is_banned) return false;
-      if (onlyDesktopSynced && !seller.desktop_verified) return false;
-      if (onlyRobloxVerified && !seller.roblox_verified) return false;
-      if (onlyCashSellers && l.listing_type === "trade") return false;
-      if (onlyCanDoNow) {
-        const ev = evaluateListingForMyBag(l, myBagCounts);
-        if (ev.status !== "CAN_DO_NOW") return false;
-      }
-      if (fq) {
-        const hitOffer = (l.offering_json ?? []).some(
-          (i) => i.name.toLowerCase().includes(fq) || i.slug.toLowerCase().includes(fq)
-        );
-        const hitWant = (l.wanting_json ?? []).some(
-          (i) => i.name.toLowerCase().includes(fq) || i.slug.toLowerCase().includes(fq)
-        );
-        const hitSeller = seller.display_name.toLowerCase().includes(fq) || seller.roblox_username.toLowerCase().includes(fq);
-        if (!hitOffer && !hitWant && !hitSeller) return false;
-      }
-      return true;
-    });
-  }, [listings, profiles, sellerFruitFilter, onlyCanDoNow, onlyDesktopSynced, onlyRobloxVerified, onlyCashSellers, myBagCounts]);
-
-  async function handleCreateListing(e: FormEvent) {
-    e.preventDefault();
-    if (!session?.user || banState.banned) return;
-    const rawItems =
-      newOfferBundle.length > 0
-        ? newOfferBundle
-        : [{ slug: newOfferSlug, qty: Math.max(1, Number(newOfferQty) || 1) }];
-
-    const offeringArr: BagEntry[] = [];
-    let offeringBfvTotal = 0;
-    for (const entry of rawItems) {
-      const catIt = catalogMap.get(entry.slug);
-      if (!catIt) continue;
-      const q = Math.max(1, Math.min(99, Number(entry.qty) || 1));
-      offeringArr.push({ slug: catIt.slug, name: catIt.name, qty: q, unit_bfv: catIt.physical_value });
-      offeringBfvTotal += catIt.physical_value * q;
+  useEffect(() => {
+    if (activeTab === "catalog" && urlQueryQ) {
+      setCatQuery(urlQueryQ);
     }
-    if (offeringArr.length === 0) return;
+  }, [activeTab, urlQueryQ]);
 
-    const wantItem = catalogMap.get(newWantSlug);
-    const wantingArr: BagEntry[] =
-      newOfferType === "trade" && wantItem
-        ? [{ slug: wantItem.slug, name: wantItem.name, qty: 1, unit_bfv: wantItem.physical_value }]
-        : [];
-    const beliRes =
-      newOfferType === "trade" ? computeBeliCheck(offeringArr, wantingArr, catalogMap, "physical") : { beliOk: true };
-
-    const fairCash = computeCashValuation(offeringBfvTotal, kitsuneBfv, anchorEgp, usdtEgp);
-    let egpVal: number | null = null;
-    let usdtVal: number | null = null;
-    if (newOfferType !== "trade") {
-      if (newOfferPricing === "site") {
-        egpVal = Number(fairCash.fairEgp.toFixed(1));
-        usdtVal = Number(fairCash.fairUsdt.toFixed(2));
-      } else {
-        egpVal = newCashEgp ? Number(newCashEgp) : null;
-        usdtVal = egpVal && usdtEgp > 0 ? Number((egpVal / usdtEgp).toFixed(2)) : null;
-      }
+  useEffect(() => {
+    if (activeTab === "sellers" && urlQueryItem) {
+      const matched = catalogMap.get(urlQueryItem.toLowerCase());
+      setSellerFruitFilter(matched?.name || urlQueryItem);
     }
-
-    await supabase.from("profiles").update({ is_seller: true }).eq("id", session.user.id);
-    const { error } = await supabase.from("market_listings").insert({
-      seller_id: session.user.id,
-      listing_type: newOfferType,
-      mode: "physical",
-      offering_json: offeringArr,
-      wanting_json: wantingArr,
-      offering_bfv: offeringBfvTotal,
-      wanting_bfv: wantItem ? wantItem.physical_value : 0,
-      cash_price_egp: egpVal,
-      cash_price_usdt: usdtVal,
-      beli_ok: beliRes.beliOk,
-      notes: newOfferNotes.trim().slice(0, 240),
-    });
-    if (error) {
-      setStatusNotice(error.message);
-      return;
-    }
-    setNewOfferBundle([]);
-    setNewOfferQty(1);
-    setNewOfferNotes("");
-    setStatusNotice(lang === "ar" ? "✓ تم نشر عرضك في سوق البائعين!" : "✓ Listing posted to Sellers & Offers!");
-    loadPublicData(session);
-  }
-
-  async function handleDeleteListing(listingId: number) {
-    if (!session?.user) return;
-    const { error } = await supabase
-      .from("market_listings")
-      .delete()
-      .eq("id", listingId)
-      .eq("seller_id", session.user.id);
-    if (error) {
-      setStatusNotice(error.message);
-      return;
-    }
-    setStatusNotice(lang === "ar" ? "✓ تم حذف العرض." : "✓ Offer deleted.");
-    loadPublicData(session);
-  }
-
-  async function handleCompleteListing(listingId: number) {
-    if (!session?.user) return;
-    const { error } = await supabase
-      .from("market_listings")
-      .update({ status: "completed" })
-      .eq("id", listingId)
-      .eq("seller_id", session.user.id);
-    if (error) {
-      setStatusNotice(error.message);
-      return;
-    }
-    setStatusNotice(lang === "ar" ? "✓ تم إغلاق العرض كمكتمل." : "✓ Offer marked completed.");
-    loadPublicData(session);
-  }
+  }, [activeTab, urlQueryItem, catalogMap]);
 
   async function handleRemoveManualBagItem(slug: string) {
     if (!session?.user || banState.banned) return;
@@ -1059,6 +886,12 @@ export default function App() {
     } else if (n.room_key) {
       setChatRoom(n.room_key);
       setActiveTab("chat");
+      setNotifOpen(false);
+    } else if (n.kind === "stock_alert") {
+      navigate("/stock");
+      setNotifOpen(false);
+    } else if (n.kind === "trade_offer" || n.kind === "trade_accept") {
+      navigate("/trades");
       setNotifOpen(false);
     } else if (n.kind === "friend_request") {
       setMessengerOpen(true);
@@ -1534,7 +1367,15 @@ export default function App() {
                       >
                         <div className="controls-row" style={{ justifyContent: "space-between" }}>
                           <strong style={{ fontSize: "0.86rem" }}>
-                            {n.kind === "broadcast" ? "📢 " : n.kind === "dm" ? "💬 " : "👥 "}
+                            {n.kind === "broadcast"
+                              ? "📢 "
+                              : n.kind === "dm"
+                              ? "💬 "
+                              : n.kind === "stock_alert"
+                              ? "🔥 "
+                              : n.kind === "trade_offer" || n.kind === "trade_accept"
+                              ? "🤝 "
+                              : "👥 "}
                             {n.title}
                           </strong>
                           <span className="muted" style={{ fontSize: "0.72rem" }}>
@@ -1582,9 +1423,11 @@ export default function App() {
 
       {/* Main Navigation */}
       <nav className="tabbar">
-        {(["catalog", "sellers", "bags", "chat", "safety"] as TabId[]).map((tb) => {
+        {(["catalog", "stock", "calculator", "sellers", "bags", "chat", "safety"] as TabId[]).map((tb) => {
           const mapKey: Record<string, string> = {
             catalog: "tabCatalog",
+            stock: "tabStock",
+            calculator: "tabCalculator",
             sellers: "tabSellers",
             bags: "tabBags",
             chat: "tabChat",
@@ -1617,511 +1460,101 @@ export default function App() {
             {t(lang, "tabAdmin")}
           </button>
         )}
+        <CommandSearch
+          lang={lang}
+          catalog={catalog}
+          canAdmin={isAdmin && isAdminDevice}
+          onNavigate={navigate}
+          onSelectItem={(it) => {
+            setCatQuery(it.name);
+            navigate("/value-list", { q: it.name });
+          }}
+        />
       </nav>
 
-      {/* TAB 1: LIVE CATALOG + HORIZONTAL RISING/DROPPING SCROLLER + MEMBER OFFERS */}
+      {/* TAB 1: UPGRADED VALUE LIST (#/value-list) */}
       {activeTab === "catalog" && (
-        <>
-          <section className="card">
-            <h4 style={{ margin: "0 0 8px 0" }} className="green">
-              {t(lang, "risingStripTitle")}
-            </h4>
-            <div className="marquee-viewport">
-              <div className={`marquee-track ${lang === "ar" ? "dir-ar" : ""}`}>
-                {(() => {
-                  const rising = catalog
-                    .filter((c) => ["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
-                    .slice(0, 16);
-                  const loop = rising.length > 0 ? [...rising, ...rising] : [];
-                  return loop.map((it, idx) => {
-                    const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
-                    return (
-                      <div
-                        key={`r-${it.slug}-${idx}`}
-                        className="h-scroll-card rising"
-                        onClick={() => setCatQuery(it.name)}
-                      >
-                        <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={26} />
-                          <strong style={{ fontSize: "0.9rem" }}>{it.name}</strong>
-                        </div>
-                        <div className="gold" style={{ fontWeight: 700, fontSize: "0.9rem" }}>
-                          {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
-                        </div>
-                        <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                          <span className="muted">D{it.demand}/10</span>
-                          <span className="badge badge-hot">{it.trend}</span>
-                        </div>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </div>
-
-            <h4 style={{ margin: "12px 0 8px 0" }} className="amber">
-              {t(lang, "otherStripTitle")}
-            </h4>
-            <div className="marquee-viewport">
-              <div className={`marquee-track slow ${lang === "ar" ? "dir-ar" : ""}`}>
-                {(() => {
-                  const dropping = catalog
-                    .filter((c) => !["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
-                    .slice(0, 16);
-                  const loop = dropping.length > 0 ? [...dropping, ...dropping] : [];
-                  return loop.map((it, idx) => {
-                    const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
-                    return (
-                      <div
-                        key={`d-${it.slug}-${idx}`}
-                        className="h-scroll-card dropping"
-                        onClick={() => setCatQuery(it.name)}
-                      >
-                        <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={26} />
-                          <strong style={{ fontSize: "0.9rem" }}>{it.name}</strong>
-                        </div>
-                        <div className="gold" style={{ fontWeight: 700, fontSize: "0.9rem" }}>
-                          {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
-                        </div>
-                        <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                          <span className="muted">D{it.demand}/10</span>
-                          <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
-                        </div>
-                      </div>
-                    );
-                  });
-                })()}
-              </div>
-            </div>
-          </section>
-
-          {listings.length > 0 && (
-            <section className="card">
-              <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                <h4 style={{ margin: 0 }} className="gold">
-                  {t(lang, "memberOffersTitle")}
-                </h4>
-                <button className="btn" onClick={() => setActiveTab("sellers")}>
-                  {t(lang, "tabSellers")} →
-                </button>
-              </div>
-              <div className="h-scroll-strip">
-                {listings.slice(0, 12).map((l) => {
-                  const seller = profiles[l.seller_id];
-                  return (
-                    <div key={l.id} className="h-scroll-card" style={{ minWidth: 230 }}>
-                      <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                        <strong>
-                        <RoleCrown role={seller?.site_role} lang={lang} />
-                        {seller?.display_name || "Trader"}
-                      </strong>
-                        <span className="badge badge-neutral">{l.listing_type}</span>
-                      </div>
-                      <div className="green" style={{ fontSize: "0.85rem" }}>
-                        {(l.offering_json ?? []).map((x) => x.name).join(" + ")} ({formatValue(l.offering_bfv)})
-                      </div>
-                      <div className="amber" style={{ fontSize: "0.85rem" }}>
-                        {l.listing_type === "cash_sell"
-                          ? `${l.cash_price_egp ?? "—"} EGP`
-                          : `${(l.wanting_json ?? []).map((x) => x.name).join(" + ") || "Open"} (${formatValue(l.wanting_bfv)})`}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          <section className="card">
-          <div className="controls-row" style={{ marginBottom: 12 }}>
-            <input
-              className="input"
-              style={{ flex: 1, minWidth: 230 }}
-              placeholder={t(lang, "searchFruitPh")}
-              value={catQuery}
-              onChange={(e) => setCatQuery(e.target.value)}
-            />
-            <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
-              <option value="ALL">{t(lang, "allCategories")}</option>
-              <option value="Fruits">Fruits</option>
-              <option value="Skins">Skins</option>
-              <option value="Limiteds">Limiteds</option>
-              <option value="Gamepasses">Gamepasses</option>
-            </select>
-            <select value={priceMode} onChange={(e) => setPriceMode(e.target.value as "physical" | "perm")}>
-              <option value="physical">{t(lang, "modePhysical")}</option>
-              <option value="perm">{t(lang, "modePerm")}</option>
-            </select>
-          </div>
-
-          <div className="table-wrap" style={{ maxHeight: 580, overflowY: "auto" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>{t(lang, "colItem")}</th>
-                  <th>{t(lang, "colCategory")}</th>
-                  <th>{t(lang, "colBfv")}</th>
-                  <th>{t(lang, "colCash")}</th>
-                  <th>{t(lang, "colDemand")}</th>
-                  <th>{t(lang, "colTrend")}</th>
-                  <th>{t(lang, "colInStock")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCatalog.map((it) => {
-                  const val = itemValueForMode(it, priceMode);
-                  const cv = computeCashValuation(val, kitsuneBfv, anchorEgp, usdtEgp);
-                  const holders = fruitHolderStats.get(it.slug);
-                  return (
-                    <tr key={it.slug}>
-                      <td>
-                        <div className="controls-row" style={{ gap: 8, flexWrap: "nowrap" }}>
-                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={28} />
-                          <div>
-                            <strong>{it.name}</strong>
-                            {it.arabic_name && <div className="muted">{it.arabic_name}</div>}
-                          </div>
-                        </div>
-                      </td>
-                      <td>{it.category}</td>
-                      <td className="gold">{formatValue(val)}</td>
-                      <td>
-                        {cv.fairEgp > 0 ? `${cv.fairEgp.toFixed(1)} EGP ($${cv.fairUsdt.toFixed(2)})` : "—"}
-                      </td>
-                      <td>{it.demand}/10</td>
-                      <td>
-                        <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
-                      </td>
-                      <td>
-                        {holders ? (
-                          <button
-                            className="btn"
-                            onClick={() => {
-                              setSellerFruitFilter(it.name);
-                              setActiveTab("sellers");
-                            }}
-                          >
-                            {holders.totalUnits} ({holders.owners})
-                          </button>
-                        ) : (
-                          <span className="muted">0</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        </>
+        <ValueListPage
+          lang={lang}
+          catalog={catalog}
+          listings={listings}
+          profiles={profiles}
+          priceMode={priceMode}
+          onChangePriceMode={setPriceMode}
+          kitsuneBfv={kitsuneBfv}
+          anchorEgp={anchorEgp}
+          usdtEgp={usdtEgp}
+          searchQuery={catQuery}
+          onChangeSearchQuery={setCatQuery}
+          fruitHolderStats={fruitHolderStats}
+          onNavigate={navigate}
+          onFindInTrades={(it) => {
+            setSellerFruitFilter(it.name);
+            navigate("/trades", { item: it.slug });
+          }}
+        />
       )}
 
-      {/* TAB 2: VERIFIED SELLERS & OFFERS */}
+      {/* TAB 2: LIVE STOCK (#/stock) */}
+      {activeTab === "stock" && (
+        <StockPage
+          lang={lang}
+          catalog={catalog}
+          catalogMap={catalogMap}
+          session={session}
+          kitsuneBfv={kitsuneBfv}
+          anchorEgp={anchorEgp}
+          usdtEgp={usdtEgp}
+          stock={stock}
+          onRequireLogin={handleGoogleLogin}
+          onNavigate={navigate}
+        />
+      )}
+
+      {/* TAB 3: CALCULATOR PRO (#/calculator) */}
+      {activeTab === "calculator" && (
+        <CalculatorPage
+          lang={lang}
+          catalog={catalog}
+          catalogMap={catalogMap}
+          kitsuneBfv={kitsuneBfv}
+          anchorEgp={anchorEgp}
+          usdtEgp={usdtEgp}
+          routeQuery={routeQuery}
+          onNavigate={navigate}
+        />
+      )}
+
+      {/* TAB 4: TRADES HUB PRO (#/trades) */}
       {activeTab === "sellers" && (
-        <>
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "sellersTitle")}
-            </h3>
-            <div className="controls-row" style={{ marginBottom: 10 }}>
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 220 }}
-                placeholder={t(lang, "searchFruitPh")}
-                value={sellerFruitFilter}
-                onChange={(e) => setSellerFruitFilter(e.target.value)}
-              />
-              <label>
-                <input type="checkbox" checked={onlyCanDoNow} onChange={(e) => setOnlyCanDoNow(e.target.checked)} />{" "}
-                {t(lang, "filterCanDoNow")}
-              </label>
-              <label>
-                <input type="checkbox" checked={onlyDesktopSynced} onChange={(e) => setOnlyDesktopSynced(e.target.checked)} />{" "}
-                {t(lang, "filterDesktopOnly")}
-              </label>
-              <label>
-                <input type="checkbox" checked={onlyRobloxVerified} onChange={(e) => setOnlyRobloxVerified(e.target.checked)} />{" "}
-                {t(lang, "filterRobloxOnly")}
-              </label>
-              <label>
-                <input type="checkbox" checked={onlyCashSellers} onChange={(e) => setOnlyCashSellers(e.target.checked)} />{" "}
-                {t(lang, "filterCashOnly")}
-              </label>
-            </div>
-
-            <div className="grid-cards">
-              {filteredListings.map((l) => {
-                const seller = profiles[l.seller_id];
-                const match = myBag ? evaluateListingForMyBag(l, myBagCounts) : null;
-                return (
-                  <div key={l.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
-                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                      <strong>
-                        <RoleCrown role={seller?.site_role} lang={lang} />
-                        {seller?.display_name || "Trader"}
-                      </strong>
-                      <div className="controls-row">
-                        {seller?.desktop_verified && <span className="badge badge-hot">{t(lang, "desktopSyncedBadge")}</span>}
-                        {seller?.roblox_verified && (
-                          <span className="badge badge-gold">
-                            {t(lang, "robloxVerifiedBadge")}: {seller.roblox_username}
-                          </span>
-                        )}
-                        <span className="badge badge-neutral">Trust {seller?.trust_score ?? 100}%</span>
-                      </div>
-                    </div>
-
-                    <div className="controls-row" style={{ gap: 6, marginBottom: 4 }}>
-                      <span className="green">Offering:</span>
-                      {(l.offering_json ?? []).map((x) => (
-                        <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={18} />
-                          {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
-                        </span>
-                      ))}
-                      <span className="gold">({formatValue(l.offering_bfv)})</span>
-                    </div>
-                    <div className="controls-row" style={{ gap: 6 }}>
-                      <span className="amber">Wants:</span>
-                      {l.listing_type === "cash_sell" ? (
-                        <span>{l.cash_price_egp ?? "—"} EGP (${l.cash_price_usdt ?? "—"})</span>
-                      ) : (
-                        <>
-                          {(l.wanting_json ?? []).map((x) => (
-                            <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={18} />
-                              {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
-                            </span>
-                          ))}
-                          <span>({formatValue(l.wanting_bfv)})</span>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="controls-row" style={{ marginTop: 8 }}>
-                      <span className={`badge ${l.beli_ok ? "badge-hot" : "badge-warn"}`}>
-                        {l.beli_ok ? t(lang, "beliOk") : t(lang, "beliLock")}
-                      </span>
-                      {match && l.listing_type === "trade" && (
-                        <span className={`badge ${match.status === "CAN_DO_NOW" ? "badge-hot" : match.status === "NEAR_MATCH" ? "badge-gold" : "badge-neutral"}`}>
-                          {match.status === "CAN_DO_NOW"
-                            ? t(lang, "canDoNow")
-                            : match.status === "NEAR_MATCH"
-                            ? `${t(lang, "nearMatch")}: ${match.missingNames.join(", ")}`
-                            : `Missing: ${match.missingNames.slice(0, 2).join(", ")}`}
-                        </span>
-                      )}
-                    </div>
-
-                    {l.notes && <p className="muted" style={{ marginBottom: 6 }}>{l.notes}</p>}
-
-                    <div className="controls-row" style={{ marginTop: 10 }}>
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => {
-                          setChatRoom(`deal:${l.id}`);
-                          setActiveTab("chat");
-                        }}
-                      >
-                        {t(lang, "openChatBtn")}
-                      </button>
-                      {session?.user?.id === l.seller_id ? (
-                        <>
-                          <button className="btn btn-green" onClick={() => handleCompleteListing(l.id)}>
-                            {t(lang, "markDoneBtn")}
-                          </button>
-                          <button className="btn btn-danger" onClick={() => handleDeleteListing(l.id)}>
-                            {t(lang, "deleteOfferBtn")}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          className="btn btn-danger"
-                          onClick={() => {
-                            setReportAccusedId(l.seller_id);
-                            setActiveTab("safety");
-                          }}
-                        >
-                          {t(lang, "reportBtn")}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              {filteredListings.length === 0 && <div className="muted">No matching active seller offers yet.</div>}
-            </div>
-          </section>
-
-          {session && !banState.banned ? (
-            <section className="card">
-              <h3 style={{ marginTop: 0 }} className="gold">
-                {t(lang, "postOfferTitle")}
-              </h3>
-              {(() => {
-                const bagItems = myBag?.items_json ?? [];
-                const effectiveSource = newOfferSource === "bag" && bagItems.length > 0 ? "bag" : "catalog";
-                const selectableList: Array<{ slug: string; label: string; unitBfv: number }> =
-                  effectiveSource === "bag"
-                    ? bagItems.map((b) => {
-                        const c = catalogMap.get(b.slug);
-                        const uv = c?.physical_value ?? b.unit_bfv ?? 0;
-                        return { slug: b.slug, label: `${b.name} ×${b.qty} (${formatValue(uv)})`, unitBfv: uv };
-                      })
-                    : catalog.map((c) => ({
-                        slug: c.slug,
-                        label: `${c.name} (${formatValue(c.physical_value)})`,
-                        unitBfv: c.physical_value,
-                      }));
-                const selectedValidSlug = selectableList.some((s) => s.slug === newOfferSlug)
-                  ? newOfferSlug
-                  : selectableList[0]?.slug || "kitsune";
-
-                const previewItems =
-                  newOfferBundle.length > 0
-                    ? newOfferBundle
-                    : [{ slug: selectedValidSlug, qty: Math.max(1, newOfferQty) }];
-                const previewBfv = previewItems.reduce(
-                  (sum, it) => sum + (catalogMap.get(it.slug)?.physical_value ?? 0) * it.qty,
-                  0
-                );
-                const previewCash = computeCashValuation(previewBfv, kitsuneBfv, anchorEgp, usdtEgp);
-
-                return (
-                  <form onSubmit={handleCreateListing} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                    <div className="controls-row">
-                      <select value={newOfferType} onChange={(e) => setNewOfferType(e.target.value as "trade" | "cash_sell" | "cash_buy")}>
-                        <option value="trade">In-Game Trade</option>
-                        <option value="cash_sell">Cash Sell (EGP / USDT)</option>
-                        <option value="cash_buy">Cash Buy (EGP / USDT)</option>
-                      </select>
-                      <select
-                        value={effectiveSource}
-                        onChange={(e) => {
-                          const src = e.target.value as "bag" | "catalog";
-                          setNewOfferSource(src);
-                          if (src === "bag" && bagItems[0]) setNewOfferSlug(bagItems[0].slug);
-                        }}
-                      >
-                        {bagItems.length > 0 && <option value="bag">{t(lang, "sourceMyBag")} ({bagItems.length})</option>}
-                        <option value="catalog">{t(lang, "sourceAllCatalog")}</option>
-                      </select>
-                      <select
-                        value={selectedValidSlug}
-                        onChange={(e) => setNewOfferSlug(e.target.value)}
-                      >
-                        {selectableList.map((s) => (
-                          <option key={s.slug} value={s.slug}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        className="input"
-                        type="number"
-                        min={1}
-                        max={99}
-                        style={{ width: 68 }}
-                        value={newOfferQty}
-                        onChange={(e) => setNewOfferQty(Math.max(1, Number(e.target.value) || 1))}
-                      />
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => {
-                          setNewOfferBundle((prev) => {
-                            const ex = prev.find((x) => x.slug === selectedValidSlug);
-                            if (ex) {
-                              return prev.map((x) =>
-                                x.slug === selectedValidSlug ? { ...x, qty: x.qty + newOfferQty } : x
-                              );
-                            }
-                            return [...prev, { slug: selectedValidSlug, qty: newOfferQty }];
-                          });
-                        }}
-                      >
-                        ➕ Bundle
-                      </button>
-                    </div>
-
-                    {newOfferBundle.length > 0 && (
-                      <div className="controls-row">
-                        <span className="muted">Bundle:</span>
-                        {newOfferBundle.map((b) => (
-                          <button
-                            key={b.slug}
-                            type="button"
-                            className="btn"
-                            onClick={() => setNewOfferBundle((prev) => prev.filter((x) => x.slug !== b.slug))}
-                          >
-                            {catalogMap.get(b.slug)?.name || b.slug} ×{b.qty} ✕
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="controls-row">
-                      {newOfferType === "trade" ? (
-                        <select value={newWantSlug} onChange={(e) => setNewWantSlug(e.target.value)}>
-                          {catalog.map((c) => (
-                            <option key={c.slug} value={c.slug}>
-                              Want: {c.name} ({formatValue(c.physical_value)})
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <>
-                          <select
-                            value={newOfferPricing}
-                            onChange={(e) => setNewOfferPricing(e.target.value as "site" | "custom")}
-                          >
-                            <option value="site">{t(lang, "priceModeSite")}</option>
-                            <option value="custom">{t(lang, "priceModeCustom")}</option>
-                          </select>
-                          {newOfferPricing === "site" ? (
-                            <span className="badge badge-hot">
-                              🏷️ {previewCash.fairEgp.toFixed(1)} EGP (${previewCash.fairUsdt.toFixed(2)}) • {formatValue(previewBfv)}
-                            </span>
-                          ) : (
-                            <>
-                              <input
-                                className="input"
-                                type="number"
-                                step="0.5"
-                                placeholder="Price EGP"
-                                value={newCashEgp}
-                                onChange={(e) => setNewCashEgp(e.target.value)}
-                              />
-                              {newCashEgp && usdtEgp > 0 && (
-                                <span className="muted">
-                                  (${(Number(newCashEgp) / usdtEgp).toFixed(2)} USDT)
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </>
-                      )}
-                      <input
-                        className="input"
-                        style={{ flex: 1, minWidth: 180 }}
-                        placeholder="Optional note..."
-                        value={newOfferNotes}
-                        onChange={(e) => setNewOfferNotes(e.target.value)}
-                      />
-                      <button className="btn btn-green" type="submit">
-                        Post Offer
-                      </button>
-                    </div>
-                  </form>
-                );
-              })()}
-            </section>
-          ) : (
-            <div className="banner-info">{t(lang, "needLoginMsg")}</div>
-          )}
-        </>
+        <TradesPage
+          lang={lang}
+          session={session}
+          banState={banState}
+          catalog={catalog}
+          catalogMap={catalogMap}
+          profiles={profiles}
+          bags={bags}
+          myBag={myBag}
+          myBagCounts={myBagCounts}
+          listings={listings}
+          blacklist={blacklist}
+          kitsuneBfv={kitsuneBfv}
+          anchorEgp={anchorEgp}
+          usdtEgp={usdtEgp}
+          routeQuery={routeQuery}
+          sellerFilter={sellerFruitFilter}
+          onChangeSellerFilter={setSellerFruitFilter}
+          onNavigate={navigate}
+          onOpenDm={(uid) => handleOpenDm(uid)}
+          onRequireLogin={handleGoogleLogin}
+          onReportSeller={(uid) => {
+            setReportAccusedId(uid);
+            setActiveTab("safety");
+          }}
+          onReloadPublicData={() => loadPublicData(session)}
+          onStatusNotice={setStatusNotice}
+        />
       )}
 
       {/* TAB 3: LIVE BAGS & DESKTOP SYNC BRIDGE */}
@@ -2201,12 +1634,10 @@ export default function App() {
                               className="btn btn-green"
                               style={{ padding: "2px 6px", fontSize: "0.72rem" }}
                               onClick={() => {
-                                setNewOfferSource("bag");
-                                setNewOfferType("cash_sell");
-                                setNewOfferSlug(it.slug);
-                                setNewOfferQty(1);
-                                setNewOfferBundle([]);
-                                setActiveTab("sellers");
+                                navigate("/trades", {
+                                  draft_g: `${it.slug}:p`,
+                                  draft_type: "cash_sell",
+                                });
                               }}
                             >
                               {t(lang, "sellFromBagBtn")}

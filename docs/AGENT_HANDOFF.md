@@ -1,5 +1,74 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Trade Hub — Phase 4 (Trades Hub Pro, Make Offer, Bag Verified, Anti-Scam Firewall) — Done, 2026-12-14 19:26 Africa/Cairo (+02:00)
+
+- **الفرع:** مكتمل على `feature/bfv-trade-hub` وجاهز للمراجعة والدمج في `main` والنشر.
+- **حارس الروابط والاحتيال (`web/src/lib/antiScam.ts`):**
+  - إنشاء `validateUserTextForScamLinks()` المعتمد على `checkSuspiciousLinks` بالإضافة إلى رصد النطاقات المشبوهة بدون `http(s)` (مثل `robiox.com`, `r0blox.com`, `roblox-trade.*`, `rbx-*`, `discord.gg/*`, والمختصرات `bit.ly`/`tinyurl.com`) مع السماح فقط بـ `roblox.com` و`bloxfruitsvalues.com`.
+- **إدارة العروض والمحفوظات (`web/src/hooks/useTradesHub.ts`):**
+  - ربط `saved_listings` (`toggleSaveListing`) و`trade_offers` (`submitOffer`, `updateOfferStatus`) مع اشتراك Supabase Realtime، وإضافة `verifyOfferingAgainstBag()` للتحقق من ملكية الشنطة الموثّقة (`bag_verified`).
+- **مكونات وصفحة السوق (`web/src/components/TradeListingCard.tsx`, `web/src/components/MakeOfferModal.tsx`, `web/src/pages/TradesPage.tsx`):**
+  - صفحة `#/trades` بـ 5 تبويبات فرعية (`All Trades`, `For You`, `Saved`, `My Trades`, `Verified Sellers`)، مع نافذة إنشاء الإعلان (استقبال مسودة الحاسبة `?draft_g=...&draft_t=...` ومسودة الشنطة `?draft_type=cash_sell`)، ونافذة `MakeOfferModal` المرتبطة بـ `ItemPickerModal` والـ Messenger DM (`activeDmUid`).
+- **الربط والتصميم (`web/src/App.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`, `web/src/lib/types.ts`):**
+  - ربط `TradesPage` وتحديث زر `"💰 Sell / Offer"` في تبويب الشنطة لفتح مسودة الإعلان مباشرةً، وإضافة ترجمة `EN/AR` الكاملة والتنسيقات المتجاوبة.
+- **الفحوصات المنفّذة فعلياً:**
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`) نجح بـ 0 أخطاء.
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 73 tests — OK`.
+
+## BFV Trade Hub — Phase 3 (Calculator Pro, Mixed W/F/L Math, 40% Beli Auto-Filler, ItemPickerModal) — Done, 2026-12-14 19:20 Africa/Cairo (+02:00)
+
+- **الفرع:** مستمر على `feature/bfv-trade-hub` (دون دمج في `main` بعد).
+- **محرك الحسابات (`web/src/lib/types.ts`, `web/src/lib/bfvMath.ts`):**
+  - إضافة `CalcSlotItem`، و`TradeVerdict` (`BIG_WIN` / `WIN` / `SMALL_WIN` / `FAIR` / `SMALL_LOSS` / `LOSS` / `BIG_LOSS`)، ودالة `evaluateTradeWFL()` (دعم مختلط `Physical`/`Perm`، متوسط الطلب، وصافي الربح بالـ `BFV` و`EGP`/`USDT`).
+  - إضافة `computeMixedBeliCheckAndFiller()`: يعفي تلقائياً صفقات `Perm` / `Gamepasses` / `Limiteds` / `Skins` (`bypassReason: "perm_or_special"`، `limitPct: 100`)، ويفحص حد `40% Beli` للفواكه العادية مع اقتراح أرخص 3 فواكه تسد الفجوة (`suggestedFillers`).
+- **الواجهة الجديدة (`web/src/components/ItemPickerModal.tsx`, `web/src/pages/CalculatorPage.tsx`, `web/src/App.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`):**
+  - إنشاء نافذة `ItemPickerModal` القابلة لإعادة الاستخدام (تُستخدم أيضاً في المرحلة 4 لـ `#/trades`) مع بحث فوري EN/AR/Slug، فلاتر الفئات، ومبدّل `Physical / Perm` مع تعطيل `Perm` تلقائياً للعناصر الخاصة.
+  - بناء `CalculatorPage` على `#/calculator`: جدول 4 خانات لكل طرف، تبديل `Physical/Perm` داخل الخانة، Swap Sides، Clear All، Copy Share Link (`#/calculator?g=...&t=...`)، استقبال `?add=<slug>`، وأزرار `Add Filler` بضغطة واحدة، وزر `Post as Trade` (`#/trades?draft_g=...&draft_t=...`).
+- **الفحوصات المنفّذة فعلياً:**
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`) نجح بـ 0 أخطاء.
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 73 tests — OK`.
+- **الخطوة التالية:** المرحلة 4 (`#/trades` — Trades Hub الكامل مع `Make Offer` و`Saved`).
+
+## BFV Trade Hub — Phase 2 (Hash Routing, Ctrl+K Search, Value List Pro, Live Stock Page) — Done, 2026-12-14 19:14 Africa/Cairo (+02:00)
+
+- **الفرع:** مستمر على `feature/bfv-trade-hub` (دون دمج في `main` بعد).
+- **البنية الجديدة للواجهة (`web/`):**
+  - `web/src/hooks/useHashRoute.ts` (جديد): Hash Router خفيف بدون مكتبات خارجية يدعم `#/value-list`, `#/stock`, `#/calculator`, `#/trades`, `#/bags`, `#/chat`, `#/safety`, `#/admin` مع معاملات البحث (`?q=`, `?item=`, `?add=`) وأزرار الرجوع/التقدم وحماية تجزئة Google OAuth (`#access_token=`).
+  - `web/src/hooks/useStock.ts` (جديد): جلب آخر لقطات `stock_snapshots` (العادي 4h والميراج 2h + آخر 10 تاريخياً) مع اشتراك Supabase Realtime، وحساب مؤقتات العد التنازلي كل ثانية مع fallback ذكي لتوقيت UTC، وإدارة اشتراكات `public.stock_alerts` عبر `toggleAlert()`.
+  - `web/src/components/FruitIcon.tsx` (جديد): فصل `FruitIcon` و`RoleCrown` كمكوّن مشترك بدون تكرار.
+  - `web/src/components/CommandSearch.tsx` (جديد): بحث سريع شامل يفتح بـ `Ctrl+K` / `Cmd+K` أو من شريط التبويبات للتنقل بالكيبورد (`ArrowUp/Down/Enter/Esc`) بين الصفحات وعناصر الكتالوج.
+  - `web/src/pages/ValueListPage.tsx` (جديد): صفحة `#/value-list` المطوّرة بفئات (`All/Fruits/Skins/Limiteds/Gamepasses`)، التبديل بين `Physical/Perm`، فلاتر الحالة/الترند، الفرز، البحث بالعربي والإنجليزي والـ `slug`، التقييم بالكاش EGP/USDT، نسبة تغيّر آخر 7 أيام، شريط الطلب، وأزرار `Compare in Calculator` و`Find in Trades`.
+  - `web/src/pages/StockPage.tsx` (جديد): صفحة `#/stock` بمؤقتي `Normal (4h)` و`Mirage (2h)` بالتوقيت المحلي وUTC، شبكة الفواكه الحية مع شارة `NEW` ومؤشر تأثير السوق (`demand >= 7` أو `>= 10M`) وأجراس `stock_alerts` ودرج إدارة التنبيهات وسجل آخر 10 لقطات.
+  - `web/src/App.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`: ربط التبويبات الجديدة + واجهة `#/calculator` التمهيدية للمرحلة 3 + ترجمة `EN/AR` كاملة وتنسيقات متجاوبة متوافقة مع الموبايل، مع الحفاظ التام على `Sellers`, `Bags`, `Chat`, `Safety`, `Admin`, `Messenger DM`, `Google Auth`, و`Desktop Sync`.
+- **الفحوصات المنفّذة فعلياً:**
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`) نجح بـ 0 أخطاء (`81 modules`, obfuscated JS).
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: فحص سلامة مستمر (73 اختباراً ناجحاً).
+- **الخطوة التالية:** المرحلة 3 (`#/calculator` — BFV Trade Calculator Pro).
+
+## BFV Trade Hub — Phase 1 (Branch, Stock/Catalog Scraper, Supabase Sync Script & CI, Web Types) — Done, 2026-12-14 19:06 Africa/Cairo (+02:00)
+
+- **الفرع وقواعد Git (`.gitignore`):**
+  - إنشاء والانتقال إلى فرع `feature/bfv-trade-hub`.
+  - إضافة `bfv_phase*_report.md` و `phase*_*.md` إلى `.gitignore` لمنع رفع تقارير ومواصفات المراحل المؤقتة.
+- **السكرابر ونماذج البيانات (`bfv/models.py`, `bfv/scraper.py`):**
+  - إضافة الحقول الاختيارية الافتراضية (`robux_price=0`, `perm_demand=0`, `value_min=0`, `value_max=0`) إلى `FruitItem` مع الحفاظ على التوافق العكسي الكامل و`to_dict()` / `from_dict()`.
+  - إضافة `STOCK_URL`, `parse_stock_payload()`, `fetch_live_stock_async()`, و`fetch_live_stock()` لجلب وتفكيك بيانات الستوك الحي (`normal` دورة 4 ساعات و`mirage` دورة ساعتين بتوقيت ISO-8601 UTC) من `https://bloxfruitsvalues.com/stock`.
+  - استخراج `robux_price` و`perm_demand` (و`value_min`/`value_max` إن ظهرت) في `_extract_list_items_from_rsc()` و`_parse_single_item_page()`.
+- **مزامنة السوق والجدولة (`scripts/sync_market_to_supabase.py`, `.github/workflows/sync-bfv.yml`):**
+  - سكربت مزامنة يدعم `--mode stock | catalog | both` و`--dry-run` مع الحفاظ على `arabic_name` و`icon_url` في `catalog_items` وتسجيل `catalog_value_history` وحساب `value_7d_ago` من أقدم لقطة خلال آخر 7 أيام، واستدعاء `bfv_sync_stock_snapshot` للستوك.
+  - Workflow GitHub Actions مجدول كل 15 دقيقة للستوك (`*/15 * * * *`) وعلى رأس كل ساعة للكتالوج (`0 * * * *`) مع `workflow_dispatch`.
+- **أنواع الواجهة (`web/src/lib/types.ts` فقط):**
+  - توسعة `CatalogItem` و`MarketListingRow` و`NotificationRow` (`trade_offer`, `trade_accept`, `stock_alert`)، وإضافة `StockRawItem`, `StockSnapshotRow`, `StockAlertRow`, `TradeOfferRow`, `SavedListingRow`, `CatalogValueHistoryRow`.
+- **الاختبارات والفحوصات المنفّذة فعلياً:**
+  - `.venv\Scripts\python.exe -m py_compile` على الملفات المعدّلة: نجح (`PY_COMPILE_OK`).
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 73 tests in 0.340s — OK` (يشمل الـ 68 اختباراً السابقة + 5 اختبارات جديدة في `tests/test_stock_and_sync.py`).
+  - `scripts/sync_market_to_supabase.py --mode stock --dry-run`: نجح (`normal`: 7 عناصر، `mirage`: 8 عناصر).
+  - `scripts/sync_market_to_supabase.py --mode catalog --dry-run`: نجح (`count`: 93 عنصراً).
+  - `web/` `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`): نجح (`75 modules` + تشفير `index-Dkq-xKKD.js` بحجم `2893 KB`).
+- **خطوات متبقية للمستخدم / المرحلة 2:**
+  - إضافة `SUPABASE_URL` و`SUPABASE_SERVICE_ROLE_KEY` في GitHub Actions Secrets قبل أول تشغيل آلي للـ Workflow.
+  - تنفيذ المرحلة 2 (واجهة `App.tsx` و`styles.css` لعرض الستوك الحي، رسم تطور الأسعار لـ 7 أيام، وعروض `/trades` و`Make Offer` و`Saved`).
+
 ## BFV Hub v2.2 (Treasure Full-Scroll Sync, Messenger + Notifications, Admin CPanel v8) — Done, 2026-12-14 18:15 Africa/Cairo (+02:00)
 
 - **البرنامج (`bfv/detector.py`, `main.py`, `bfv/account_menu.py`):**

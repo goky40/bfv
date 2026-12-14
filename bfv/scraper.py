@@ -6,10 +6,10 @@ import json
 import re
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 import httpx
 from PIL import Image
@@ -24,6 +24,7 @@ LIST_ENDPOINTS = [
     ("Gamepasses", f"{BASE_URL}/value-list/gamepasses"),
 ]
 SITEMAP_URL = f"{BASE_URL}/sitemaps/bloxfruits.xml"
+STOCK_URL = f"{BASE_URL}/stock"
 
 HEADERS = {
     "User-Agent": (
@@ -152,12 +153,30 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
 
         perm_str = ""
         perm_int = 0
+        perm_demand = 0
+        perm_robux_price = 0
         faces = obj.get("faces")
         if isinstance(faces, dict):
             perm_obj = faces.get("Permanent")
-            if isinstance(perm_obj, dict) and perm_obj.get("value"):
-                perm_str = str(perm_obj["value"])
-                perm_int = parse_value(perm_str)
+            if isinstance(perm_obj, dict):
+                if perm_obj.get("value"):
+                    perm_str = str(perm_obj["value"])
+                    perm_int = parse_value(perm_str)
+                try:
+                    perm_demand = int(perm_obj.get("demand") or 0)
+                except Exception:
+                    perm_demand = 0
+                perm_facts = perm_obj.get("facts")
+                if isinstance(perm_facts, list):
+                    for pf in perm_facts:
+                        if isinstance(pf, dict) and pf.get("label") == "Robux Price" and pf.get("figure"):
+                            perm_robux_price = parse_value(str(pf["figure"]))
+
+        if perm_demand <= 0:
+            try:
+                perm_demand = int(obj.get("permDemand") or obj.get("perm_demand") or 0)
+            except Exception:
+                perm_demand = 0
 
         rarity = ""
         r_obj = obj.get("rarity")
@@ -177,6 +196,7 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
 
         category = default_category
         beli_price = 0
+        robux_price = 0
         facts = obj.get("facts")
         if isinstance(facts, list):
             for f in facts:
@@ -188,8 +208,15 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
                     category = str(fig)
                 elif lbl == "Beli Price" and fig:
                     beli_price = parse_value(str(fig))
+                elif lbl == "Robux Price" and fig:
+                    robux_price = parse_value(str(fig))
+        if robux_price <= 0:
+            robux_price = parse_value(obj.get("robuxPrice") or obj.get("robux_price") or perm_robux_price)
         if slug in CANONICAL_FRUIT_BELI:
             beli_price = CANONICAL_FRUIT_BELI[slug]
+
+        value_min = parse_value(obj.get("valueMin") or obj.get("value_min") or 0)
+        value_max = parse_value(obj.get("valueMax") or obj.get("value_max") or 0)
 
         image_path = str(obj.get("image", "") or "").lstrip("/")
         image_url = (
@@ -215,6 +242,10 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
                 image_path=image_path,
                 image_url=image_url,
                 aliases=_build_aliases(name, slug),
+                robux_price=robux_price,
+                perm_demand=perm_demand,
+                value_min=value_min,
+                value_max=value_max,
             )
         )
     return items
@@ -286,6 +317,26 @@ def _parse_single_item_page(slug: str, body: str) -> FruitItem | None:
     if slug in CANONICAL_FRUIT_BELI:
         beli_price = CANONICAL_FRUIT_BELI[slug]
 
+    robux_price = 0
+    m_rbx = re.search(r'"label":"Robux Price","figure":"([^"]+)"', rsc)
+    if m_rbx:
+        robux_price = parse_value(m_rbx.group(1))
+
+    perm_demand = 0
+    m_pdem = re.search(r'"Permanent":\{.*?"demand":(\d+)', rsc, re.S)
+    if m_pdem:
+        perm_demand = int(m_pdem.group(1))
+
+    value_min = 0
+    m_vmin = re.search(r'"valueMin":([0-9]+|"[^"]+")', rsc)
+    if m_vmin:
+        value_min = parse_value(m_vmin.group(1).strip('"'))
+
+    value_max = 0
+    m_vmax = re.search(r'"valueMax":([0-9]+|"[^"]+")', rsc)
+    if m_vmax:
+        value_max = parse_value(m_vmax.group(1).strip('"'))
+
     # Extract primary image path
     image_path = ""
     m_img = re.search(r"/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)", body)
@@ -313,7 +364,175 @@ def _parse_single_item_page(slug: str, body: str) -> FruitItem | None:
         image_path=image_path,
         image_url=image_url,
         aliases=_build_aliases(name, slug),
+        robux_price=robux_price,
+        perm_demand=perm_demand,
+        value_min=value_min,
+        value_max=value_max,
     )
+
+
+def _normalize_iso_utc(raw_ts: str | None, fallback_dt: datetime) -> str:
+    """Parse an ISO-8601 timestamp string into canonical UTC ISO-8601 ('...Z')."""
+    if raw_ts:
+        txt = str(raw_ts).strip()
+        if txt.endswith("Z"):
+            txt = txt[:-1] + "+00:00"
+        try:
+            dt = datetime.fromisoformat(txt).astimezone(timezone.utc)
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            pass
+    return fallback_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _default_stock_cycle(now_utc: datetime, hours: int) -> tuple[datetime, datetime]:
+    """Compute aligned UTC stock cycle boundaries (4h for normal, 2h for mirage)."""
+    start_hour = (now_utc.hour // hours) * hours
+    start_dt = now_utc.replace(hour=start_hour, minute=0, second=0, microsecond=0)
+    return start_dt, start_dt + timedelta(hours=hours)
+
+
+def _stock_slug(name: str, obj: dict[str, Any]) -> str:
+    raw_key = str(obj.get("valueKey") or obj.get("slug") or "").strip().lower()
+    if raw_key:
+        if "/items/" in raw_key:
+            raw_key = raw_key.split("/items/")[-1]
+        raw_key = raw_key.strip("/#? ")
+        if raw_key:
+            return raw_key
+    return normalize_name(name).replace(" ", "-")
+
+
+def _parse_dealer_stock_block(obj: dict[str, Any], cycle_hours: int, now_utc: datetime) -> dict[str, Any]:
+    cur = obj.get("current") if isinstance(obj.get("current"), dict) else {}
+    rotations = obj.get("rotations") if isinstance(obj.get("rotations"), list) else []
+    now_rot = next(
+        (r for r in rotations if isinstance(r, dict) and r.get("state") == "now"),
+        {},
+    )
+    fallback_start, fallback_end = _default_stock_cycle(now_utc, cycle_hours)
+    cycle_start = _normalize_iso_utc(cur.get("startsAt") or now_rot.get("startsAt"), fallback_start)
+    cycle_end = _normalize_iso_utc(cur.get("endsAt") or now_rot.get("endsAt"), fallback_end)
+
+    raw_list = obj.get("items")
+    if not isinstance(raw_list, list) or not raw_list:
+        raw_list = now_rot.get("items") if isinstance(now_rot.get("items"), list) else []
+
+    parsed_items: list[dict[str, Any]] = []
+    seen_slugs: set[str] = set()
+    for entry in raw_list:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        slug = _stock_slug(name, entry)
+        if not slug or slug in seen_slugs:
+            continue
+        seen_slugs.add(slug)
+
+        beli_price = 0
+        robux_price = 0
+        price_obj = entry.get("price")
+        if isinstance(price_obj, dict):
+            amount_val = parse_value(price_obj.get("amount"))
+            unit_str = str(price_obj.get("unit") or "").strip().lower()
+            if "robux" in unit_str:
+                robux_price = amount_val
+            else:
+                beli_price = amount_val
+        else:
+            beli_price = parse_value(entry.get("beli_price") or entry.get("beliPrice") or 0)
+
+        if robux_price <= 0:
+            robux_price = parse_value(entry.get("robuxPrice") or entry.get("robux_price") or 0)
+        if beli_price <= 0 and slug in CANONICAL_FRUIT_BELI:
+            beli_price = CANONICAL_FRUIT_BELI[slug]
+
+        row: dict[str, Any] = {
+            "slug": slug,
+            "name": name,
+            "beli_price": beli_price,
+        }
+        if robux_price > 0:
+            row["robux_price"] = robux_price
+        parsed_items.append(row)
+
+    return {
+        "cycle_start": cycle_start,
+        "cycle_end": cycle_end,
+        "items": parsed_items,
+    }
+
+
+def parse_stock_payload(body: str, fetched_at: datetime | None = None) -> dict[str, Any]:
+    """Parse Next.js RSC HTML from bloxfruitsvalues.com/stock into normal & mirage blocks."""
+    now_utc = (fetched_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    rsc = _decode_rsc(body)
+    decoder = json.JSONDecoder()
+
+    dealers: dict[str, dict[str, Any]] = {}
+    for m in re.finditer(r'\{"id":"(blox-fruit-dealer|mirage-dealer)"', rsc):
+        try:
+            obj, _ = decoder.raw_decode(rsc, m.start())
+        except Exception:
+            continue
+        if isinstance(obj, dict) and obj.get("id"):
+            dealers[str(obj["id"])] = obj
+
+    norm_start, norm_end = _default_stock_cycle(now_utc, 4)
+    mir_start, mir_end = _default_stock_cycle(now_utc, 2)
+
+    normal_block = (
+        _parse_dealer_stock_block(dealers["blox-fruit-dealer"], 4, now_utc)
+        if "blox-fruit-dealer" in dealers
+        else {
+            "cycle_start": _normalize_iso_utc(None, norm_start),
+            "cycle_end": _normalize_iso_utc(None, norm_end),
+            "items": [],
+        }
+    )
+    mirage_block = (
+        _parse_dealer_stock_block(dealers["mirage-dealer"], 2, now_utc)
+        if "mirage-dealer" in dealers
+        else {
+            "cycle_start": _normalize_iso_utc(None, mir_start),
+            "cycle_end": _normalize_iso_utc(None, mir_end),
+            "items": [],
+        }
+    )
+
+    return {
+        "source": STOCK_URL,
+        "fetched_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "normal": normal_block,
+        "mirage": mirage_block,
+    }
+
+
+async def fetch_live_stock_async(timeout: float = 15.0) -> dict[str, Any]:
+    """Fetch and parse live Normal (4h) and Mirage (2h) Blox Fruits Dealer stocks."""
+    last_err: Exception | None = None
+    async with httpx.AsyncClient(
+        headers=HEADERS,
+        timeout=httpx.Timeout(timeout, connect=min(8.0, timeout)),
+        follow_redirects=True,
+    ) as client:
+        for attempt in range(2):
+            try:
+                resp = await client.get(STOCK_URL)
+                if resp.status_code == 200 and resp.text:
+                    return parse_stock_payload(resp.text)
+                last_err = RuntimeError(f"HTTP {resp.status_code} from {STOCK_URL}")
+            except Exception as exc:
+                last_err = exc
+            await asyncio.sleep(0.4 * (attempt + 1))
+    raise RuntimeError(f"Failed to fetch live stock from {STOCK_URL}: {last_err}")
+
+
+def fetch_live_stock(timeout: float = 15.0) -> dict[str, Any]:
+    """Synchronous wrapper returning live Normal (4h) and Mirage (2h) stock data."""
+    return asyncio.run(fetch_live_stock_async(timeout=timeout))
 
 
 class PriceCatalog:

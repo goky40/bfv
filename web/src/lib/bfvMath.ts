@@ -1,4 +1,6 @@
-import { BagEntry, CatalogItem, MarketListingRow } from "./types";
+import { BagEntry, CalcSlotItem, CatalogItem, MarketListingRow } from "./types";
+
+export type { CalcSlotItem };
 
 export function formatValue(val: number): string {
   if (!Number.isFinite(val) || val <= 0) return "0";
@@ -134,4 +136,264 @@ export function trendColorClass(trend: string): string {
   if (low === "overpaid" || low === "doing well" || low === "recovering") return "badge-hot";
   if (low === "declining" || low === "lowering" || low === "underpaid") return "badge-warn";
   return "badge-neutral";
+}
+
+export type TradeVerdict =
+  | "BIG_WIN"
+  | "WIN"
+  | "SMALL_WIN"
+  | "FAIR"
+  | "SMALL_LOSS"
+  | "LOSS"
+  | "BIG_LOSS";
+
+export interface TradeEvaluation {
+  giveBfv: number;
+  getBfv: number;
+  diffBfv: number;
+  diffPct: number;
+  verdict: TradeVerdict;
+  giveDemand: number;
+  getDemand: number;
+  giveEgp: number;
+  getEgp: number;
+  diffEgp: number;
+  giveUsdt: number;
+  getUsdt: number;
+  diffUsdt: number;
+}
+
+export interface BeliFillerSuggestion {
+  item: CatalogItem;
+  beliPrice: number;
+  physicalValue: number;
+  coversGap: boolean;
+}
+
+export interface MixedBeliCheckResult {
+  beliGive: number;
+  beliGet: number;
+  beliDiffPct: number;
+  limitPct: number;
+  beliOk: boolean;
+  bypassReason: "perm_or_special" | null;
+  lowerSide: "give" | "get" | null;
+  minBeliNeeded: number;
+  suggestedFillers: BeliFillerSuggestion[];
+}
+
+export function evaluateTradeWFL(
+  youGive: CalcSlotItem[],
+  youGet: CalcSlotItem[],
+  catalogMap: Map<string, CatalogItem>,
+  kitsuneBfv: number,
+  anchorEgp: number,
+  usdtToEgp: number
+): TradeEvaluation {
+  let giveBfv = 0;
+  let getBfv = 0;
+  let giveDemandSum = 0;
+  let giveUnits = 0;
+  let getDemandSum = 0;
+  let getUnits = 0;
+
+  for (const slot of youGive) {
+    const it = catalogMap.get(slot.slug);
+    if (!it) continue;
+    const qty = Math.max(1, Number(slot.qty) || 1);
+    giveBfv += itemValueForMode(it, slot.mode) * qty;
+    const dem = slot.mode === "perm" && (it.perm_demand ?? 0) > 0 ? it.perm_demand! : it.demand;
+    giveDemandSum += (dem || 0) * qty;
+    giveUnits += qty;
+  }
+
+  for (const slot of youGet) {
+    const it = catalogMap.get(slot.slug);
+    if (!it) continue;
+    const qty = Math.max(1, Number(slot.qty) || 1);
+    getBfv += itemValueForMode(it, slot.mode) * qty;
+    const dem = slot.mode === "perm" && (it.perm_demand ?? 0) > 0 ? it.perm_demand! : it.demand;
+    getDemandSum += (dem || 0) * qty;
+    getUnits += qty;
+  }
+
+  const diffBfv = getBfv - giveBfv;
+  const diffPct =
+    giveBfv > 0
+      ? (diffBfv / giveBfv) * 100
+      : getBfv > 0
+      ? 100
+      : 0;
+
+  let verdict: TradeVerdict = "FAIR";
+  if (diffPct > 25) verdict = "BIG_WIN";
+  else if (diffPct > 10) verdict = "WIN";
+  else if (diffPct > 5) verdict = "SMALL_WIN";
+  else if (diffPct >= -5) verdict = "FAIR";
+  else if (diffPct >= -10) verdict = "SMALL_LOSS";
+  else if (diffPct >= -25) verdict = "LOSS";
+  else verdict = "BIG_LOSS";
+
+  const giveCash = computeCashValuation(giveBfv, kitsuneBfv, anchorEgp, usdtToEgp);
+  const getCash = computeCashValuation(getBfv, kitsuneBfv, anchorEgp, usdtToEgp);
+
+  return {
+    giveBfv,
+    getBfv,
+    diffBfv,
+    diffPct,
+    verdict,
+    giveDemand: giveUnits > 0 ? giveDemandSum / giveUnits : 0,
+    getDemand: getUnits > 0 ? getDemandSum / getUnits : 0,
+    giveEgp: giveCash.fairEgp,
+    getEgp: getCash.fairEgp,
+    diffEgp: getCash.fairEgp - giveCash.fairEgp,
+    giveUsdt: giveCash.fairUsdt,
+    getUsdt: getCash.fairUsdt,
+    diffUsdt: getCash.fairUsdt - giveCash.fairUsdt,
+  };
+}
+
+export function computeMixedBeliCheckAndFiller(
+  youGive: CalcSlotItem[],
+  youGet: CalcSlotItem[],
+  catalogMap: Map<string, CatalogItem>
+): MixedBeliCheckResult {
+  let beliGive = 0;
+  let beliGet = 0;
+  let bypass = false;
+
+  for (const slot of youGive) {
+    const it = catalogMap.get(slot.slug);
+    if (!it) continue;
+    const qty = Math.max(1, Number(slot.qty) || 1);
+    if (slot.mode === "perm" || isSpecialCatalogItem(it)) {
+      bypass = true;
+    } else {
+      beliGive += (it.beli_price || 0) * qty;
+    }
+  }
+
+  for (const slot of youGet) {
+    const it = catalogMap.get(slot.slug);
+    if (!it) continue;
+    const qty = Math.max(1, Number(slot.qty) || 1);
+    if (slot.mode === "perm" || isSpecialCatalogItem(it)) {
+      bypass = true;
+    } else {
+      beliGet += (it.beli_price || 0) * qty;
+    }
+  }
+
+  if (bypass) {
+    return {
+      beliGive,
+      beliGet,
+      beliDiffPct: 0,
+      limitPct: 100,
+      beliOk: true,
+      bypassReason: "perm_or_special",
+      lowerSide: null,
+      minBeliNeeded: 0,
+      suggestedFillers: [],
+    };
+  }
+
+  const maxBeli = Math.max(beliGive, beliGet);
+  const minBeli = Math.min(beliGive, beliGet);
+  if (maxBeli <= 0) {
+    return {
+      beliGive,
+      beliGet,
+      beliDiffPct: 0,
+      limitPct: 40,
+      beliOk: true,
+      bypassReason: null,
+      lowerSide: null,
+      minBeliNeeded: 0,
+      suggestedFillers: [],
+    };
+  }
+
+  const beliDiffPct = ((maxBeli - minBeli) / maxBeli) * 100;
+  const beliOk = beliDiffPct <= 40 + 0.05;
+  const lowerSide: "give" | "get" | null =
+    beliGive < beliGet ? "give" : beliGet < beliGive ? "get" : null;
+
+  if (beliOk || !lowerSide) {
+    return {
+      beliGive,
+      beliGet,
+      beliDiffPct,
+      limitPct: 40,
+      beliOk: true,
+      bypassReason: null,
+      lowerSide: null,
+      minBeliNeeded: 0,
+      suggestedFillers: [],
+    };
+  }
+
+  const minBeliNeeded = Math.max(1, Math.ceil(maxBeli * 0.6 - minBeli));
+  const physicalFruits = Array.from(catalogMap.values()).filter(
+    (it) =>
+      it.category === "Fruits" &&
+      !isSpecialCatalogItem(it) &&
+      (it.beli_price || 0) > 0
+  );
+
+  // Cheapest physical fruits that individually cover minBeliNeeded (lowest BFV sacrifice first)
+  const fullCovers = physicalFruits
+    .filter((it) => it.beli_price >= minBeliNeeded)
+    .sort(
+      (a, b) =>
+        a.physical_value - b.physical_value ||
+        a.beli_price - b.beli_price ||
+        a.name.localeCompare(b.name)
+    );
+
+  const chosen: BeliFillerSuggestion[] = [];
+  const usedSlugs = new Set<string>();
+  for (const it of fullCovers.slice(0, 3)) {
+    chosen.push({
+      item: it,
+      beliPrice: it.beli_price,
+      physicalValue: it.physical_value,
+      coversGap: true,
+    });
+    usedSlugs.add(it.slug);
+  }
+
+  // Fallback if fewer than 3 single fruits cover the entire gap: pick highest-Beli low-value fruits
+  if (chosen.length < 3) {
+    const partials = physicalFruits
+      .filter((it) => !usedSlugs.has(it.slug))
+      .sort(
+        (a, b) =>
+          b.beli_price - a.beli_price ||
+          a.physical_value - b.physical_value ||
+          a.name.localeCompare(b.name)
+      );
+    for (const it of partials) {
+      chosen.push({
+        item: it,
+        beliPrice: it.beli_price,
+        physicalValue: it.physical_value,
+        coversGap: it.beli_price >= minBeliNeeded,
+      });
+      if (chosen.length >= 3) break;
+    }
+  }
+
+  return {
+    beliGive,
+    beliGet,
+    beliDiffPct,
+    limitPct: 40,
+    beliOk: false,
+    bypassReason: null,
+    lowerSide,
+    minBeliNeeded,
+    suggestedFillers: chosen,
+  };
 }

@@ -49,3 +49,8 @@ test_screenshot.py
 Thumbs.db
 .vscode/
 .idea/
+
+# Temporary phase spec & report markdown files
+bfv_phase*_report.md
+bfv_deploy_report.md
+phase*_*.md

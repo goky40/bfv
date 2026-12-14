@@ -13,6 +13,13 @@ export interface CatalogItem {
   trend: string;
   icon_url?: string;
   updated_at?: string;
+  robux_price?: number;
+  perm_demand?: number;
+  value_min?: number;
+  value_max?: number;
+  value_7d_ago?: number;
+  valuation_status?: string;
+  interest_count?: number;
 }
 
 export interface BagEntry {
@@ -23,6 +30,7 @@ export interface BagEntry {
   unit_bfv?: number;
   demand?: number;
   trend?: string;
+  mode?: "physical" | "perm";
 }
 
 export interface ProfileRow {
@@ -66,7 +74,15 @@ export interface NotificationRow {
   id: number;
   recipient_id: string;
   sender_id?: string | null;
-  kind: "friend_request" | "friend_accept" | "dm" | "broadcast" | "system";
+  kind:
+    | "friend_request"
+    | "friend_accept"
+    | "dm"
+    | "broadcast"
+    | "system"
+    | "trade_offer"
+    | "trade_accept"
+    | "stock_alert";
   title: string;
   body: string;
   room_key: string;
@@ -149,6 +165,12 @@ export interface MarketListingRow {
   notes: string;
   status: "active" | "completed" | "cancelled";
   created_at: string;
+  open_to_offers?: boolean;
+  not_looking_for?: string[];
+  bag_verified?: boolean;
+  offers_count?: number;
+  expires_at?: string | null;
+  updated_at?: string;
 }
 
 export interface ChatMessageRow {
@@ -186,4 +208,68 @@ export interface ScamReportRow {
   evidence_urls: string[];
   status: "pending" | "under_review" | "ban_applied" | "dismissed";
   created_at: string;
+}
+
+export interface StockRawItem {
+  slug: string;
+  name: string;
+  beli_price: number;
+  robux_price?: number;
+}
+
+export interface StockSnapshotRow {
+  id: number;
+  stock_type: "normal" | "mirage";
+  item_slugs: string[];
+  raw_items: StockRawItem[];
+  cycle_start: string | null;
+  cycle_end: string | null;
+  is_current: boolean;
+  created_at: string;
+}
+
+export interface StockAlertRow {
+  id: number;
+  user_id: string;
+  item_slug: string;
+  notify_normal: boolean;
+  notify_mirage: boolean;
+  created_at: string;
+}
+
+export interface TradeOfferRow {
+  id: number;
+  listing_id: number;
+  bidder_id: string;
+  offered_json: BagEntry[];
+  offered_bfv: number;
+  cash_offer_egp: number | null;
+  cash_offer_usdt: number | null;
+  note: string;
+  status: "pending" | "accepted" | "declined" | "withdrawn";
+  dm_room_key: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavedListingRow {
+  user_id: string;
+  listing_id: number;
+  created_at: string;
+}
+
+export interface CatalogValueHistoryRow {
+  id: number;
+  item_slug: string;
+  physical_value: number;
+  perm_value: number;
+  demand: number;
+  trend: string;
+  recorded_at: string;
+}
+
+export interface CalcSlotItem {
+  slug: string;
+  mode: "physical" | "perm";
+  qty: number;
 }
