@@ -335,6 +335,61 @@ export default function App() {
     loadPublicData(session);
   }
 
+  async function handleDeleteListing(listingId: number) {
+    if (!session?.user) return;
+    const { error } = await supabase
+      .from("market_listings")
+      .delete()
+      .eq("id", listingId)
+      .eq("seller_id", session.user.id);
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setStatusNotice(lang === "ar" ? "✓ تم حذف العرض." : "✓ Offer deleted.");
+    loadPublicData(session);
+  }
+
+  async function handleCompleteListing(listingId: number) {
+    if (!session?.user) return;
+    const { error } = await supabase
+      .from("market_listings")
+      .update({ status: "completed" })
+      .eq("id", listingId)
+      .eq("seller_id", session.user.id);
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setStatusNotice(lang === "ar" ? "✓ تم إغلاق العرض كمكتمل." : "✓ Offer marked completed.");
+    loadPublicData(session);
+  }
+
+  async function handleRemoveManualBagItem(slug: string) {
+    if (!session?.user || banState.banned) return;
+    const remaining = (myBag?.items_json ?? []).filter((x) => x.slug !== slug);
+    let total = 0;
+    const units: number[] = [];
+    for (const row of remaining) {
+      const catIt = catalogMap.get(row.slug);
+      const uv = catIt?.physical_value ?? row.unit_bfv ?? 0;
+      total += uv * row.qty;
+      for (let i = 0; i < Math.min(4, row.qty); i++) units.push(uv);
+    }
+    units.sort((a, b) => b - a);
+    const top4 = units.slice(0, 4).reduce((a, b) => a + b, 0);
+    const { error } = await supabase.from("bag_snapshots").upsert({
+      user_id: session.user.id,
+      items_json: remaining,
+      total_bfv: total,
+      top4_bfv: top4,
+      source: "manual",
+      desktop_verified: false,
+    });
+    if (error) setStatusNotice(error.message);
+    else loadPublicData(session);
+  }
+
   async function handleAddManualBagItem(e: FormEvent) {
     e.preventDefault();
     if (!session?.user || banState.banned) return;
@@ -762,15 +817,26 @@ export default function App() {
                       >
                         {t(lang, "openChatBtn")}
                       </button>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => {
-                          setReportAccusedId(l.seller_id);
-                          setActiveTab("safety");
-                        }}
-                      >
-                        {t(lang, "reportBtn")}
-                      </button>
+                      {session?.user?.id === l.seller_id ? (
+                        <>
+                          <button className="btn btn-green" onClick={() => handleCompleteListing(l.id)}>
+                            {t(lang, "markDoneBtn")}
+                          </button>
+                          <button className="btn btn-danger" onClick={() => handleDeleteListing(l.id)}>
+                            {t(lang, "deleteOfferBtn")}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="btn btn-danger"
+                          onClick={() => {
+                            setReportAccusedId(l.seller_id);
+                            setActiveTab("safety");
+                          }}
+                        >
+                          {t(lang, "reportBtn")}
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -878,6 +944,21 @@ export default function App() {
                     Save to My Bag
                   </button>
                 </form>
+                {myBag && (myBag.items_json ?? []).length > 0 && (
+                  <div className="controls-row" style={{ marginTop: 10 }}>
+                    {(myBag.items_json ?? []).map((it) => (
+                      <button
+                        key={it.slug}
+                        type="button"
+                        className="btn"
+                        title="Remove from bag"
+                        onClick={() => handleRemoveManualBagItem(it.slug)}
+                      >
+                        {it.name} ×{it.qty} ✕
+                      </button>
+                    ))}
+                  </div>
+                )}
               </section>
 
               <section className="card" style={{ marginBottom: 0 }}>
