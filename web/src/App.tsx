@@ -1103,7 +1103,7 @@ export default function App() {
               {t(lang, "risingStripTitle")}
             </h4>
             <div className="marquee-viewport">
-              <div className="marquee-track">
+              <div className={`marquee-track ${lang === "ar" ? "dir-ar" : ""}`}>
                 {(() => {
                   const rising = catalog
                     .filter((c) => ["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
@@ -1139,7 +1139,7 @@ export default function App() {
               {t(lang, "otherStripTitle")}
             </h4>
             <div className="marquee-viewport">
-              <div className="marquee-track slow">
+              <div className={`marquee-track slow ${lang === "ar" ? "dir-ar" : ""}`}>
                 {(() => {
                   const dropping = catalog
                     .filter((c) => !["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)

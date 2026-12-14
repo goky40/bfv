@@ -281,6 +281,7 @@ tr:hover td {
 .marquee-viewport {
   overflow: hidden;
   position: relative;
+  direction: ltr;
   padding: 4px 0 6px 0;
   mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
   -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
@@ -290,23 +291,36 @@ tr:hover td {
   display: flex;
   gap: 12px;
   width: max-content;
-  animation: bfv-marquee 45s linear infinite;
+  animation: bfv-marquee-rtl 45s linear infinite;
 }
 
 .marquee-track.slow {
   animation-duration: 55s;
 }
 
+.marquee-track.dir-ar {
+  animation-name: bfv-marquee-ltr;
+}
+
 .marquee-viewport:hover .marquee-track {
   animation-play-state: paused;
 }
 
-@keyframes bfv-marquee {
+@keyframes bfv-marquee-rtl {
   0% {
     transform: translateX(0);
   }
   100% {
     transform: translateX(-50%);
+  }
+}
+
+@keyframes bfv-marquee-ltr {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
   }
 }
 
