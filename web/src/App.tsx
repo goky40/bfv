@@ -758,28 +758,52 @@ export default function App() {
     const existing = getFriendshipWith(targetUid);
     if (op === "add") {
       if (existing) return;
-      const { error } = await supabase.from("friendships").insert({
-        requester_id: session.user.id,
-        addressee_id: targetUid,
-        status: "pending",
-      });
-      if (error) setStatusNotice(error.message);
-      else loadPublicData(session);
+      const { data, error } = await supabase
+        .from("friendships")
+        .insert({
+          requester_id: session.user.id,
+          addressee_id: targetUid,
+          status: "pending",
+        })
+        .select("*")
+        .single();
+      if (error) {
+        setStatusNotice(error.message);
+      } else {
+        if (data) setFriendships((prev) => [data as FriendshipRow, ...prev]);
+        setStatusNotice(
+          lang === "ar"
+            ? "⏳ تم إرسال طلب الصداقة — سيظهر لك عند قبوله"
+            : "⏳ Friend request sent — waiting for acceptance"
+        );
+        loadPublicData(session);
+      }
       return;
     }
     if (op === "accept" && existing) {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from("friendships")
         .update({ status: "accepted", updated_at: new Date().toISOString() })
-        .eq("id", existing.id);
-      if (error) setStatusNotice(error.message);
-      else loadPublicData(session);
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+      if (error) {
+        setStatusNotice(error.message);
+      } else {
+        if (data) setFriendships((prev) => prev.map((f) => (f.id === existing.id ? (data as FriendshipRow) : f)));
+        setStatusNotice(lang === "ar" ? "✅ تم قبول الصداقة! يمكنكم المراسلة الآن." : "✅ Friend request accepted!");
+        loadPublicData(session);
+      }
       return;
     }
     if (op === "remove" && existing) {
       const { error } = await supabase.from("friendships").delete().eq("id", existing.id);
-      if (error) setStatusNotice(error.message);
-      else loadPublicData(session);
+      if (error) {
+        setStatusNotice(error.message);
+      } else {
+        setFriendships((prev) => prev.filter((f) => f.id !== existing.id));
+        loadPublicData(session);
+      }
     }
   }
 
@@ -1958,6 +1982,21 @@ export default function App() {
                     (p.roblox_username || "").toLowerCase().includes(q)
                   );
                 })
+                .sort((a, b) => {
+                  const fa = getFriendshipWith(a.id);
+                  const fb = getFriendshipWith(b.id);
+                  const score = (f?: FriendshipRow) =>
+                    !f
+                      ? 4
+                      : f.status === "pending" && f.addressee_id === session.user.id
+                      ? 0
+                      : f.status === "accepted"
+                      ? 1
+                      : f.status === "pending"
+                      ? 2
+                      : 3;
+                  return score(fa) - score(fb);
+                })
                 .slice(0, 24)
                 .map((p) => {
                   const fr = getFriendshipWith(p.id);
@@ -2000,8 +2039,8 @@ export default function App() {
                         ) : isOutgoing ? (
                           <>
                             <span className="badge badge-gold">{t(lang, "friendPendingBadge")}</span>
-                            <button className="btn" onClick={() => handleFriendAction(p.id, "remove")}>
-                              ✕
+                            <button className="btn btn-danger" onClick={() => handleFriendAction(p.id, "remove")}>
+                              {t(lang, "cancelRequestBtn")}
                             </button>
                           </>
                         ) : (
