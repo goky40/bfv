@@ -20,12 +20,15 @@ import {
   computeCashValuation,
   formatValue,
 } from "./lib/bfvMath";
+import { validateUserTextForScamLinks } from "./lib/antiScam";
 import { t } from "./lib/i18n";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
 import { FruitIcon, RoleCrown } from "./components/FruitIcon";
 import { CommandSearch } from "./components/CommandSearch";
+import { RateTraderModal } from "./components/RateTraderModal";
 import { TabId, useHashRoute } from "./hooks/useHashRoute";
 import { useStock } from "./hooks/useStock";
+import { useTradesHub } from "./hooks/useTradesHub";
 import { ValueListPage } from "./pages/ValueListPage";
 import { StockPage } from "./pages/StockPage";
 import { CalculatorPage } from "./pages/CalculatorPage";
@@ -81,6 +84,7 @@ export default function App() {
   const [priceMode, setPriceMode] = useState<"physical" | "perm">("physical");
 
   const stock = useStock(session);
+  const tradesHub = useTradesHub(session, listings, () => loadPublicData(session));
 
   // Sellers / Trades filter
   const [sellerFruitFilter, setSellerFruitFilter] = useState("");
@@ -107,6 +111,12 @@ export default function App() {
   const [dmMinimized, setDmMinimized] = useState(false);
   const [dmMessages, setDmMessages] = useState<ChatMessageRow[]>([]);
   const [dmInput, setDmInput] = useState("");
+  const [dmRateTarget, setDmRateTarget] = useState<{
+    uid: string;
+    name: string;
+    listingId: number | null;
+  } | null>(null);
+  const [copiedRbxToast, setCopiedRbxToast] = useState(false);
   const chatBoxRef = useRef<HTMLDivElement | null>(null);
   const dmBoxRef = useRef<HTMLDivElement | null>(null);
   const dmInputRef = useRef<HTMLInputElement | null>(null);
@@ -680,6 +690,7 @@ export default function App() {
     if (!myId || other.id === myId || other.is_banned) return false;
     const f = getFriendshipWith(other.id);
     if (f?.status === "blocked") return false;
+    if (tradesHub.hasActiveTradeWith(other.id)) return true;
     const pol = other.dm_policy ?? "friends";
     if (pol === "closed") return false;
     if (pol === "everyone") return true;
@@ -774,12 +785,12 @@ export default function App() {
     if (!session?.user || banState.banned || !activeDmRoomKey) return;
     const msg = dmInput.trim();
     if (!msg) return;
-    const { suspiciousDomains } = checkSuspiciousLinks(msg);
-    if (suspiciousDomains.length > 0) {
+    const linkCheck = validateUserTextForScamLinks(msg);
+    if (!linkCheck.safe) {
       setStatusNotice(
         lang === "ar"
-          ? `تم منع رابط خارجي غير موثق (${suspiciousDomains.join(", ")}) لحماية الأعضاء.`
-          : `Blocked unverified external link (${suspiciousDomains.join(", ")}) for member safety.`
+          ? `⚠️ تم منع رابط مشبوه أو خارجي (${linkCheck.blockedDomains.join(", ")}) لحماية الأعضاء.`
+          : `⚠️ ${linkCheck.reason}`
       );
       return;
     }
@@ -1554,6 +1565,7 @@ export default function App() {
           }}
           onReloadPublicData={() => loadPublicData(session)}
           onStatusNotice={setStatusNotice}
+          hub={tradesHub}
         />
       )}
 
@@ -2305,6 +2317,12 @@ export default function App() {
       {session && activeDmUid && (() => {
         const peer = profiles[activeDmUid];
         const isOnline = onlineUserIds.includes(activeDmUid);
+        const dmDeals = tradesHub.getActiveDealsWith(activeDmUid);
+        const activeDeal =
+          dmDeals.find((d) => d.offer.status === "accepted") ??
+          dmDeals.find((d) => d.offer.status === "pending") ??
+          dmDeals[0] ??
+          null;
         return (
           <div className="fb-chat-dock">
             <div className="fb-chat-header" onClick={() => setDmMinimized((v) => !v)}>
@@ -2343,12 +2361,167 @@ export default function App() {
             </div>
             {!dmMinimized && (
               <>
+                {activeDeal && (
+                  <div className="dm-deal-bar" dir={lang === "ar" ? "rtl" : "ltr"}>
+                    <div className="controls-row" style={{ justifyContent: "space-between", gap: 6 }}>
+                      <span
+                        className={`badge ${
+                          activeDeal.offer.status === "completed"
+                            ? "badge-hot"
+                            : activeDeal.offer.status === "accepted"
+                            ? "badge-gold"
+                            : "badge-neutral"
+                        }`}
+                      >
+                        {activeDeal.offer.status === "completed"
+                          ? t(lang, "dmDealCompleted")
+                          : activeDeal.offer.status === "accepted"
+                          ? t(lang, "dmDealAccepted")
+                          : t(lang, "dmDealPending")}{" "}
+                        (#{activeDeal.offer.id})
+                      </span>
+
+                      {peer?.roblox_username && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: "2px 7px", fontSize: "0.72rem" }}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(peer.roblox_username);
+                              setCopiedRbxToast(true);
+                              window.setTimeout(() => setCopiedRbxToast(false), 1800);
+                            } catch {
+                              // ignore clipboard restrictions
+                            }
+                          }}
+                        >
+                          🎮 {copiedRbxToast ? t(lang, "robloxCopiedMsg") : `${t(lang, "copyRobloxBtn")}: ${peer.roblox_username}`}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="controls-row" style={{ marginTop: 6, gap: 6 }}>
+                      {activeDeal.offer.status === "pending" && activeDeal.role === "seller" && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-green"
+                            style={{ padding: "3px 9px", fontSize: "0.74rem" }}
+                            onClick={async () => {
+                              const fallbackListing: MarketListingRow = activeDeal.listing ?? {
+                                id: activeDeal.offer.listing_id,
+                                seller_id: session.user.id,
+                                listing_type: "trade",
+                                mode: "physical",
+                                offering_json: [],
+                                wanting_json: [],
+                                offering_bfv: 0,
+                                wanting_bfv: 0,
+                                cash_price_egp: null,
+                                cash_price_usdt: null,
+                                beli_ok: true,
+                                notes: "",
+                                status: "active",
+                                created_at: activeDeal.offer.created_at,
+                              };
+                              const res = await tradesHub.acceptOfferWithDealRoom(
+                                activeDeal.offer,
+                                fallbackListing
+                              );
+                              if (!res.ok) setStatusNotice(res.error || "Failed to accept offer");
+                            }}
+                          >
+                            ✓ {t(lang, "acceptAndDealBtn")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ padding: "3px 9px", fontSize: "0.74rem" }}
+                            onClick={() => tradesHub.updateOfferStatus(activeDeal.offer.id, "declined")}
+                          >
+                            ✕ {t(lang, "declineFriendBtn")}
+                          </button>
+                        </>
+                      )}
+
+                      {activeDeal.offer.status === "accepted" && (() => {
+                        const myConfirmed =
+                          activeDeal.role === "seller"
+                            ? Boolean(activeDeal.offer.seller_confirmed)
+                            : Boolean(activeDeal.offer.bidder_confirmed);
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-green"
+                            style={{ padding: "4px 10px", fontSize: "0.76rem", width: "100%" }}
+                            disabled={myConfirmed}
+                            onClick={async () => {
+                              const res = await tradesHub.confirmTradeDeal(activeDeal.offer.id);
+                              if (!res.ok) {
+                                setStatusNotice(res.error || "Failed to confirm trade");
+                                return;
+                              }
+                              setStatusNotice(
+                                res.completed
+                                  ? t(lang, "dealVerifiedBothMsg")
+                                  : t(lang, "dealConfirmed1of2Msg")
+                              );
+                            }}
+                          >
+                            {myConfirmed
+                              ? `⏳ ${t(lang, "confirmed1of2Btn")} (${activeDeal.offer.seller_confirmed ? "S✓" : "S⏳"} • ${activeDeal.offer.bidder_confirmed ? "B✓" : "B⏳"})`
+                              : `✅ ${t(lang, "confirmDealBtn")}`}
+                          </button>
+                        );
+                      })()}
+
+                      {activeDeal.offer.status === "completed" && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: "4px 10px", fontSize: "0.76rem", width: "100%" }}
+                          onClick={() =>
+                            setDmRateTarget({
+                              uid: activeDmUid,
+                              name: peer?.display_name || "Trader",
+                              listingId: activeDeal.offer.listing_id,
+                            })
+                          }
+                        >
+                          ⭐ {t(lang, "rateTraderBtn")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="fb-chat-body" ref={dmBoxRef}>
                   {dmMessages.map((m) => {
                     const isMe = m.sender_id === session.user.id;
                     return (
                       <div key={`dm-${m.id}`} className={`fb-bubble-row ${isMe ? "me" : "them"}`}>
-                        <div className="fb-bubble">{m.body}</div>
+                        <div className="fb-bubble">
+                          <div>{m.body}</div>
+                          {m.offer_card_json && (
+                            <div className="dm-offer-card">
+                              <div className="controls-row" style={{ justifyContent: "space-between", fontSize: "0.74rem" }}>
+                                <span className="gold">{t(lang, "dmOfferCardOffer")}</span>
+                                <strong>{formatValue(m.offer_card_json.offering_bfv)}</strong>
+                              </div>
+                              <div style={{ fontSize: "0.78rem", marginBottom: 4 }}>
+                                {m.offer_card_json.offering_text}
+                              </div>
+                              <div className="controls-row" style={{ justifyContent: "space-between", fontSize: "0.74rem" }}>
+                                <span className="green">{t(lang, "dmOfferCardWant")}</span>
+                                <strong>{formatValue(m.offer_card_json.wanting_bfv)}</strong>
+                              </div>
+                              <div style={{ fontSize: "0.78rem" }}>
+                                {m.offer_card_json.wanting_text}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                         <div className="muted" style={{ fontSize: "0.7rem", marginTop: 2, display: "flex", gap: 6 }}>
                           <span>{new Date(m.created_at).toLocaleTimeString()}</span>
                           {isMe && (
@@ -2393,6 +2566,23 @@ export default function App() {
           </div>
         );
       })()}
+
+      <RateTraderModal
+        isOpen={dmRateTarget !== null}
+        onClose={() => setDmRateTarget(null)}
+        targetUserId={dmRateTarget?.uid ?? null}
+        targetName={dmRateTarget?.name ?? ""}
+        listingId={dmRateTarget?.listingId ?? null}
+        lang={lang}
+        onSubmitReview={async (params) => {
+          const res = await tradesHub.submitTraderReview(params);
+          if (res.ok) {
+            setStatusNotice(t(lang, "reviewSubmittedMsg"));
+            loadPublicData(session);
+          }
+          return res;
+        }}
+      />
 
       {toastNotif && (
         <div

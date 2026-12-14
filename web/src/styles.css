@@ -1374,3 +1374,17 @@ tr:hover td {
     grid-template-columns: 1fr;
   }
 }
+
+.dm-deal-bar {
+  background: #10192b;
+  border-bottom: 1px solid var(--blue);
+  padding: 8px 10px;
+}
+
+.dm-offer-card {
+  margin-top: 6px;
+  background: rgba(11, 16, 25, 0.72);
+  border: 1px solid rgba(255, 214, 102, 0.45);
+  border-radius: 8px;
+  padding: 7px 9px;
+}

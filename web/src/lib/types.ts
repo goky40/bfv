@@ -246,8 +246,11 @@ export interface TradeOfferRow {
   cash_offer_egp: number | null;
   cash_offer_usdt: number | null;
   note: string;
-  status: "pending" | "accepted" | "declined" | "withdrawn";
+  status: "pending" | "accepted" | "declined" | "withdrawn" | "completed";
   dm_room_key: string;
+  seller_confirmed?: boolean;
+  bidder_confirmed?: boolean;
+  completed_at?: string | null;
   created_at: string;
   updated_at: string;
 }

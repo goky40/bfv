@@ -1,5 +1,18 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub — Phase 6 (Trade Deal Room, Auto-DM Offer Cards, Two-Sided Confirm & Rating) — Done, 2026-12-14 19:56 Africa/Cairo (+02:00)
+
+- **قاعدة البيانات (Supabase `rmwvzgikfcelwdgbvsmg`):**
+  - تطبيق `bfv_hub_v11_phase6_trade_deal_room` (توسعة `trade_offers` بـ `seller_confirmed`, `bidder_confirmed`, `completed_at`, وحالة `completed` + `bfv_has_active_trade_between` مدمجة داخل `bfv_can_dm` لتجاوز قفل الرسائل الخاصة للصفقات النشطة + `bfv_accept_trade_offer` + `bfv_confirm_trade_deal` بملكية `postgres`).
+- **الواجهة (`web/`):**
+  - `web/src/lib/types.ts`: توسعة `TradeOfferRow`.
+  - `web/src/hooks/useTradesHub.ts`: رفع الهوك في `App.tsx` وتمريره لـ `TradesPage` مع إضافة `acceptOfferWithDealRoom()`, `confirmTradeDeal()`, `hasActiveTradeWith()`, `getActiveDealsWith()`, و`submitTraderReview()`.
+  - `web/src/components/MakeOfferModal.tsx`: إضافة خيار `alsoSendDmCard` (مفعّل افتراضياً) لإرسال `offer_card_json` في الماسنجر وفتح غرفة الصفقة فوراً.
+  - `web/src/components/RateTraderModal.tsx` (جديد): نافذة تقييم `1–5 ★` تحفظ في `public.seller_reviews` مع حماية الروابط.
+  - `web/src/pages/TradesPage.tsx`: ربط `acceptOfferWithDealRoom` + `confirmTradeDeal` (`Seller ✓` / `Bidder ✓`) + `Verified Completed` + `Rate Trader`.
+  - `web/src/App.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`: فتح الـ DM تلقائياً للصفقات النشطة (`canMessageUser`), شريط غرفة الصفقة داخل نافذة الـ DM (الحالة، نسخ اسم Roblox، القبول، التأكيد الثنائي `1/2`, والتقييم), عرض `offer_card_json`, وحماية رسائل الـ DM بـ `validateUserTextForScamLinks`.
+- **الفحوصات والبناء:** `unittest` (73 tests OK) + `web/` `npm run build` (`tsc && vite build && obfuscate.mjs`) + commit على `main` + نشر `gh-pages`.
+
 ## BFV Hub Hotfix — ItemPickerModal Category Reset & 1s App Re-Render Fix — Done, 2026-12-14 19:41 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):** وجود `onClose` داخل dependency array لـ `useEffect` في `ItemPickerModal.tsx` بالتوازي مع تحديث `nowMs` كل ثانية داخل `useStock.ts` في `App.tsx` كان يُعيد تصفير `catFilter` إلى `"ALL"` و`query` إلى `""` كل ثانية أثناء فتح نافذة الاختيار.

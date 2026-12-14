@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { buildOfferCardPayload } from "../hooks/useTradesHub";
 import { FruitIcon } from "./FruitIcon";
 import { ItemPickerModal } from "./ItemPickerModal";
 import { validateUserTextForScamLinks } from "../lib/antiScam";
@@ -8,11 +9,13 @@ import {
   itemValueForMode,
 } from "../lib/bfvMath";
 import { t } from "../lib/i18n";
+import { supabase } from "../lib/supabase";
 import {
   BagEntry,
   CatalogItem,
   Lang,
   MarketListingRow,
+  TradeOfferRow,
 } from "../lib/types";
 
 export function MakeOfferModal({
@@ -25,6 +28,7 @@ export function MakeOfferModal({
   usdtEgp,
   lang,
   onSubmitOffer,
+  onOpenDm,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -42,12 +46,14 @@ export function MakeOfferModal({
     cashOfferUsdt: number | null;
     note: string;
     dmRoomKey: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; error?: string; offer?: TradeOfferRow }>;
+  onOpenDm?: (sellerId: string) => void;
 }) {
   const [items, setItems] = useState<BagEntry[]>([]);
   const [cashEgp, setCashEgp] = useState("");
   const [cashUsdt, setCashUsdt] = useState("");
   const [note, setNote] = useState("");
+  const [sendDmCard, setSendDmCard] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -58,6 +64,7 @@ export function MakeOfferModal({
     setCashEgp("");
     setCashUsdt("");
     setNote("");
+    setSendDmCard(true);
     setErrorMsg("");
   }, [isOpen, listing?.id]);
 
@@ -133,6 +140,21 @@ export function MakeOfferModal({
       });
       if (!res.ok) {
         setErrorMsg(res.error || "Failed to submit offer.");
+        return;
+      }
+      if (sendDmCard && currentUserId && dmRoom && res.offer) {
+        const card = buildOfferCardPayload(res.offer, listing);
+        const dmText = note.trim()
+          ? `🤝 New Offer on #${listing.id}: ${note.trim()}`
+          : `🤝 Sent Trade Offer #${res.offer.id} on Listing #${listing.id}`;
+        await supabase.from("chat_messages").insert({
+          room_key: dmRoom,
+          sender_id: currentUserId,
+          body: dmText.slice(0, 780),
+          offer_card_json: card,
+        });
+        onClose();
+        onOpenDm?.(listing.seller_id);
         return;
       }
       onClose();
@@ -264,6 +286,15 @@ export function MakeOfferModal({
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
+
+          <label className="controls-row" style={{ gap: 6, fontSize: "0.86rem" }}>
+            <input
+              type="checkbox"
+              checked={sendDmCard}
+              onChange={(e) => setSendDmCard(e.target.checked)}
+            />
+            💬 {t(lang, "alsoSendDmCard")}
+          </label>
 
           {errorMsg && <div className="banner-ban">{errorMsg}</div>}
 

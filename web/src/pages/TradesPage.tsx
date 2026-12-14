@@ -3,6 +3,7 @@ import { Session } from "@supabase/supabase-js";
 import { FruitIcon, RoleCrown } from "../components/FruitIcon";
 import { ItemPickerModal } from "../components/ItemPickerModal";
 import { MakeOfferModal } from "../components/MakeOfferModal";
+import { RateTraderModal } from "../components/RateTraderModal";
 import { TradeListingCard } from "../components/TradeListingCard";
 import { buildHashUrl, TabId } from "../hooks/useHashRoute";
 import { useTradesHub, verifyOfferingAgainstBag } from "../hooks/useTradesHub";
@@ -99,6 +100,7 @@ export function TradesPage({
   onReportSeller,
   onReloadPublicData,
   onStatusNotice,
+  hub,
 }: {
   lang: Lang;
   session: Session | null;
@@ -126,8 +128,8 @@ export function TradesPage({
   onReportSeller: (sellerId: string) => void;
   onReloadPublicData: () => void;
   onStatusNotice: (msg: string) => void;
+  hub: ReturnType<typeof useTradesHub>;
 }) {
-  const hub = useTradesHub(session);
   const currentUserId = session?.user?.id ?? null;
 
   const [subTab, setSubTab] = useState<TradesSubTab>("all");
@@ -140,6 +142,11 @@ export function TradesPage({
   const [offerModalListing, setOfferModalListing] = useState<MarketListingRow | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [focusedListingId, setFocusedListingId] = useState<number | null>(null);
+  const [rateTarget, setRateTarget] = useState<{
+    uid: string;
+    name: string;
+    listingId: number | null;
+  } | null>(null);
 
   // Create Trade Form State
   const [draftType, setDraftType] = useState<"trade" | "cash_sell" | "cash_buy">("trade");
@@ -811,9 +818,22 @@ export function TradesPage({
                                 <button
                                   type="button"
                                   className="btn btn-green"
-                                  onClick={() => hub.updateOfferStatus(off.id, "accepted")}
+                                  onClick={async () => {
+                                    if (!parentListing) return;
+                                    const res = await hub.acceptOfferWithDealRoom(off, parentListing);
+                                    if (!res.ok) {
+                                      onStatusNotice(res.error || "Failed to accept offer");
+                                      return;
+                                    }
+                                    onStatusNotice(
+                                      lang === "ar"
+                                        ? "✅ تم قبول العرض وفتح غرفة الصفقة في الماسنجر!"
+                                        : "✅ Offer accepted & Deal Room opened in Messenger!"
+                                    );
+                                    onOpenDm(res.bidderId || off.bidder_id);
+                                  }}
                                 >
-                                  ✓ {t(lang, "acceptFriendBtn")}
+                                  ✓ {t(lang, "acceptAndDealBtn")}
                                 </button>
                                 <button
                                   type="button"
@@ -821,6 +841,57 @@ export function TradesPage({
                                   onClick={() => hub.updateOfferStatus(off.id, "declined")}
                                 >
                                   ✕ {t(lang, "declineFriendBtn")}
+                                </button>
+                              </>
+                            )}
+                            {off.status === "accepted" && (
+                              <>
+                                <span className={`badge ${off.seller_confirmed ? "badge-hot" : "badge-neutral"}`}>
+                                  {t(lang, "sellerConfirmedLabel")}: {off.seller_confirmed ? "✓" : "⏳"}
+                                </span>
+                                <span className={`badge ${off.bidder_confirmed ? "badge-hot" : "badge-neutral"}`}>
+                                  {t(lang, "bidderConfirmedLabel")}: {off.bidder_confirmed ? "✓" : "⏳"}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-green"
+                                  disabled={Boolean(off.seller_confirmed)}
+                                  onClick={async () => {
+                                    const res = await hub.confirmTradeDeal(off.id);
+                                    if (!res.ok) {
+                                      onStatusNotice(res.error || "Failed to confirm trade");
+                                      return;
+                                    }
+                                    onStatusNotice(
+                                      res.completed
+                                        ? t(lang, "dealVerifiedBothMsg")
+                                        : t(lang, "dealConfirmed1of2Msg")
+                                    );
+                                  }}
+                                >
+                                  {off.seller_confirmed
+                                    ? `⏳ ${t(lang, "confirmed1of2Btn")}`
+                                    : `✅ ${t(lang, "confirmDealBtn")}`}
+                                </button>
+                              </>
+                            )}
+                            {off.status === "completed" && (
+                              <>
+                                <span className="badge badge-hot">
+                                  ✅ {t(lang, "verifiedCompletedBadge")}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  onClick={() =>
+                                    setRateTarget({
+                                      uid: off.bidder_id,
+                                      name: bidder?.display_name || "Trader",
+                                      listingId: off.listing_id,
+                                    })
+                                  }
+                                >
+                                  ⭐ {t(lang, "rateTraderBtn")}
                                 </button>
                               </>
                             )}
@@ -849,7 +920,12 @@ export function TradesPage({
                   <div className="trades-offers-list">
                     {hub.sentOffers.map((off) => {
                       const parent = listingById.get(off.listing_id);
-                      const seller = parent ? profiles[parent.seller_id] : undefined;
+                      const roomPeerUid = (off.dm_room_key || "")
+                        .split(":")
+                        .slice(1)
+                        .find((u) => u && u !== currentUserId);
+                      const targetSellerId = parent?.seller_id || roomPeerUid || null;
+                      const seller = targetSellerId ? profiles[targetSellerId] : undefined;
                       return (
                         <div key={off.id} className="trade-offer-row">
                           <div className="controls-row" style={{ justifyContent: "space-between" }}>
@@ -893,11 +969,62 @@ export function TradesPage({
                                 {t(lang, "withdrawOfferBtn")}
                               </button>
                             )}
-                            {parent && (
+                            {off.status === "accepted" && (
+                              <>
+                                <span className={`badge ${off.seller_confirmed ? "badge-hot" : "badge-neutral"}`}>
+                                  {t(lang, "sellerConfirmedLabel")}: {off.seller_confirmed ? "✓" : "⏳"}
+                                </span>
+                                <span className={`badge ${off.bidder_confirmed ? "badge-hot" : "badge-neutral"}`}>
+                                  {t(lang, "bidderConfirmedLabel")}: {off.bidder_confirmed ? "✓" : "⏳"}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-green"
+                                  disabled={Boolean(off.bidder_confirmed)}
+                                  onClick={async () => {
+                                    const res = await hub.confirmTradeDeal(off.id);
+                                    if (!res.ok) {
+                                      onStatusNotice(res.error || "Failed to confirm trade");
+                                      return;
+                                    }
+                                    onStatusNotice(
+                                      res.completed
+                                        ? t(lang, "dealVerifiedBothMsg")
+                                        : t(lang, "dealConfirmed1of2Msg")
+                                    );
+                                  }}
+                                >
+                                  {off.bidder_confirmed
+                                    ? `⏳ ${t(lang, "confirmed1of2Btn")}`
+                                    : `✅ ${t(lang, "confirmDealBtn")}`}
+                                </button>
+                              </>
+                            )}
+                            {off.status === "completed" && targetSellerId && (
+                              <>
+                                <span className="badge badge-hot">
+                                  ✅ {t(lang, "verifiedCompletedBadge")}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  onClick={() =>
+                                    setRateTarget({
+                                      uid: targetSellerId,
+                                      name: seller?.display_name || "Trader",
+                                      listingId: off.listing_id,
+                                    })
+                                  }
+                                >
+                                  ⭐ {t(lang, "rateTraderBtn")}
+                                </button>
+                              </>
+                            )}
+                            {targetSellerId && (
                               <button
                                 type="button"
                                 className="btn"
-                                onClick={() => onOpenDm(parent.seller_id)}
+                                onClick={() => onOpenDm(targetSellerId)}
                               >
                                 💬 {t(lang, "openDmBtn")}
                               </button>
@@ -1273,6 +1400,24 @@ export function TradesPage({
         usdtEgp={usdtEgp}
         lang={lang}
         onSubmitOffer={hub.submitOffer}
+        onOpenDm={(sellerId) => onOpenDm(sellerId)}
+      />
+
+      <RateTraderModal
+        isOpen={rateTarget !== null}
+        onClose={() => setRateTarget(null)}
+        targetUserId={rateTarget?.uid ?? null}
+        targetName={rateTarget?.name ?? ""}
+        listingId={rateTarget?.listingId ?? null}
+        lang={lang}
+        onSubmitReview={async (params) => {
+          const res = await hub.submitTraderReview(params);
+          if (res.ok) {
+            onStatusNotice(t(lang, "reviewSubmittedMsg"));
+            onReloadPublicData();
+          }
+          return res;
+        }}
       />
     </>
   );
