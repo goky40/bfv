@@ -1,5 +1,23 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Web Platform + Supabase Backend + Desktop Bag/Anti-Scam Sync — Done (Built & Verified), 2026-12-14 16:08 Africa/Cairo (+02:00)
+
+- **الحالة:** مكتمل ومُختبر محلياً وعلى Supabase، مع بقاء تفعيل Google OAuth من لوحة تحكم Supabase وتشغيل GitHub Pages من إعدادات المستودع (وتحديث الـ Push).
+- **البنية الخلفية (Supabase Project `rmwvzgikfcelwdgbvsmg`):**
+  - Migrations: `bfv_hub_core_schema`, `bfv_hub_security_hardening`, `bfv_hub_service_rpcs`.
+  - جداول `public` مع RLS (`profiles`, `catalog_items`, `bag_snapshots`, `market_listings`, `chat_messages`, `scam_reports`, `seller_reviews`, `scammer_blacklist`) + تفعيل Realtime على `chat_messages`, `market_listings`, `bag_snapshots`.
+  - مخطط `private_security` غير المكشوف (`user_identities`, `user_devices`, `ban_registry`, `app_secrets`) لتطبيع Gmail (`normalize_email`) وتخزين `google_sub` و`HMAC device_hash` وحظر الحسابات/الأجهزة بأمان بدون كشف أي PII.
+  - تعبئة `public.catalog_items` بـ **93 عنصراً** من الكتالوج العام (`physical_value`, `perm_value`, `beli_price`, `demand`, `trend`, `arabic_name`).
+  - Edge Function `hub-api` (`ACTIVE`, v1): `check_session`, `generate_sync_token`, `sync_bag`, `start_roblox_verify`, `confirm_roblox_verify`, `admin_ban`.
+- **تطبيق الويب والنشر (`web/` + `.github/workflows/deploy-pages.yml`):**
+  - واجهة Dark-mode ثنائية اللغة (`EN / العربية`) في `web/` تعرض: الكتالوج الحي + EGP/USDT + ملاك الفاكهة في الشنط، دليل البائعين والعروض + مطابق الشنطة (`CAN DO NOW` / `Beli OK`)، الشنط الحية + توليد توكن المزامنة + توثيق حساب Roblox بالبايو، الشات اللحظي مع فلتر روابط التصيّد، وفاحص النصابين + محكمة الأدلة والحظر المتسلسل للأدمن.
+- **جسر تطبيق الويندوز (`bfv/web_sync.py` + `bfv/account_menu.py` + `bfv/i18n.py` + `tests/test_web_sync.py`):**
+  - بطاقة `🌐 BFV Hub Web Sync` داخل `Accounts & Controls` مع إخفاء التوكن (`Password`) وحساب بصمة الجهاز المشفّرة `SHA-256` دون إرسال السيريال الخام أو أي كوكيز.
+- **الفحوصات المنفّذة فعلياً:**
+  - `web/`: `npm run build` (`tsc && vite build`): ناجح (`75 modules`, `dist/` جاهز).
+  - `py_compile` على `main.py` وكل ملفات `bfv/*.py` و`tests/test_web_sync.py`.
+  - `.venv\Scripts\python.exe doctor.py` و `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
+
 ## Bilingual UI (English / Arabic Switcher) — Done (Code + Tests), 2026-12-13 20:24 Africa/Cairo (+02:00)
 
 - **الحالة:** مكتمل ومُختبر.

@@ -48,6 +48,7 @@ from .advisor import InventoryTracker, TradeAdvisor
 from .behavior_ai import TradeBehaviorAI
 from .i18n import normalize_lang, tr
 from .trade_hunter import AITradeHunter, ask_local_ai_coach_ollama
+from .web_sync import DEFAULT_WEB_PAGE_URL, WebSyncClient
 from .config import (
     DEFAULT_HOTKEYS,
     HOTKEY_ACTIONS,
@@ -892,6 +893,7 @@ class AccountControlMenu(QWidget):
 
     _hunter_live_done = Signal(object, str)
     _hunter_coach_done = Signal(bool, str)
+    _web_sync_done = Signal(bool, str)
 
     def __init__(
         self,
@@ -917,6 +919,8 @@ class AccountControlMenu(QWidget):
         self._hunter_listings_cache: list = []
         self._hunter_live_done.connect(self._on_hunter_live_finished)
         self._hunter_coach_done.connect(self._on_hunter_coach_finished)
+        self._web_sync_done.connect(self._on_web_sync_finished)
+        self.web_sync = WebSyncClient(self.base_dir / "cache")
         self._price_dialog: CashPriceMenuDialog | None = None
         self.browsers = discover_browsers()
         self.settings = self.store.load_settings()
@@ -1427,6 +1431,41 @@ class AccountControlMenu(QWidget):
         opt_lay.addLayout(grid)
         home_lay.addWidget(opt_card)
 
+        # Opt-in Web Hub Sync Card (GitHub Pages + Supabase Verified Bag & Hashed Anti-Scam Attestation)
+        hub_card = QFrame()
+        hub_card.setObjectName("Card")
+        hub_lay = QVBoxLayout(hub_card)
+        hub_lay.setContentsMargins(10, 8, 10, 8)
+        hub_lay.setSpacing(6)
+        hub_hdr = QLabel(tr(self._ui_lang, "lbl_web_hub"))
+        hub_hdr.setObjectName("SectionTitle")
+        self._i18n_bindings.append((hub_hdr, "lbl_web_hub"))
+        hub_lay.addWidget(hub_hdr)
+
+        hub_row = QHBoxLayout()
+        self.web_token_edit = QLineEdit(self.web_sync.load_token())
+        self.web_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.web_token_edit.setPlaceholderText(tr(self._ui_lang, "web_token_ph"))
+        hub_row.addWidget(self.web_token_edit, 1)
+
+        btn_save_tok = QPushButton(tr(self._ui_lang, "btn_save_token"))
+        self._i18n_bindings.append((btn_save_tok, "btn_save_token"))
+        btn_save_tok.clicked.connect(self._on_save_web_token)
+        hub_row.addWidget(btn_save_tok)
+
+        self.btn_sync_web_bag = QPushButton(tr(self._ui_lang, "btn_sync_bag"))
+        self.btn_sync_web_bag.setObjectName("AddBtn")
+        self._i18n_bindings.append((self.btn_sync_web_bag, "btn_sync_bag"))
+        self.btn_sync_web_bag.clicked.connect(self._on_sync_web_bag)
+        hub_row.addWidget(self.btn_sync_web_bag)
+
+        btn_open_hub = QPushButton(tr(self._ui_lang, "btn_open_hub"))
+        self._i18n_bindings.append((btn_open_hub, "btn_open_hub"))
+        btn_open_hub.clicked.connect(self._on_open_web_hub)
+        hub_row.addWidget(btn_open_hub)
+        hub_lay.addLayout(hub_row)
+        home_lay.addWidget(hub_card)
+
         self.main_tabs.addTab(home_scroll, "🏠 Accounts & Controls")
         self._build_strategy_tab()
         self._build_market_tab()
@@ -1622,6 +1661,8 @@ class AccountControlMenu(QWidget):
             self.ai_cmd_edit.setPlaceholderText(tr(code, "nl_placeholder"))
         if hasattr(self, "market_search"):
             self.market_search.setPlaceholderText(tr(code, "market_search_ph"))
+        if hasattr(self, "web_token_edit"):
+            self.web_token_edit.setPlaceholderText(tr(code, "web_token_ph"))
         if hasattr(self, "main_tabs"):
             tab_keys = ("tab_accounts", "tab_strategy", "tab_market", "tab_hotkeys", "tab_hunter")
             for idx, tkey in enumerate(tab_keys):
@@ -1634,6 +1675,49 @@ class AccountControlMenu(QWidget):
             self.status_lbl.setText(
                 f"✓ Language switched to {'العربية' if code == 'ar' else 'English'}."
             )
+
+    def _on_save_web_token(self) -> None:
+        tok = self.web_token_edit.text().strip()
+        self.web_sync.save_token(tok)
+        self.status_lbl.setText(
+            "✓ Saved Web Hub sync token locally." if tok else "✓ Cleared Web Hub sync token."
+        )
+
+    def _on_open_web_hub(self) -> None:
+        import webbrowser
+
+        webbrowser.open(DEFAULT_WEB_PAGE_URL)
+
+    def _on_sync_web_bag(self) -> None:
+        import threading as _threading
+
+        tok = self.web_token_edit.text().strip()
+        if tok and tok != self.web_sync.load_token():
+            self.web_sync.save_token(tok)
+        stock = self._get_active_stock()
+        if not stock:
+            self.status_lbl.setText("⚠ Active bag is empty — scan Treasure tab in Roblox first.")
+            return
+        verified_trades = 0
+        try:
+            active_uid = str(self.state_getter().get("active_uid") or "") if self.state_getter else ""
+            if active_uid:
+                verified_trades = int(self.store.account_stats_text(active_uid).get("trades_total", 0) or 0)
+        except Exception:
+            verified_trades = 0
+
+        self.btn_sync_web_bag.setEnabled(False)
+        self.status_lbl.setText("☁️ Syncing sanitized bag to BFV Hub...")
+
+        def _worker() -> None:
+            ok, msg = self.web_sync.sync_bag(stock, verified_trades_count=verified_trades)
+            self._web_sync_done.emit(ok, msg)
+
+        _threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_web_sync_finished(self, ok: bool, msg: str) -> None:
+        self.btn_sync_web_bag.setEnabled(True)
+        self.status_lbl.setText(msg)
 
     def _build_strategy_tab(self) -> None:
         """Build Tab 2: Strategy & Behavior configuration (Global or Per-Account)."""

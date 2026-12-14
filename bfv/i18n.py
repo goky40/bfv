@@ -71,6 +71,11 @@ _STRINGS: dict[str, dict[str, str]] = {
         "btn_copy_bug": "📋 Copy Sanitized Bug Report",
         "btn_clear_errors": "🧹 Clear Error Log",
         "lbl_lang": "🌐 Language:",
+        "lbl_web_hub": "🌐 BFV Hub Web Sync (GitHub Website + Verified Bag Badge)",
+        "web_token_ph": "Paste bfv_sync_... token from BFV Hub Website -> Player Bags...",
+        "btn_save_token": "💾 Save Token",
+        "btn_sync_bag": "☁️ Sync Bag to Hub",
+        "btn_open_hub": "🌐 Open Website",
     },
     "ar": {
         "window_title": "BFV — مدير الحسابات وقائمة التحكم",
@@ -133,6 +138,11 @@ _STRINGS: dict[str, dict[str, str]] = {
         "btn_copy_bug": "📋 نسخ تقرير الأعطال المنقّح",
         "btn_clear_errors": "🧹 مسح سجل الأخطاء",
         "lbl_lang": "🌐 اللغة:",
+        "lbl_web_hub": "🌐 مزامنة الموقع BFV Hub (الشنطة الحية وتوثيق الجهاز)",
+        "web_token_ph": "الصق توكن bfv_sync_... من الموقع (تبويب شنط اللاعبين)...",
+        "btn_save_token": "💾 حفظ التوكن",
+        "btn_sync_bag": "☁️ مزامنة الشنطة للموقع",
+        "btn_open_hub": "🌐 فتح الموقع",
     },
 }
 

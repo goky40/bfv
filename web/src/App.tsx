@@ -1,0 +1,1125 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Session } from "@supabase/supabase-js";
+import {
+  BagEntry,
+  BagSnapshotRow,
+  CatalogItem,
+  ChatMessageRow,
+  Lang,
+  MarketListingRow,
+  ProfileRow,
+  ScamReportRow,
+  ScammerBlacklistRow,
+} from "./lib/types";
+import {
+  checkSuspiciousLinks,
+  computeBeliCheck,
+  computeCashValuation,
+  evaluateListingForMyBag,
+  formatValue,
+  itemValueForMode,
+  trendColorClass,
+} from "./lib/bfvMath";
+import { t } from "./lib/i18n";
+import { callHubApi, getBrowserSoftSignal, supabase } from "./lib/supabase";
+
+type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety";
+
+export default function App() {
+  const [lang, setLang] = useState<Lang>("en");
+  const [activeTab, setActiveTab] = useState<TabId>("catalog");
+
+  const [session, setSession] = useState<Session | null>(null);
+  const [myProfile, setMyProfile] = useState<ProfileRow | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [banState, setBanState] = useState<{ banned: boolean; reason: string }>({ banned: false, reason: "" });
+
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [profiles, setProfiles] = useState<Record<string, ProfileRow>>({});
+  const [bags, setBags] = useState<BagSnapshotRow[]>([]);
+  const [listings, setListings] = useState<MarketListingRow[]>([]);
+  const [messages, setMessages] = useState<ChatMessageRow[]>([]);
+  const [blacklist, setBlacklist] = useState<ScammerBlacklistRow[]>([]);
+  const [reports, setReports] = useState<ScamReportRow[]>([]);
+
+  const [anchorEgp, setAnchorEgp] = useState<number>(95);
+  const [usdtEgp, setUsdtEgp] = useState<number>(55);
+  const [statusNotice, setStatusNotice] = useState<string>("");
+
+  // Catalog filters
+  const [catQuery, setCatQuery] = useState("");
+  const [catFilter, setCatFilter] = useState("ALL");
+  const [priceMode, setPriceMode] = useState<"physical" | "perm">("physical");
+
+  // Sellers filters & offer creator
+  const [sellerFruitFilter, setSellerFruitFilter] = useState("");
+  const [onlyCanDoNow, setOnlyCanDoNow] = useState(false);
+  const [onlyDesktopSynced, setOnlyDesktopSynced] = useState(false);
+  const [onlyRobloxVerified, setOnlyRobloxVerified] = useState(false);
+  const [onlyCashSellers, setOnlyCashSellers] = useState(false);
+
+  const [newOfferType, setNewOfferType] = useState<"trade" | "cash_sell" | "cash_buy">("trade");
+  const [newOfferSlug, setNewOfferSlug] = useState("kitsune");
+  const [newWantSlug, setNewWantSlug] = useState("yeti");
+  const [newCashEgp, setNewCashEgp] = useState<string>("");
+  const [newOfferNotes, setNewOfferNotes] = useState("");
+
+  // Bag & Desktop Bridge + Roblox Verification
+  const [syncTokenOut, setSyncTokenOut] = useState("");
+  const [manualBagSlug, setManualBagSlug] = useState("dough");
+  const [manualBagQty, setManualBagQty] = useState(1);
+  const [rbxUsernameInput, setRbxUsernameInput] = useState("");
+  const [rbxVerifyState, setRbxVerifyState] = useState<{ uid: string; name: string; code: string } | null>(null);
+
+  // Chat state
+  const [chatRoom, setChatRoom] = useState("global");
+  const [chatInput, setChatInput] = useState("");
+  const [lastChatSentAt, setLastChatSentAt] = useState(0);
+
+  // Safety & Scam Report state
+  const [lookupInput, setLookupInput] = useState("");
+  const [lookupResult, setLookupResult] = useState<string | null>(null);
+  const [reportAccusedId, setReportAccusedId] = useState("");
+  const [reportReason, setReportReason] = useState("Fake Value / Bait Switch");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportEvidenceUrl, setReportEvidenceUrl] = useState("");
+
+  const catalogMap = useMemo(() => {
+    const m = new Map<string, CatalogItem>();
+    for (const c of catalog) m.set(c.slug, c);
+    return m;
+  }, [catalog]);
+
+  const kitsuneBfv = useMemo(() => catalogMap.get("kitsune")?.physical_value ?? 480_000_000, [catalogMap]);
+
+  const myBag = useMemo(
+    () => (session?.user?.id ? bags.find((b) => b.user_id === session.user.id) ?? null : null),
+    [bags, session]
+  );
+
+  const myBagCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const entry of myBag?.items_json ?? []) {
+      m.set(entry.slug, (m.get(entry.slug) ?? 0) + Math.max(1, entry.qty));
+    }
+    return m;
+  }, [myBag]);
+
+  // Stock owners count per slug across all non-banned synced bags
+  const fruitHolderStats = useMemo(() => {
+    const stats = new Map<string, { owners: number; totalUnits: number }>();
+    for (const b of bags) {
+      for (const item of b.items_json ?? []) {
+        if ((item.qty || 0) <= 0) continue;
+        const cur = stats.get(item.slug) ?? { owners: 0, totalUnits: 0 };
+        cur.owners += 1;
+        cur.totalUnits += item.qty;
+        stats.set(item.slug, cur);
+      }
+    }
+    return stats;
+  }, [bags]);
+
+  async function loadPublicData(activeSession: Session | null = session) {
+    const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }] =
+      await Promise.all([
+        supabase.from("catalog_items").select("*").order("physical_value", { ascending: false }),
+        supabase.from("profiles").select("*").order("trust_score", { ascending: false }),
+        supabase.from("bag_snapshots").select("*").order("synced_at", { ascending: false }),
+        supabase.from("market_listings").select("*").eq("status", "active").order("created_at", { ascending: false }),
+        supabase.from("scammer_blacklist").select("*").order("banned_at", { ascending: false }),
+      ]);
+
+    if (catRows) setCatalog(catRows as CatalogItem[]);
+    if (profRows) {
+      const map: Record<string, ProfileRow> = {};
+      for (const p of profRows as ProfileRow[]) map[p.id] = p;
+      setProfiles(map);
+      if (activeSession?.user?.id && map[activeSession.user.id]) {
+        setMyProfile(map[activeSession.user.id]);
+      }
+    }
+    if (bagRows) setBags(bagRows as BagSnapshotRow[]);
+    if (listRows) setListings(listRows as MarketListingRow[]);
+    if (blRows) setBlacklist(blRows as ScammerBlacklistRow[]);
+
+    if (activeSession?.user) {
+      const { data: repRows } = await supabase
+        .from("scam_reports")
+        .select("*")
+        .order("created_at", { ascending: false });
+      if (repRows) setReports(repRows as ScamReportRow[]);
+    }
+  }
+
+  async function loadChatMessages(roomKey: string) {
+    const { data } = await supabase
+      .from("chat_messages")
+      .select("*")
+      .eq("room_key", roomKey)
+      .order("created_at", { ascending: true })
+      .limit(80);
+    if (data) setMessages(data as ChatMessageRow[]);
+  }
+
+  async function runBanAndSessionCheck(sess: Session | null) {
+    if (!sess) {
+      setMyProfile(null);
+      setIsAdmin(false);
+      setBanState({ banned: false, reason: "" });
+      return;
+    }
+    try {
+      const fp = await getBrowserSoftSignal();
+      const res = await callHubApi<{
+        allowed: boolean;
+        banned: boolean;
+        ban_reason: string;
+        is_admin: boolean;
+        profile: ProfileRow | null;
+      }>("check_session", { web_fp: fp }, sess);
+      setIsAdmin(Boolean(res.is_admin));
+      if (res.banned || !res.allowed) {
+        setBanState({ banned: true, reason: res.ban_reason || "Account/device suspended" });
+      } else {
+        setBanState({ banned: false, reason: "" });
+      }
+      if (res.profile) setMyProfile(res.profile);
+    } catch {
+      // Fallback: check profile directly via RLS
+    }
+  }
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      const s = data.session ?? null;
+      setSession(s);
+      runBanAndSessionCheck(s);
+      loadPublicData(s);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_evt, newSess) => {
+      setSession(newSess);
+      runBanAndSessionCheck(newSess);
+      loadPublicData(newSess);
+    });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    loadChatMessages(chatRoom);
+    const ch = supabase
+      .channel(`bfv-chat-${chatRoom}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "chat_messages", filter: `room_key=eq.${chatRoom}` },
+        (payload) => {
+          setMessages((prev) => [...prev.slice(-79), payload.new as ChatMessageRow]);
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [chatRoom]);
+
+  useEffect(() => {
+    const ch = supabase
+      .channel("bfv-market-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "market_listings" }, () => {
+        loadPublicData(session);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "bag_snapshots" }, () => {
+        loadPublicData(session);
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [session]);
+
+  async function handleGoogleLogin() {
+    setStatusNotice("");
+    const redirectTo = window.location.origin + window.location.pathname;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo },
+    });
+    if (error) setStatusNotice(error.message);
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    setSession(null);
+    setMyProfile(null);
+    setIsAdmin(false);
+    setBanState({ banned: false, reason: "" });
+  }
+
+  const filteredCatalog = useMemo(() => {
+    const q = catQuery.trim().toLowerCase();
+    return catalog.filter((it) => {
+      if (catFilter !== "ALL" && it.category !== catFilter) return false;
+      if (!q) return true;
+      return (
+        it.name.toLowerCase().includes(q) ||
+        it.slug.toLowerCase().includes(q) ||
+        (it.arabic_name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [catalog, catQuery, catFilter]);
+
+  const filteredListings = useMemo(() => {
+    const fq = sellerFruitFilter.trim().toLowerCase();
+    return listings.filter((l) => {
+      const seller = profiles[l.seller_id];
+      if (!seller || seller.is_banned) return false;
+      if (onlyDesktopSynced && !seller.desktop_verified) return false;
+      if (onlyRobloxVerified && !seller.roblox_verified) return false;
+      if (onlyCashSellers && l.listing_type === "trade") return false;
+      if (onlyCanDoNow) {
+        const ev = evaluateListingForMyBag(l, myBagCounts);
+        if (ev.status !== "CAN_DO_NOW") return false;
+      }
+      if (fq) {
+        const hitOffer = (l.offering_json ?? []).some(
+          (i) => i.name.toLowerCase().includes(fq) || i.slug.toLowerCase().includes(fq)
+        );
+        const hitWant = (l.wanting_json ?? []).some(
+          (i) => i.name.toLowerCase().includes(fq) || i.slug.toLowerCase().includes(fq)
+        );
+        const hitSeller = seller.display_name.toLowerCase().includes(fq) || seller.roblox_username.toLowerCase().includes(fq);
+        if (!hitOffer && !hitWant && !hitSeller) return false;
+      }
+      return true;
+    });
+  }, [listings, profiles, sellerFruitFilter, onlyCanDoNow, onlyDesktopSynced, onlyRobloxVerified, onlyCashSellers, myBagCounts]);
+
+  async function handleCreateListing(e: FormEvent) {
+    e.preventDefault();
+    if (!session?.user || banState.banned) return;
+    const offItem = catalogMap.get(newOfferSlug);
+    const wantItem = catalogMap.get(newWantSlug);
+    if (!offItem) return;
+
+    const offeringArr: BagEntry[] = [{ slug: offItem.slug, name: offItem.name, qty: 1, unit_bfv: offItem.physical_value }];
+    const wantingArr: BagEntry[] =
+      newOfferType === "trade" && wantItem
+        ? [{ slug: wantItem.slug, name: wantItem.name, qty: 1, unit_bfv: wantItem.physical_value }]
+        : [];
+    const beliRes =
+      newOfferType === "trade" ? computeBeliCheck(offeringArr, wantingArr, catalogMap, "physical") : { beliOk: true };
+    const egpVal = newCashEgp ? Number(newCashEgp) : null;
+    const usdtVal = egpVal && usdtEgp > 0 ? Number((egpVal / usdtEgp).toFixed(2)) : null;
+
+    await supabase.from("profiles").update({ is_seller: true }).eq("id", session.user.id);
+    const { error } = await supabase.from("market_listings").insert({
+      seller_id: session.user.id,
+      listing_type: newOfferType,
+      mode: "physical",
+      offering_json: offeringArr,
+      wanting_json: wantingArr,
+      offering_bfv: offItem.physical_value,
+      wanting_bfv: wantItem ? wantItem.physical_value : 0,
+      cash_price_egp: egpVal,
+      cash_price_usdt: usdtVal,
+      beli_ok: beliRes.beliOk,
+      notes: newOfferNotes.trim().slice(0, 240),
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setNewOfferNotes("");
+    setStatusNotice(lang === "ar" ? "✓ تم نشر عرضك في سوق البائعين!" : "✓ Listing posted to Sellers & Offers!");
+    loadPublicData(session);
+  }
+
+  async function handleAddManualBagItem(e: FormEvent) {
+    e.preventDefault();
+    if (!session?.user || banState.banned) return;
+    const it = catalogMap.get(manualBagSlug);
+    if (!it) return;
+    const existing = [...(myBag?.items_json ?? [])];
+    const idx = existing.findIndex((x) => x.slug === it.slug);
+    if (idx >= 0) existing[idx] = { ...existing[idx], qty: Math.max(1, manualBagQty) };
+    else existing.push({ slug: it.slug, name: it.name, category: it.category, qty: Math.max(1, manualBagQty), unit_bfv: it.physical_value });
+
+    let total = 0;
+    const units: number[] = [];
+    for (const row of existing) {
+      const catIt = catalogMap.get(row.slug);
+      const uv = catIt?.physical_value ?? row.unit_bfv ?? 0;
+      total += uv * row.qty;
+      for (let i = 0; i < Math.min(4, row.qty); i++) units.push(uv);
+    }
+    units.sort((a, b) => b - a);
+    const top4 = units.slice(0, 4).reduce((a, b) => a + b, 0);
+
+    const { error } = await supabase.from("bag_snapshots").upsert({
+      user_id: session.user.id,
+      items_json: existing,
+      total_bfv: total,
+      top4_bfv: top4,
+      source: "manual",
+      desktop_verified: false,
+    });
+    if (error) setStatusNotice(error.message);
+    else loadPublicData(session);
+  }
+
+  async function handleGenerateSyncToken() {
+    if (!session || banState.banned) return;
+    try {
+      const res = await callHubApi<{ ok: boolean; sync_token: string }>("generate_sync_token", {}, session);
+      setSyncTokenOut(res.sync_token);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleStartRobloxVerify() {
+    if (!session || !rbxUsernameInput.trim()) return;
+    try {
+      const res = await callHubApi<{ roblox_user_id: string; roblox_username: string; verify_code: string }>(
+        "start_roblox_verify",
+        { roblox_username: rbxUsernameInput.trim() },
+        session
+      );
+      setRbxVerifyState({ uid: res.roblox_user_id, name: res.roblox_username, code: res.verify_code });
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleConfirmRobloxVerify() {
+    if (!session || !rbxVerifyState) return;
+    try {
+      await callHubApi(
+        "confirm_roblox_verify",
+        { roblox_user_id: rbxVerifyState.uid, roblox_username: rbxVerifyState.name },
+        session
+      );
+      setRbxVerifyState(null);
+      setStatusNotice(lang === "ar" ? "✓ تم توثيق حساب Roblox وتفعيل شارة البائع!" : "✓ Roblox account verified & Trusted Seller enabled!");
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleSendChat(e: FormEvent) {
+    e.preventDefault();
+    if (!session?.user || banState.banned) return;
+    const msg = chatInput.trim();
+    if (!msg) return;
+    const now = Date.now();
+    if (now - lastChatSentAt < 2500) {
+      setStatusNotice(lang === "ar" ? "انتظر ثانيتين بين الرسائل" : "Slow down (2.5s cooldown)");
+      return;
+    }
+    const { suspiciousDomains } = checkSuspiciousLinks(msg);
+    if (suspiciousDomains.length > 0) {
+      setStatusNotice(
+        lang === "ar"
+          ? `تم منع رابط خارجي غير موثق (${suspiciousDomains.join(", ")}) لحماية الأعضاء.`
+          : `Blocked unverified external link (${suspiciousDomains.join(", ")}) for member safety.`
+      );
+      return;
+    }
+    const { error } = await supabase.from("chat_messages").insert({
+      room_key: chatRoom,
+      sender_id: session.user.id,
+      body: msg,
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setLastChatSentAt(now);
+    setChatInput("");
+  }
+
+  function handleCheckScammerId(e: FormEvent) {
+    e.preventDefault();
+    const q = lookupInput.trim().toLowerCase();
+    if (!q) return;
+    const blHit = blacklist.find(
+      (b) => b.roblox_user_id.toLowerCase() === q || b.roblox_username.toLowerCase() === q
+    );
+    if (blHit) {
+      setLookupResult(`🚫 BANNED SCAMMER — Roblox ${blHit.roblox_username || blHit.roblox_user_id}: ${blHit.reason}`);
+      return;
+    }
+    const flaggedProf = Object.values(profiles).find(
+      (p) =>
+        (p.roblox_user_id || "").toLowerCase() === q ||
+        p.roblox_username.toLowerCase() === q ||
+        p.display_name.toLowerCase() === q
+    );
+    if (flaggedProf?.is_banned) {
+      setLookupResult(`🚫 BANNED — ${flaggedProf.display_name}: ${flaggedProf.ban_reason}`);
+    } else if (flaggedProf?.seller_tier === "flagged" || (flaggedProf?.report_count ?? 0) >= 2) {
+      setLookupResult(`⚠️ WARNING — ${flaggedProf?.display_name} has ${flaggedProf?.report_count} open scam report(s) under Admin review.`);
+    } else {
+      setLookupResult(t(lang, "cleanIdMsg"));
+    }
+  }
+
+  async function handleSubmitReport(e: FormEvent) {
+    e.preventDefault();
+    if (!session?.user || banState.banned || !reportAccusedId) return;
+    const { error } = await supabase.from("scam_reports").insert({
+      reporter_id: session.user.id,
+      accused_id: reportAccusedId,
+      room_key: chatRoom,
+      reason: reportReason,
+      details: reportDetails.trim(),
+      evidence_urls: reportEvidenceUrl.trim() ? [reportEvidenceUrl.trim()] : [],
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    setReportDetails("");
+    setReportEvidenceUrl("");
+    setStatusNotice(lang === "ar" ? "✓ تم استلام البلاغ مع الأدلة وسيتم مراجعته." : "✓ Report recorded for Admin evidence review.");
+    loadPublicData(session);
+  }
+
+  async function handleAdminBan(rep: ScamReportRow) {
+    if (!session || !isAdmin) return;
+    try {
+      const res = await callHubApi<{ ok: boolean; devices_banned: number }>(
+        "admin_ban",
+        { accused_id: rep.accused_id, reason: rep.reason, report_id: rep.id },
+        session
+      );
+      setStatusNotice(
+        `🔨 Multi-factor ban applied! Devices banned: ${res.devices_banned ?? 0} + Google Sub + Normalized Gmail + Roblox ID.`
+      );
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  return (
+    <div className="app-shell" dir={lang === "ar" ? "rtl" : "ltr"}>
+      {/* Top Bar */}
+      <header className="topbar">
+        <div>
+          <div className="brand-title">{t(lang, "brand")}</div>
+          <div className="brand-sub">{t(lang, "subtitle")}</div>
+        </div>
+
+        <div className="controls-row">
+          <label className="muted">
+            {t(lang, "kitsuneLabel")}{" "}
+            <input
+              type="number"
+              className="input"
+              style={{ width: 82 }}
+              value={anchorEgp}
+              min={1}
+              onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
+            />
+          </label>
+          <label className="muted">
+            {t(lang, "usdtLabel")}{" "}
+            <input
+              type="number"
+              className="input"
+              style={{ width: 76 }}
+              value={usdtEgp}
+              min={1}
+              onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
+            />
+          </label>
+          <select className="input" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+            <option value="en">🌐 EN</option>
+            <option value="ar">🌐 العربية</option>
+          </select>
+
+          {session ? (
+            <>
+              <span className="badge badge-gold">
+                {myProfile?.display_name || "Member"}
+                {myProfile?.desktop_verified ? " ✅" : ""}
+              </span>
+              <button className="btn" onClick={handleLogout}>
+                {t(lang, "signOut")}
+              </button>
+            </>
+          ) : (
+            <button className="btn btn-primary" onClick={handleGoogleLogin}>
+              {t(lang, "signInGoogle")}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {banState.banned && (
+        <div className="banner-ban">
+          <strong>{t(lang, "bannedTitle")}</strong> — {t(lang, "bannedSub")}
+          {banState.reason ? ` (${banState.reason})` : ""}
+        </div>
+      )}
+
+      {statusNotice && <div className="banner-info">{statusNotice}</div>}
+
+      {/* Main Navigation */}
+      <nav className="tabbar">
+        {(["catalog", "sellers", "bags", "chat", "safety"] as TabId[]).map((tb) => {
+          const mapKey: Record<TabId, string> = {
+            catalog: "tabCatalog",
+            sellers: "tabSellers",
+            bags: "tabBags",
+            chat: "tabChat",
+            safety: "tabSafety",
+          };
+          return (
+            <button
+              key={tb}
+              className={`tab-btn ${activeTab === tb ? "active" : ""}`}
+              onClick={() => setActiveTab(tb)}
+            >
+              {t(lang, mapKey[tb])}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB 1: LIVE CATALOG */}
+      {activeTab === "catalog" && (
+        <section className="card">
+          <div className="controls-row" style={{ marginBottom: 12 }}>
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 230 }}
+              placeholder={t(lang, "searchFruitPh")}
+              value={catQuery}
+              onChange={(e) => setCatQuery(e.target.value)}
+            />
+            <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+              <option value="ALL">{t(lang, "allCategories")}</option>
+              <option value="Fruits">Fruits</option>
+              <option value="Skins">Skins</option>
+              <option value="Limiteds">Limiteds</option>
+              <option value="Gamepasses">Gamepasses</option>
+            </select>
+            <select value={priceMode} onChange={(e) => setPriceMode(e.target.value as "physical" | "perm")}>
+              <option value="physical">{t(lang, "modePhysical")}</option>
+              <option value="perm">{t(lang, "modePerm")}</option>
+            </select>
+          </div>
+
+          <div className="table-wrap" style={{ maxHeight: 580, overflowY: "auto" }}>
+            <table>
+              <thead>
+                <tr>
+                  <th>{t(lang, "colItem")}</th>
+                  <th>{t(lang, "colCategory")}</th>
+                  <th>{t(lang, "colBfv")}</th>
+                  <th>{t(lang, "colCash")}</th>
+                  <th>{t(lang, "colDemand")}</th>
+                  <th>{t(lang, "colTrend")}</th>
+                  <th>{t(lang, "colInStock")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredCatalog.map((it) => {
+                  const val = itemValueForMode(it, priceMode);
+                  const cv = computeCashValuation(val, kitsuneBfv, anchorEgp, usdtEgp);
+                  const holders = fruitHolderStats.get(it.slug);
+                  return (
+                    <tr key={it.slug}>
+                      <td>
+                        <strong>{it.name}</strong>
+                        {it.arabic_name && <div className="muted">{it.arabic_name}</div>}
+                      </td>
+                      <td>{it.category}</td>
+                      <td className="gold">{formatValue(val)}</td>
+                      <td>
+                        {cv.fairEgp > 0 ? `${cv.fairEgp.toFixed(1)} EGP ($${cv.fairUsdt.toFixed(2)})` : "—"}
+                      </td>
+                      <td>{it.demand}/10</td>
+                      <td>
+                        <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
+                      </td>
+                      <td>
+                        {holders ? (
+                          <button
+                            className="btn"
+                            onClick={() => {
+                              setSellerFruitFilter(it.name);
+                              setActiveTab("sellers");
+                            }}
+                          >
+                            {holders.totalUnits} ({holders.owners})
+                          </button>
+                        ) : (
+                          <span className="muted">0</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: VERIFIED SELLERS & OFFERS */}
+      {activeTab === "sellers" && (
+        <>
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "sellersTitle")}
+            </h3>
+            <div className="controls-row" style={{ marginBottom: 10 }}>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 220 }}
+                placeholder={t(lang, "searchFruitPh")}
+                value={sellerFruitFilter}
+                onChange={(e) => setSellerFruitFilter(e.target.value)}
+              />
+              <label>
+                <input type="checkbox" checked={onlyCanDoNow} onChange={(e) => setOnlyCanDoNow(e.target.checked)} />{" "}
+                {t(lang, "filterCanDoNow")}
+              </label>
+              <label>
+                <input type="checkbox" checked={onlyDesktopSynced} onChange={(e) => setOnlyDesktopSynced(e.target.checked)} />{" "}
+                {t(lang, "filterDesktopOnly")}
+              </label>
+              <label>
+                <input type="checkbox" checked={onlyRobloxVerified} onChange={(e) => setOnlyRobloxVerified(e.target.checked)} />{" "}
+                {t(lang, "filterRobloxOnly")}
+              </label>
+              <label>
+                <input type="checkbox" checked={onlyCashSellers} onChange={(e) => setOnlyCashSellers(e.target.checked)} />{" "}
+                {t(lang, "filterCashOnly")}
+              </label>
+            </div>
+
+            <div className="grid-cards">
+              {filteredListings.map((l) => {
+                const seller = profiles[l.seller_id];
+                const match = myBag ? evaluateListingForMyBag(l, myBagCounts) : null;
+                return (
+                  <div key={l.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
+                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                      <strong>{seller?.display_name || "Trader"}</strong>
+                      <div className="controls-row">
+                        {seller?.desktop_verified && <span className="badge badge-hot">{t(lang, "desktopSyncedBadge")}</span>}
+                        {seller?.roblox_verified && (
+                          <span className="badge badge-gold">
+                            {t(lang, "robloxVerifiedBadge")}: {seller.roblox_username}
+                          </span>
+                        )}
+                        <span className="badge badge-neutral">Trust {seller?.trust_score ?? 100}%</span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="green">Offering:</span>{" "}
+                      {(l.offering_json ?? []).map((x) => `${x.qty > 1 ? `${x.qty}x ` : ""}${x.name}`).join(" + ") || "—"} (
+                      <span className="gold">{formatValue(l.offering_bfv)}</span>)
+                    </div>
+                    <div>
+                      <span className="amber">Wants:</span>{" "}
+                      {l.listing_type === "cash_sell"
+                        ? `${l.cash_price_egp ?? "—"} EGP ($${l.cash_price_usdt ?? "—"})`
+                        : `${(l.wanting_json ?? []).map((x) => `${x.qty > 1 ? `${x.qty}x ` : ""}${x.name}`).join(" + ") || "Open"} (${formatValue(l.wanting_bfv)})`}
+                    </div>
+
+                    <div className="controls-row" style={{ marginTop: 8 }}>
+                      <span className={`badge ${l.beli_ok ? "badge-hot" : "badge-warn"}`}>
+                        {l.beli_ok ? t(lang, "beliOk") : t(lang, "beliLock")}
+                      </span>
+                      {match && l.listing_type === "trade" && (
+                        <span className={`badge ${match.status === "CAN_DO_NOW" ? "badge-hot" : match.status === "NEAR_MATCH" ? "badge-gold" : "badge-neutral"}`}>
+                          {match.status === "CAN_DO_NOW"
+                            ? t(lang, "canDoNow")
+                            : match.status === "NEAR_MATCH"
+                            ? `${t(lang, "nearMatch")}: ${match.missingNames.join(", ")}`
+                            : `Missing: ${match.missingNames.slice(0, 2).join(", ")}`}
+                        </span>
+                      )}
+                    </div>
+
+                    {l.notes && <p className="muted" style={{ marginBottom: 6 }}>{l.notes}</p>}
+
+                    <div className="controls-row" style={{ marginTop: 10 }}>
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => {
+                          setChatRoom(`deal:${l.id}`);
+                          setActiveTab("chat");
+                        }}
+                      >
+                        {t(lang, "openChatBtn")}
+                      </button>
+                      <button
+                        className="btn btn-danger"
+                        onClick={() => {
+                          setReportAccusedId(l.seller_id);
+                          setActiveTab("safety");
+                        }}
+                      >
+                        {t(lang, "reportBtn")}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredListings.length === 0 && <div className="muted">No matching active seller offers yet.</div>}
+            </div>
+          </section>
+
+          {session && !banState.banned ? (
+            <section className="card">
+              <h3 style={{ marginTop: 0 }} className="gold">
+                {t(lang, "postOfferTitle")}
+              </h3>
+              <form onSubmit={handleCreateListing} className="controls-row">
+                <select value={newOfferType} onChange={(e) => setNewOfferType(e.target.value as "trade" | "cash_sell" | "cash_buy")}>
+                  <option value="trade">In-Game Trade</option>
+                  <option value="cash_sell">Cash Sell (EGP / USDT)</option>
+                  <option value="cash_buy">Cash Buy (EGP / USDT)</option>
+                </select>
+                <select value={newOfferSlug} onChange={(e) => setNewOfferSlug(e.target.value)}>
+                  {catalog.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      Offer: {c.name} ({formatValue(c.physical_value)})
+                    </option>
+                  ))}
+                </select>
+                {newOfferType === "trade" ? (
+                  <select value={newWantSlug} onChange={(e) => setNewWantSlug(e.target.value)}>
+                    {catalog.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        Want: {c.name} ({formatValue(c.physical_value)})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    type="number"
+                    placeholder="Price EGP"
+                    value={newCashEgp}
+                    onChange={(e) => setNewCashEgp(e.target.value)}
+                  />
+                )}
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 180 }}
+                  placeholder="Optional note..."
+                  value={newOfferNotes}
+                  onChange={(e) => setNewOfferNotes(e.target.value)}
+                />
+                <button className="btn btn-green" type="submit">
+                  Post Offer
+                </button>
+              </form>
+            </section>
+          ) : (
+            <div className="banner-info">{t(lang, "needLoginMsg")}</div>
+          )}
+        </>
+      )}
+
+      {/* TAB 3: LIVE BAGS & DESKTOP SYNC BRIDGE */}
+      {activeTab === "bags" && (
+        <>
+          {session && !banState.banned ? (
+            <div className="grid-cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", marginBottom: 14 }}>
+              <section className="card" style={{ marginBottom: 0 }}>
+                <h3 style={{ marginTop: 0 }} className="gold">
+                  {t(lang, "myBagTitle")}
+                </h3>
+                <p className="muted">{t(lang, "syncTokenHelp")}</p>
+                <div className="controls-row" style={{ marginBottom: 10 }}>
+                  <button className="btn btn-primary" onClick={handleGenerateSyncToken}>
+                    {t(lang, "genSyncTokenBtn")}
+                  </button>
+                  {syncTokenOut && (
+                    <input
+                      className="input"
+                      readOnly
+                      value={syncTokenOut}
+                      style={{ flex: 1 }}
+                      onClick={(e) => (e.target as HTMLInputElement).select()}
+                    />
+                  )}
+                </div>
+
+                <form onSubmit={handleAddManualBagItem} className="controls-row">
+                  <select value={manualBagSlug} onChange={(e) => setManualBagSlug(e.target.value)}>
+                    {catalog.map((c) => (
+                      <option key={c.slug} value={c.slug}>
+                        {c.name} ({formatValue(c.physical_value)})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={99}
+                    style={{ width: 70 }}
+                    value={manualBagQty}
+                    onChange={(e) => setManualBagQty(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                  <button className="btn btn-green" type="submit">
+                    Save to My Bag
+                  </button>
+                </form>
+              </section>
+
+              <section className="card" style={{ marginBottom: 0 }}>
+                <h3 style={{ marginTop: 0 }} className="gold">
+                  {t(lang, "verifyRobloxTitle")}
+                </h3>
+                {myProfile?.roblox_verified ? (
+                  <div className="green">
+                    ✅ Verified: {myProfile.roblox_username} (ID: {myProfile.roblox_user_id})
+                  </div>
+                ) : (
+                  <div className="controls-row">
+                    <input
+                      className="input"
+                      placeholder="Roblox username..."
+                      value={rbxUsernameInput}
+                      onChange={(e) => setRbxUsernameInput(e.target.value)}
+                    />
+                    <button className="btn btn-primary" onClick={handleStartRobloxVerify}>
+                      {t(lang, "startVerifyBtn")}
+                    </button>
+                    {rbxVerifyState && (
+                      <div style={{ marginTop: 8, width: "100%" }}>
+                        <div className="gold">Put this code in your Roblox Bio: {rbxVerifyState.code}</div>
+                        <button className="btn btn-green" style={{ marginTop: 6 }} onClick={handleConfirmRobloxVerify}>
+                          {t(lang, "confirmVerifyBtn")}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : (
+            <div className="banner-info">{t(lang, "needLoginMsg")}</div>
+          )}
+
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "bagsTitle")}
+            </h3>
+            <div className="grid-cards">
+              {bags.map((b) => {
+                const prof = profiles[b.user_id];
+                const cv = computeCashValuation(b.total_bfv, kitsuneBfv, anchorEgp, usdtEgp);
+                return (
+                  <div key={b.user_id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
+                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                      <strong>{prof?.display_name || "Trader"}</strong>
+                      <span className={`badge ${b.desktop_verified ? "badge-hot" : "badge-neutral"}`}>
+                        {b.desktop_verified ? t(lang, "desktopSyncedBadge") : t(lang, "manualBadge")}
+                      </span>
+                    </div>
+                    <div className="muted" style={{ marginBottom: 8 }}>
+                      Total: <span className="gold">{formatValue(b.total_bfv)}</span> ({cv.fairEgp.toFixed(1)} EGP) • Top-4:{" "}
+                      {formatValue(b.top4_bfv)}
+                    </div>
+                    <div className="controls-row">
+                      {(b.items_json ?? []).slice(0, 12).map((it) => (
+                        <span key={it.slug} className="badge badge-neutral">
+                          {it.name} ×{it.qty}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* TAB 4: REALTIME TRADE CHAT */}
+      {activeTab === "chat" && (
+        <section className="card">
+          <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+            <h3 style={{ margin: 0 }} className="gold">
+              {t(lang, "chatTitle")}
+            </h3>
+            <div className="controls-row">
+              <button className={`btn ${chatRoom === "global" ? "btn-primary" : ""}`} onClick={() => setChatRoom("global")}>
+                {t(lang, "roomGlobal")}
+              </button>
+              {chatRoom !== "global" && <span className="badge badge-gold">Room: {chatRoom}</span>}
+            </div>
+          </div>
+
+          <div className="chat-box">
+            {messages.map((m) => {
+              const sender = profiles[m.sender_id];
+              const linkCheck = checkSuspiciousLinks(m.body);
+              return (
+                <div key={m.id} className="chat-msg">
+                  <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                    <span>
+                      <strong>{sender?.display_name || "Member"}</strong>{" "}
+                      {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
+                      {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
+                    </span>
+                    <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                  </div>
+                  <div style={{ marginTop: 4 }}>{m.body}</div>
+                  {linkCheck.suspiciousDomains.length > 0 && (
+                    <div className="red" style={{ marginTop: 4, fontSize: "0.82rem" }}>
+                      {t(lang, "phishingWarn")}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {messages.length === 0 && <div className="muted">No messages in this room yet.</div>}
+          </div>
+
+          {session && !banState.banned ? (
+            <form onSubmit={handleSendChat} className="controls-row" style={{ marginTop: 10 }}>
+              <input
+                className="input"
+                style={{ flex: 1 }}
+                placeholder={t(lang, "chatPh")}
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+              />
+              <button className="btn btn-primary" type="submit">
+                {t(lang, "sendBtn")}
+              </button>
+            </form>
+          ) : (
+            <div className="banner-info" style={{ marginTop: 10 }}>
+              {t(lang, "needLoginMsg")}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 5: ANTI-SCAM CHECKER, REPORTS & ADMIN BAN COURT */}
+      {activeTab === "safety" && (
+        <>
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "safetyTitle")}
+            </h3>
+            <form onSubmit={handleCheckScammerId} className="controls-row">
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 240 }}
+                placeholder={t(lang, "lookupPh")}
+                value={lookupInput}
+                onChange={(e) => setLookupInput(e.target.value)}
+              />
+              <button className="btn btn-primary" type="submit">
+                {t(lang, "checkBtn")}
+              </button>
+            </form>
+            {lookupResult && <div style={{ marginTop: 10, fontWeight: 700 }}>{lookupResult}</div>}
+
+            {blacklist.length > 0 && (
+              <div style={{ marginTop: 14 }}>
+                <strong className="red">Confirmed Blacklisted Roblox IDs:</strong>
+                <div className="controls-row" style={{ marginTop: 6 }}>
+                  {blacklist.slice(0, 20).map((b) => (
+                    <span key={b.roblox_user_id} className="badge badge-warn">
+                      ID {b.roblox_user_id} ({b.roblox_username || "Unknown"}) — {b.reason}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {session && !banState.banned && (
+            <section className="card">
+              <h3 style={{ marginTop: 0 }} className="gold">
+                {t(lang, "reportTitle")}
+              </h3>
+              <p className="muted">{t(lang, "reportPolicy")}</p>
+              <form onSubmit={handleSubmitReport} className="controls-row">
+                <select value={reportAccusedId} onChange={(e) => setReportAccusedId(e.target.value)}>
+                  <option value="">Select Accused Member...</option>
+                  {Object.values(profiles)
+                    .filter((p) => p.id !== session.user.id)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.display_name} {p.roblox_username ? `(${p.roblox_username})` : ""}
+                      </option>
+                    ))}
+                </select>
+                <select value={reportReason} onChange={(e) => setReportReason(e.target.value)}>
+                  <option value="Fake Value / Bait Switch">Fake Value / Bait Switch</option>
+                  <option value="Cash Payment Scam">Cash Payment Scam</option>
+                  <option value="Phishing Link">Phishing Link</option>
+                  <option value="Fake Bag / Impersonation">Fake Bag / Impersonation</option>
+                </select>
+                <input
+                  className="input"
+                  placeholder="Screenshot / video proof URL..."
+                  value={reportEvidenceUrl}
+                  onChange={(e) => setReportEvidenceUrl(e.target.value)}
+                />
+                <input
+                  className="input"
+                  style={{ flex: 1, minWidth: 220 }}
+                  placeholder="Exact trade/chat details..."
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                />
+                <button className="btn btn-danger" type="submit">
+                  {t(lang, "submitReportBtn")}
+                </button>
+              </form>
+            </section>
+          )}
+
+          {isAdmin && (
+            <section className="card">
+              <h3 style={{ marginTop: 0 }} className="red">
+                {t(lang, "adminCourtTitle")}
+              </h3>
+              {reports.map((rep) => {
+                const accused = profiles[rep.accused_id];
+                return (
+                  <div key={rep.id} className="chat-msg" style={{ marginBottom: 8 }}>
+                    <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                      <strong>
+                        Report #{rep.id} vs {accused?.display_name || rep.accused_id} ({rep.reason})
+                      </strong>
+                      <span className="badge badge-warn">{rep.status}</span>
+                    </div>
+                    <p className="muted" style={{ margin: "4px 0" }}>
+                      {rep.details}
+                    </p>
+                    {rep.status !== "ban_applied" && (
+                      <button className="btn btn-danger" onClick={() => handleAdminBan(rep)}>
+                        {t(lang, "banAllBtn")}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,270 @@
+:root {
+  --bg: #0e131d;
+  --card: #161e2e;
+  --card-alt: #1b2538;
+  --border: #283650;
+  --text: #e8eef7;
+  --muted: #9bb0cc;
+  --gold: #ffd666;
+  --blue: #4aa3ff;
+  --green: #65f2a8;
+  --red: #ff6b6b;
+  --amber: #ffb84d;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
+}
+
+.app-shell {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+}
+
+.brand-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.brand-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.tabbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.tab-btn {
+  background: var(--card);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.tab-btn:hover {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.tab-btn.active {
+  background: #1f2b40;
+  border-color: var(--blue);
+  color: var(--gold);
+}
+
+.btn {
+  background: #1e2a40;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:hover {
+  border-color: var(--blue);
+}
+
+.btn-primary {
+  background: #1d4ed8;
+  border-color: #3b82f6;
+  color: #fff;
+}
+
+.btn-green {
+  background: #0f5132;
+  border-color: #2ecc71;
+  color: #e6fff2;
+}
+
+.btn-danger {
+  background: #6b1d26;
+  border-color: #ef4444;
+  color: #ffe4e6;
+}
+
+.input,
+select,
+textarea {
+  background: #0b1019;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-size: 0.92rem;
+}
+
+.input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--blue);
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  padding: 9px 10px;
+  border-bottom: 1px solid #1f2b3f;
+  text-align: start;
+}
+
+th {
+  color: var(--gold);
+  background: #121926;
+  position: sticky;
+  top: 0;
+}
+
+tr:hover td {
+  background: rgba(74, 163, 255, 0.06);
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.badge-hot {
+  background: rgba(101, 242, 168, 0.14);
+  color: var(--green);
+  border-color: rgba(101, 242, 168, 0.35);
+}
+
+.badge-warn {
+  background: rgba(255, 107, 107, 0.14);
+  color: var(--red);
+  border-color: rgba(255, 107, 107, 0.35);
+}
+
+.badge-neutral {
+  background: rgba(155, 176, 204, 0.14);
+  color: var(--muted);
+  border-color: rgba(155, 176, 204, 0.3);
+}
+
+.badge-gold {
+  background: rgba(255, 214, 102, 0.14);
+  color: var(--gold);
+  border-color: rgba(255, 214, 102, 0.35);
+}
+
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 12px;
+}
+
+.banner-ban {
+  background: #47141b;
+  border: 1px solid #ef4444;
+  color: #ffd7dc;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.banner-info {
+  background: #122238;
+  border: 1px solid #3b82f6;
+  color: #cfe6ff;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.chat-box {
+  height: 390px;
+  overflow-y: auto;
+  background: #0b1019;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-msg {
+  background: var(--card-alt);
+  border: 1px solid #26344d;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.gold {
+  color: var(--gold);
+}
+
+.green {
+  color: var(--green);
+}
+
+.red {
+  color: var(--red);
+}

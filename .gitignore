@@ -5,6 +5,13 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Node / Web build artifacts
+node_modules/
+web/node_modules/
+web/dist/
+web/.env
+web/.env.local
+
 # Private runtime data, sessions, bags, datasets & ML artifacts
 cache/
 logs/
