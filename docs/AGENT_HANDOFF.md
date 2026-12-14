@@ -1,5 +1,14 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub — Phase 6B (Special "Looking For" Intent Tokens) — Done, 2026-12-14 20:00 Africa/Cairo (+02:00)
+
+- **المكوّنات الجديدة والمعدّلة:**
+  - `web/src/lib/tradeIntents.ts` (جديد): تعريف شارات التفاوض (`__intent:offers`, `__intent:upgrade`, `__intent:downgrade`, `__intent:overpay`, `__intent:adds`) بدون أي تعديل في مخطط قاعدة البيانات.
+  - `web/src/lib/bfvMath.ts`: تجاهل `__intent:*` بأمان في `computeBeliCheck` و`computeMixedBeliCheckAndFiller` و`evaluateTradeWFL` و`evaluateListingForMyBag` (قيمة 0 BFV و0 Beli ولا تُحسب كعناصر ناقصة في مطابقة `For You`).
+  - `web/src/components/TradeListingCard.tsx`: عرض `__intent:*` داخل قسم `LOOKING FOR` كشارات دائرية ملونة مع الاسم أسفلها، وتجاوز حساب W/F/L و`/calculator` لها.
+  - `web/src/pages/TradesPage.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`: أزرار إضافة سريعة للشارات الخمس في نافذة إنشاء التريد (مع تفعيل `open_to_offers` تلقائياً عند اختيار `Offers`)، وفلتر Intent (`All / Offers / Upgrade / Downgrade / Overpay`) في تبويب `All Trades`.
+- **الفحوصات والبناء:** `unittest` (`73 tests OK`) + `web/` `npm run build` (`tsc && vite build && obfuscate.mjs` → `Obfuscated index-DmzmNvsY.js (3396 KB)`).
+
 ## BFV Hub — Phase 6 (Trade Deal Room, Auto-DM Offer Cards, Two-Sided Confirm & Rating) — Done, 2026-12-14 19:56 Africa/Cairo (+02:00)
 
 - **قاعدة البيانات (Supabase `rmwvzgikfcelwdgbvsmg`):**

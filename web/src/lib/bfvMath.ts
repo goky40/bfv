@@ -1,3 +1,4 @@
+import { isIntentSlug } from "./tradeIntents";
 import { BagEntry, CalcSlotItem, CatalogItem, MarketListingRow } from "./types";
 
 export type { CalcSlotItem };
@@ -69,12 +70,14 @@ export function computeBeliCheck(
   let hasSpecial = false;
 
   for (const e of sideA) {
+    if (isIntentSlug(e.slug)) continue;
     const it = catalogMap.get(e.slug);
     if (!it) continue;
     if (isSpecialCatalogItem(it)) hasSpecial = true;
     beliA += (it.beli_price || 0) * Math.max(1, e.qty);
   }
   for (const e of sideB) {
+    if (isIntentSlug(e.slug)) continue;
     const it = catalogMap.get(e.slug);
     if (!it) continue;
     if (isSpecialCatalogItem(it)) hasSpecial = true;
@@ -95,7 +98,8 @@ export function evaluateListingForMyBag(
 ): { status: "CAN_DO_NOW" | "NEAR_MATCH" | "SHORT"; missingNames: string[]; profitBfv: number; profitPct: number } {
   const missingNames: string[] = [];
   let missingCount = 0;
-  for (const req of listing.wanting_json ?? []) {
+  const fruitReqs = (listing.wanting_json ?? []).filter((req) => !isIntentSlug(req.slug));
+  for (const req of fruitReqs) {
     const owned = myBagCounts.get(req.slug) ?? 0;
     const need = Math.max(1, req.qty);
     if (owned < need) {
@@ -104,9 +108,9 @@ export function evaluateListingForMyBag(
     }
   }
   const status =
-    listing.wanting_json?.length && missingCount === 0
+    fruitReqs.length > 0 && missingCount === 0
       ? "CAN_DO_NOW"
-      : missingCount === 1
+      : fruitReqs.length > 0 && missingCount === 1
       ? "NEAR_MATCH"
       : "SHORT";
   const profitBfv = (listing.offering_bfv || 0) - (listing.wanting_bfv || 0);
@@ -198,6 +202,7 @@ export function evaluateTradeWFL(
   let getUnits = 0;
 
   for (const slot of youGive) {
+    if (isIntentSlug(slot.slug)) continue;
     const it = catalogMap.get(slot.slug);
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);
@@ -208,6 +213,7 @@ export function evaluateTradeWFL(
   }
 
   for (const slot of youGet) {
+    if (isIntentSlug(slot.slug)) continue;
     const it = catalogMap.get(slot.slug);
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);
@@ -264,6 +270,7 @@ export function computeMixedBeliCheckAndFiller(
   let bypass = false;
 
   for (const slot of youGive) {
+    if (isIntentSlug(slot.slug)) continue;
     const it = catalogMap.get(slot.slug);
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);
@@ -275,6 +282,7 @@ export function computeMixedBeliCheckAndFiller(
   }
 
   for (const slot of youGet) {
+    if (isIntentSlug(slot.slug)) continue;
     const it = catalogMap.get(slot.slug);
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);

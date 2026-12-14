@@ -297,6 +297,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     robloxCopiedMsg: "Copied!",
     dmOfferCardOffer: "Offer:",
     dmOfferCardWant: "For:",
+    filterAllIntents: "All Intents",
+    intentOffers: "Offers",
+    intentUpgrade: "Upgrade",
+    intentDowngrade: "Downgrade",
+    intentOverpay: "Overpay",
+    intentAdds: "Adds",
+    quickIntentTokensLabel: "Special Tokens",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -594,6 +601,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     robloxCopiedMsg: "تم النسخ!",
     dmOfferCardOffer: "العرض:",
     dmOfferCardWant: "مقابل:",
+    filterAllIntents: "كل الأهداف",
+    intentOffers: "عروض",
+    intentUpgrade: "ترقية (Upgrade)",
+    intentDowngrade: "تجزئة (Downgrade)",
+    intentOverpay: "أوفر باي (Overpay)",
+    intentAdds: "إضافات (Adds)",
+    quickIntentTokensLabel: "شارات التفاوض السريعة",
   },
 };
 

@@ -9,6 +9,7 @@ import {
   isSpecialCatalogItem,
 } from "../lib/bfvMath";
 import { t } from "../lib/i18n";
+import { getTradeIntent, intentLabel, isIntentSlug } from "../lib/tradeIntents";
 import {
   BagEntry,
   CatalogItem,
@@ -31,6 +32,7 @@ function formatRelativeTime(iso: string): string {
 function toCalcSlots(entries: BagEntry[], fallbackMode: "physical" | "perm", catalogMap: Map<string, CatalogItem>): CalcSlotItem[] {
   const out: CalcSlotItem[] = [];
   for (const e of entries) {
+    if (isIntentSlug(e.slug)) continue;
     const cat = catalogMap.get(e.slug);
     const special = cat ? isSpecialCatalogItem(cat) : false;
     const m: "physical" | "perm" =
@@ -106,10 +108,13 @@ export function TradeListingCard({
 
   const offeringSlots = toCalcSlots(listing.offering_json ?? [], listing.mode, catalogMap);
   const wantingSlots = toCalcSlots(listing.wanting_json ?? [], listing.mode, catalogMap);
+  const wantingFruitCount = (listing.wanting_json ?? []).filter(
+    (x) => !isIntentSlug(x.slug)
+  ).length;
 
   // Taker perspective: taker gives `wanting`, gets `offering`
   const wfl =
-    listing.listing_type === "trade" && (listing.wanting_json?.length ?? 0) > 0
+    listing.listing_type === "trade" && wantingFruitCount > 0
       ? evaluateTradeWFL(
           wantingSlots,
           offeringSlots,
@@ -233,7 +238,8 @@ export function TradeListingCard({
         <div className="trade-side-box">
           <div className="muted" style={{ fontSize: "0.74rem", marginBottom: 5 }}>
             🟡 {t(lang, "lookingForLabel")}{" "}
-            {listing.listing_type === "trade"
+            {listing.listing_type === "trade" &&
+            (listing.wanting_bfv > 0 || wantingFruitCount > 0)
               ? `(${formatValue(listing.wanting_bfv)})`
               : ""}
           </div>
@@ -245,8 +251,20 @@ export function TradeListingCard({
           ) : (listing.wanting_json?.length ?? 0) === 0 ? (
             <span className="badge badge-gold">{t(lang, "openToOffersPill")}</span>
           ) : (
-            <div className="controls-row" style={{ gap: 5 }}>
+            <div className="controls-row" style={{ gap: 6, alignItems: "center" }}>
               {(listing.wanting_json ?? []).map((x, idx) => {
+                const intent = getTradeIntent(x.slug);
+                if (intent) {
+                  return (
+                    <div
+                      key={`wnt-${x.slug}-${idx}`}
+                      className={`intent-token-badge ${intent.toneClass}`}
+                    >
+                      <span className="intent-circle">{intent.icon}</span>
+                      <span className="intent-label">{intentLabel(intent, lang)}</span>
+                    </div>
+                  );
+                }
                 const cat = catalogMap.get(x.slug);
                 const isPerm =
                   x.mode === "perm" ||
@@ -313,23 +331,26 @@ export function TradeListingCard({
             💵 {offerCash.fairEgp.toFixed(0)} EGP (${offerCash.fairUsdt.toFixed(2)})
           </span>
         )}
-        {bagMatch && (
-          <span
-            className={`badge ${
-              bagMatch.status === "CAN_DO_NOW"
-                ? "badge-hot"
+        {bagMatch &&
+          (bagMatch.status === "CAN_DO_NOW" ||
+            bagMatch.status === "NEAR_MATCH" ||
+            bagMatch.missingNames.length > 0) && (
+            <span
+              className={`badge ${
+                bagMatch.status === "CAN_DO_NOW"
+                  ? "badge-hot"
+                  : bagMatch.status === "NEAR_MATCH"
+                  ? "badge-amber"
+                  : "badge-neutral"
+              }`}
+            >
+              {bagMatch.status === "CAN_DO_NOW"
+                ? t(lang, "canDoNow")
                 : bagMatch.status === "NEAR_MATCH"
-                ? "badge-amber"
-                : "badge-neutral"
-            }`}
-          >
-            {bagMatch.status === "CAN_DO_NOW"
-              ? t(lang, "canDoNow")
-              : bagMatch.status === "NEAR_MATCH"
-              ? `${t(lang, "nearMatch")}: ${bagMatch.missingNames.join(", ")}`
-              : `${t(lang, "missingItemsLabel")}: ${bagMatch.missingNames.slice(0, 2).join(", ")}`}
-          </span>
-        )}
+                ? `${t(lang, "nearMatch")}: ${bagMatch.missingNames.join(", ")}`
+                : `${t(lang, "missingItemsLabel")}: ${bagMatch.missingNames.slice(0, 2).join(", ")}`}
+            </span>
+          )}
       </div>
 
       {listing.notes && (

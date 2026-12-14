@@ -1388,3 +1388,142 @@ tr:hover td {
   border-radius: 8px;
   padding: 7px 9px;
 }
+
+.intent-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.intent-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #11192a;
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.intent-quick-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--gold);
+}
+
+.intent-quick-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.intent-quick-btn.active {
+  box-shadow: 0 0 0 1px currentColor inset;
+}
+
+.intent-token-badge {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(17, 25, 42, 0.85);
+  border: 1px solid var(--border);
+  min-width: 62px;
+}
+
+.intent-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  border: 2px solid transparent;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.intent-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.intent-remove-btn {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(239, 68, 68, 0.75);
+  background: #47141b;
+  color: #ffd7dc;
+  font-size: 0.72rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.intent-gold .intent-circle,
+.intent-quick-btn.intent-gold.active {
+  background: rgba(245, 197, 66, 0.2);
+  border-color: #f5c542;
+  color: #fde68a;
+}
+.intent-gold .intent-label {
+  color: #fde68a;
+}
+
+.intent-blue .intent-circle,
+.intent-quick-btn.intent-blue.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+.intent-blue .intent-label {
+  color: #bae6fd;
+}
+
+.intent-orange .intent-circle,
+.intent-quick-btn.intent-orange.active {
+  background: rgba(251, 146, 60, 0.22);
+  border-color: #fb923c;
+  color: #fed7aa;
+}
+.intent-orange .intent-label {
+  color: #fed7aa;
+}
+
+.intent-purple .intent-circle,
+.intent-quick-btn.intent-purple.active {
+  background: rgba(192, 132, 252, 0.22);
+  border-color: #c084fc;
+  color: #f3e8ff;
+}
+.intent-purple .intent-label {
+  color: #f3e8ff;
+}
+
+.intent-green .intent-circle,
+.intent-quick-btn.intent-green.active {
+  background: rgba(46, 204, 113, 0.2);
+  border-color: #2ecc71;
+  color: #bbf7d0;
+}
+.intent-green .intent-label {
+  color: #bbf7d0;
+}

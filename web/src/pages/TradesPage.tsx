@@ -20,6 +20,14 @@ import {
 import { t } from "../lib/i18n";
 import { supabase } from "../lib/supabase";
 import {
+  TRADE_INTENTS,
+  TradeIntentKey,
+  getTradeIntent,
+  intentLabel,
+  intentToBagEntry,
+  isIntentSlug,
+} from "../lib/tradeIntents";
+import {
   BagEntry,
   BagSnapshotRow,
   CatalogItem,
@@ -69,11 +77,13 @@ function parseDraftSlots(
 }
 
 function toCalcSlots(entries: BagEntry[]): CalcSlotItem[] {
-  return entries.map((e) => ({
-    slug: e.slug,
-    mode: e.mode === "perm" ? "perm" : "physical",
-    qty: Math.max(1, e.qty || 1),
-  }));
+  return entries
+    .filter((e) => !isIntentSlug(e.slug))
+    .map((e) => ({
+      slug: e.slug,
+      mode: e.mode === "perm" ? "perm" : "physical",
+      qty: Math.max(1, e.qty || 1),
+    }));
 }
 
 export function TradesPage({
@@ -136,6 +146,7 @@ export function TradesPage({
   const [typeFilter, setTypeFilter] = useState<"all" | "trade" | "cash_sell" | "cash_buy">("all");
   const [onlyBagVerified, setOnlyBagVerified] = useState(false);
   const [onlyOpenOffers, setOnlyOpenOffers] = useState(false);
+  const [intentFilter, setIntentFilter] = useState<"all" | "offers" | "upgrade" | "downgrade" | "overpay">("all");
   const [sortBy, setSortBy] = useState<TradesSort>("newest");
 
   // Modals
@@ -208,6 +219,13 @@ export function TradesPage({
       if (typeFilter !== "all" && l.listing_type !== typeFilter) return false;
       if (onlyBagVerified && !l.bag_verified) return false;
       if (onlyOpenOffers && !l.open_to_offers) return false;
+      if (intentFilter !== "all") {
+        const targetIntentSlug = `__intent:${intentFilter}`;
+        const hasIntent = (l.wanting_json ?? []).some((x) => x.slug === targetIntentSlug);
+        const matchesOffersFallback =
+          intentFilter === "offers" && Boolean(l.open_to_offers);
+        if (!hasIntent && !matchesOffersFallback) return false;
+      }
       if (q) {
         const s = profiles[l.seller_id];
         const hitOffer = (l.offering_json ?? []).some(
@@ -244,6 +262,7 @@ export function TradesPage({
     typeFilter,
     onlyBagVerified,
     onlyOpenOffers,
+    intentFilter,
     sortBy,
   ]);
 
@@ -254,7 +273,7 @@ export function TradesPage({
         (l) =>
           l.seller_id !== currentUserId &&
           l.listing_type === "trade" &&
-          (l.wanting_json?.length ?? 0) > 0
+          (l.wanting_json ?? []).some((x) => !isIntentSlug(x.slug))
       )
       .map((l) => ({
         listing: l,
@@ -324,6 +343,7 @@ export function TradesPage({
   const draftWantingBfv = useMemo(
     () =>
       draftWanting.reduce((sum, e) => {
+        if (isIntentSlug(e.slug)) return sum;
         const cat = catalogMap.get(e.slug);
         const uv = cat
           ? itemValueForMode(cat, e.mode === "perm" ? "perm" : "physical")
@@ -351,6 +371,21 @@ export function TradesPage({
     () => computeCashValuation(draftOfferingBfv, kitsuneBfv, anchorEgp, usdtEgp),
     [draftOfferingBfv, kitsuneBfv, anchorEgp, usdtEgp]
   );
+
+  function toggleDraftIntent(key: TradeIntentKey) {
+    const meta = TRADE_INTENTS.find((it) => it.key === key);
+    if (!meta) return;
+    setDraftWanting((prev) => {
+      if (prev.some((x) => x.slug === meta.slug)) {
+        return prev.filter((x) => x.slug !== meta.slug);
+      }
+      if (prev.length >= 4) return prev;
+      return [...prev, intentToBagEntry(meta)];
+    });
+    if (key === "offers") {
+      setDraftOpenToOffers(true);
+    }
+  }
 
   function addDraftItem(target: "offering" | "wanting" | "not_looking", it: CatalogItem, mode: "physical" | "perm") {
     if (target === "not_looking") {
@@ -659,6 +694,20 @@ export function TradesPage({
               <option value="trade">{t(lang, "typeTrade")}</option>
               <option value="cash_sell">{t(lang, "typeCashSell")}</option>
               <option value="cash_buy">{t(lang, "typeCashBuy")}</option>
+            </select>
+            <select
+              value={intentFilter}
+              onChange={(e) =>
+                setIntentFilter(
+                  e.target.value as "all" | "offers" | "upgrade" | "downgrade" | "overpay"
+                )
+              }
+            >
+              <option value="all">{t(lang, "filterAllIntents")}</option>
+              <option value="offers">🤝 {t(lang, "intentOffers")}</option>
+              <option value="upgrade">⬆️ {t(lang, "intentUpgrade")}</option>
+              <option value="downgrade">⬇️ {t(lang, "intentDowngrade")}</option>
+              <option value="overpay">🔥 {t(lang, "intentOverpay")}</option>
             </select>
             <select
               value={sortBy}
@@ -1262,27 +1311,70 @@ export function TradesPage({
                       ➕ {t(lang, "calcAddSlot")}
                     </button>
                   </div>
-                  <div className="controls-row" style={{ gap: 6 }}>
-                    {draftWanting.map((x, idx) => (
-                      <span key={`dw-${x.slug}-${idx}`} className="trade-chip">
-                        <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={20} />
-                        <span>
-                          {x.qty > 1 ? `${x.qty}× ` : ""}
-                          {x.name}
-                        </span>
-                        <span className={`badge ${x.mode === "perm" ? "badge-gold" : "badge-neutral"}`} style={{ fontSize: "0.66rem", padding: "0 5px" }}>
-                          {x.mode === "perm" ? "Perm" : "Phys"}
-                        </span>
+                  <div className="intent-quick-row">
+                    <span className="muted" style={{ fontSize: "0.75rem" }}>
+                      {t(lang, "quickIntentTokensLabel")}:
+                    </span>
+                    {TRADE_INTENTS.map((meta) => {
+                      const selected = draftWanting.some((x) => x.slug === meta.slug);
+                      return (
                         <button
+                          key={meta.slug}
                           type="button"
-                          className="btn btn-danger"
-                          style={{ padding: "1px 6px", fontSize: "0.7rem" }}
-                          onClick={() => setDraftWanting((prev) => prev.filter((_, i) => i !== idx))}
+                          className={`intent-quick-btn ${meta.toneClass} ${selected ? "active" : ""}`}
+                          disabled={!selected && draftWanting.length >= 4}
+                          onClick={() => toggleDraftIntent(meta.key)}
                         >
-                          ×
+                          <span>{meta.icon}</span>
+                          <span>{intentLabel(meta, lang)}</span>
                         </button>
-                      </span>
-                    ))}
+                      );
+                    })}
+                  </div>
+                  <div className="controls-row" style={{ gap: 6, alignItems: "center" }}>
+                    {draftWanting.map((x, idx) => {
+                      const intent = getTradeIntent(x.slug);
+                      if (intent) {
+                        return (
+                          <div
+                            key={`dw-${x.slug}-${idx}`}
+                            className={`intent-token-badge draft ${intent.toneClass}`}
+                          >
+                            <span className="intent-circle">{intent.icon}</span>
+                            <span className="intent-label">{intentLabel(intent, lang)}</span>
+                            <button
+                              type="button"
+                              className="intent-remove-btn"
+                              onClick={() =>
+                                setDraftWanting((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <span key={`dw-${x.slug}-${idx}`} className="trade-chip">
+                          <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={20} />
+                          <span>
+                            {x.qty > 1 ? `${x.qty}× ` : ""}
+                            {x.name}
+                          </span>
+                          <span className={`badge ${x.mode === "perm" ? "badge-gold" : "badge-neutral"}`} style={{ fontSize: "0.66rem", padding: "0 5px" }}>
+                            {x.mode === "perm" ? "Perm" : "Phys"}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-danger"
+                            style={{ padding: "1px 6px", fontSize: "0.7rem" }}
+                            onClick={() => setDraftWanting((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      );
+                    })}
                     {draftWanting.length === 0 && (
                       <span className="muted">{t(lang, "wantOptionalHint")}</span>
                     )}
@@ -1347,7 +1439,8 @@ export function TradesPage({
                 </button>
               </div>
 
-              {draftType === "trade" && draftWanting.length > 0 && (
+              {draftType === "trade" &&
+                draftWanting.some((x) => !isIntentSlug(x.slug)) && (
                 <div className={`calc-beli-banner ${draftBeli.beliOk ? "ok" : "warn"}`}>
                   {draftBeli.beliOk
                     ? `✅ ${t(lang, "calcBeliValid")}`
