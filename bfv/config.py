@@ -87,6 +87,7 @@ DEFAULT_CONFIG: dict = {
     "strict_beli_safety": True,
     "debug_console": False,
     "open_menu_on_start": True,
+    "menu_always_on_top": False,
     "ui_language": "en",
 }
 
@@ -323,6 +324,7 @@ class AppConfig:
     strict_beli_safety: bool = True
     debug_console: bool = False
     open_menu_on_start: bool = True
+    menu_always_on_top: bool = False
     ui_language: str = "en"
     hotkeys: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_HOTKEYS))
 
@@ -418,6 +420,7 @@ def load_config(path: Path | str) -> AppConfig:
         strict_beli_safety=bool(raw.get("strict_beli_safety", True)),
         debug_console=bool(raw.get("debug_console", False)),
         open_menu_on_start=bool(raw.get("open_menu_on_start", True)),
+        menu_always_on_top=bool(raw.get("menu_always_on_top", False)),
         ui_language=ui_lang,
         hotkeys=merged_hotkeys,
     )

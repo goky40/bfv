@@ -367,6 +367,21 @@ class CashPriceMenuDialog(QDialog):
         self._build_ui()
         self.reload_data()
 
+    def _apply_always_on_top(self, on_top: bool) -> None:
+        base_flags = (
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        target_flags = base_flags | Qt.WindowType.WindowStaysOnTopHint if on_top else base_flags
+        cur_on_top = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        if cur_on_top == bool(on_top) and bool(self.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint):
+            return
+        was_visible = self.isVisible()
+        self.setWindowFlags(target_flags)
+        if was_visible:
+            self.show()
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.reload_data()
@@ -925,15 +940,11 @@ class AccountControlMenu(QWidget):
         self.browsers = discover_browsers()
         self.settings = self.store.load_settings()
 
+        init_cfg = load_config(self.cfg_path)
         self.setWindowTitle("BFV — Multi-Account Launcher & Control Menu")
-        self.setWindowFlags(
-            Qt.WindowType.Window
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint
-        )
+        self._apply_always_on_top(bool(getattr(init_cfg, "menu_always_on_top", False)))
         self._last_font_scale: float = 1.0
-        self._ui_lang: str = normalize_lang(load_config(self.cfg_path).ui_language)
+        self._ui_lang: str = normalize_lang(init_cfg.ui_language)
         self._i18n_bindings: list[tuple[object, str]] = []
         self.setMinimumSize(740, 740)
         self.resize(780, 790)
@@ -941,6 +952,21 @@ class AccountControlMenu(QWidget):
         self._build_ui()
         self._apply_ui_language(self._ui_lang, save=False)
         self.refresh_ui()
+
+    def _apply_always_on_top(self, on_top: bool) -> None:
+        base_flags = (
+            Qt.WindowType.Window
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        target_flags = base_flags | Qt.WindowType.WindowStaysOnTopHint if on_top else base_flags
+        cur_on_top = bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        if cur_on_top == bool(on_top) and bool(self.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint):
+            return
+        was_visible = self.isVisible()
+        self.setWindowFlags(target_flags)
+        if was_visible:
+            self.show()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -1331,6 +1357,7 @@ class AccountControlMenu(QWidget):
         self.chk_trace = QCheckBox("Trace Log")
         self.chk_debug_console = QCheckBox("Debug Console (on restart)")
         self.chk_open_on_start = QCheckBox("Open Menu on Start")
+        self.chk_always_on_top = QCheckBox("📌 Always On Top")
         self._i18n_bindings.extend([
             (self.chk_autopilot, "chk_autopilot"),
             (self.chk_smart_audio, "chk_audio"),
@@ -1340,6 +1367,7 @@ class AccountControlMenu(QWidget):
             (self.chk_trace, "chk_trace"),
             (self.chk_debug_console, "chk_debug_console"),
             (self.chk_open_on_start, "chk_open_start"),
+            (self.chk_always_on_top, "chk_always_on_top"),
         ])
         all_cbs = (
             self.chk_autopilot,
@@ -1349,6 +1377,7 @@ class AccountControlMenu(QWidget):
             self.chk_chat_mode,
             self.chk_trace,
             self.chk_open_on_start,
+            self.chk_always_on_top,
             self.chk_debug_console,
         )
         for idx, cb in enumerate(all_cbs):
@@ -3078,9 +3107,11 @@ class AccountControlMenu(QWidget):
             "enable_trace": self.chk_trace.isChecked(),
             "debug_console": self.chk_debug_console.isChecked(),
             "open_menu_on_start": self.chk_open_on_start.isChecked(),
+            "menu_always_on_top": self.chk_always_on_top.isChecked(),
             "show_goal_step_hud": self.chk_goal_hud.isChecked(),
         }
         update_config_values(self.cfg_path, updates)
+        self._apply_always_on_top(updates["menu_always_on_top"])
         if "reload_config" in self.actions:
             self.actions["reload_config"]()
         state_txt = "ON" if updates["account_menu_enabled"] else "OFF (use menu.bat to open)"
@@ -3150,6 +3181,8 @@ class AccountControlMenu(QWidget):
             self.chk_trace.setChecked(cfg.enable_trace)
             self.chk_debug_console.setChecked(cfg.debug_console)
             self.chk_open_on_start.setChecked(cfg.open_menu_on_start)
+            self.chk_always_on_top.setChecked(bool(getattr(cfg, "menu_always_on_start", False)))
+            self._apply_always_on_top(bool(getattr(cfg, "menu_always_on_top", False)))
             self.spin_kit_egp.setValue(float(cfg.anchor_price_egp))
             self.spin_usdt_egp.setValue(float(cfg.usdt_to_egp))
             locked = bool(getattr(cfg, "cash_rates_locked", True))
