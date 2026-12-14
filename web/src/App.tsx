@@ -22,6 +22,12 @@ import {
 } from "./lib/bfvMath";
 import { validateUserTextForScamLinks } from "./lib/antiScam";
 import { t } from "./lib/i18n";
+import {
+  detectCountryLangAsync,
+  detectInitialLang,
+  getSavedManualLang,
+  saveManualLang,
+} from "./lib/geoLang";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
 import { FruitIcon, RoleCrown } from "./components/FruitIcon";
 import { CommandSearch } from "./components/CommandSearch";
@@ -35,7 +41,8 @@ import { CalculatorPage } from "./pages/CalculatorPage";
 import { TradesPage } from "./pages/TradesPage";
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>("en");
+  const [lang, setLang] = useState<Lang>(() => detectInitialLang());
+  const manualLangPickedRef = useRef<boolean>(Boolean(getSavedManualLang()));
   const { activeTab, query: routeQuery, navigate, setActiveTab } = useHashRoute();
 
   const [session, setSession] = useState<Session | null>(null);
@@ -116,6 +123,30 @@ export default function App() {
     name: string;
     listingId: number | null;
   } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  }, [lang]);
+
+  useEffect(() => {
+    if (manualLangPickedRef.current) return;
+    let cancelled = false;
+    detectCountryLangAsync().then((geoLang) => {
+      if (!cancelled && geoLang && !manualLangPickedRef.current) {
+        setLang(geoLang);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function handleSelectLang(nextLang: Lang) {
+    manualLangPickedRef.current = true;
+    saveManualLang(nextLang);
+    setLang(nextLang);
+  }
   const [copiedRbxToast, setCopiedRbxToast] = useState(false);
   const chatBoxRef = useRef<HTMLDivElement | null>(null);
   const dmBoxRef = useRef<HTMLDivElement | null>(null);
@@ -1191,7 +1222,7 @@ export default function App() {
               {t(lang, "downloadAppBtn")} v{latestRelease.version}
             </a>
           )}
-          <select className="input" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+          <select className="input" value={lang} onChange={(e) => handleSelectLang(e.target.value as Lang)}>
             <option value="en">🌐 EN</option>
             <option value="ar">🌐 العربية</option>
           </select>

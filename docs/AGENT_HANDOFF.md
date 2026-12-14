@@ -1,5 +1,12 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub — Auto Country Language Detection (AR / EN) — Done, 2026-12-14 21:01 Africa/Cairo (+02:00)
+
+- **التعديلات:**
+  - `web/src/lib/geoLang.ts` (جديد): كشف فوري للغة (`detectInitialLang`) بالاعتماد على التفضيل اليدوي المحفوظ (`bfv_hub_lang`) أو الكاش (`bfv_geo_lang`) أو المنطقة الزمنية العربية (`ARAB_TIMEZONES`) أو لغة/منطقة المتصفح (`navigator.languages`) لـ 22 دولة عربية (`ARAB_COUNTRY_CODES`)، مع فحص خلفي غير معيق لرمز الدولة عبر `https://api.country.is/` (`detectCountryLangAsync` بمهلة 2.5 ثانية).
+  - `web/src/App.tsx`: تهيئة `lang` عبر `detectInitialLang()`، تحديث `document.documentElement.lang/dir`، وتحديث اللغة تلقائياً حسب البلد ما لم يختر المستخدم لغة يدوياً (`handleSelectLang`).
+- **الفحوصات والبناء:** `unittest` (`73 tests OK`) + `web/` `npm run build` (`Obfuscated index-D7QnPqmw.js (2765 KB)`) + دفع `main` و`gh-pages`.
+
 ## BFV Hub — UX-Safe Anti-Theft Protection (`domainLock` + Runtime Origin Guard) — Done, 2026-12-14 20:30 Africa/Cairo (+02:00)
 
 - **التعديلات:**
