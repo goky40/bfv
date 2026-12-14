@@ -3181,7 +3181,7 @@ class AccountControlMenu(QWidget):
             self.chk_trace.setChecked(cfg.enable_trace)
             self.chk_debug_console.setChecked(cfg.debug_console)
             self.chk_open_on_start.setChecked(cfg.open_menu_on_start)
-            self.chk_always_on_top.setChecked(bool(getattr(cfg, "menu_always_on_start", False)))
+            self.chk_always_on_top.setChecked(bool(getattr(cfg, "menu_always_on_top", False)))
             self._apply_always_on_top(bool(getattr(cfg, "menu_always_on_top", False)))
             self.spin_kit_egp.setValue(float(cfg.anchor_price_egp))
             self.spin_usdt_egp.setValue(float(cfg.usdt_to_egp))
