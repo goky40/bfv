@@ -57,6 +57,12 @@ from bfv.trade_ledger import (
 from bfv.economy import EconomyProfileStore
 
 
+def _get_base_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
 class _Bridge(QObject):
     state_ready = Signal(object)
 
@@ -90,7 +96,7 @@ class TraceLogger:
                     f.write(line + "\n")
             except Exception:
                 pass
-        if console:
+        if console and sys.stdout is not None:
             print(line)
 
     def log_frame(
@@ -124,7 +130,7 @@ class LiveOverlayApp:
     """Connects live price sync, GPU screen capture, stabilized vision detector, and overlay UI."""
 
     def __init__(self, cfg: AppConfig) -> None:
-        self.base_dir = Path(__file__).resolve().parent
+        self.base_dir = _get_base_dir()
         self.cfg = cfg
         self.fps = cfg.fps
         self.roblox_only = cfg.roblox_only
@@ -2091,8 +2097,7 @@ def _ensure_single_overlay_instance(base_dir: Path) -> None:
 
 def main() -> int:
     _set_low_process_priority()
-    base_dir = Path(__file__).resolve().parent
-    _ensure_single_overlay_instance(base_dir)
+    base_dir = _get_base_dir()
     cfg = load_config(base_dir / "config.json")
 
     parser = argparse.ArgumentParser(description="Blox Fruits Live Value Overlay")
@@ -2118,7 +2123,20 @@ def main() -> int:
         action="store_true",
         help="Show debug console output (used by run.bat)",
     )
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Verify frozen imports and exit immediately without starting UI",
+    )
     args = parser.parse_args()
+
+    if args.smoke_test:
+        import rapidocr_onnxruntime  # noqa: F401
+        import dxcam  # noqa: F401
+        from PySide6 import QtWebEngineWidgets  # noqa: F401
+        return 0
+
+    _ensure_single_overlay_instance(base_dir)
 
     if args.fps is not None:
         cfg.fps = max(5, min(60, args.fps))

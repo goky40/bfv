@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import httpx
 
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 DEFAULT_HUB_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co"
 DEFAULT_HUB_PUBLISHABLE_KEY = "sb_publishable_ScaUNbo0WPbOB0kTEWtiQQ_te-pAwsZ"
 DEFAULT_WEB_PAGE_URL = "https://goky40.github.io/bfv/"

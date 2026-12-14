@@ -286,7 +286,8 @@ class LiveOverlayWindow(QWidget):
         self.update_hotkeys(DEFAULT_HOTKEYS)
 
         # Cached pre-composited fruit icon tiles (safe for LWA_COLORKEY transparency!)
-        self._icons_dir = Path(__file__).resolve().parent.parent / "cache" / "icons"
+        _root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
+        self._icons_dir = _root / "cache" / "icons"
         self._icon_cache: dict[tuple[str, int], QPixmap | None] = {}
 
         # Global hotkey poller (non-blocking, works while Roblox is focused)

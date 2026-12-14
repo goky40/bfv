@@ -3475,7 +3475,7 @@ class AccountControlMenu(QWidget):
 
 
 def main() -> int:
-    base_dir = Path(__file__).resolve().parent.parent
+    base_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
     app = QApplication(sys.argv)
     win = AccountControlMenu(base_dir=base_dir)
     win.show()
