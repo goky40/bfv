@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -946,8 +947,8 @@ class AccountControlMenu(QWidget):
         self._last_font_scale: float = 1.0
         self._ui_lang: str = normalize_lang(init_cfg.ui_language)
         self._i18n_bindings: list[tuple[object, str]] = []
-        self.setMinimumSize(740, 740)
-        self.resize(780, 790)
+        self.setMinimumSize(860, 720)
+        self.resize(920, 820)
         self._apply_theme(1.0)
         self._build_ui()
         self._apply_ui_language(self._ui_lang, save=False)
@@ -1087,12 +1088,13 @@ class AccountControlMenu(QWidget):
 
         # Top Title Bar
         hdr = QHBoxLayout()
-        self._title_lbl = QLabel("⚡ Blox Fruits — Account Switcher & Quick Controls")
+        self._title_lbl = QLabel(tr(self._ui_lang, "header_title"))
         self._title_lbl.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         self._title_lbl.setStyleSheet("color: #ffd666;")
+        self._title_lbl.setMinimumWidth(0)
+        self._title_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self._i18n_bindings.append((self._title_lbl, "header_title"))
-        hdr.addWidget(self._title_lbl)
-        hdr.addStretch(1)
+        hdr.addWidget(self._title_lbl, 1)
 
         self.lang_combo = QComboBox()
         self.lang_combo.addItem("🌐 EN", "en")
@@ -1178,6 +1180,7 @@ class AccountControlMenu(QWidget):
         self._home_root_lay = home_lay
         home_scroll = QScrollArea()
         home_scroll.setWidgetResizable(True)
+        home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         home_scroll.setFrameShape(QFrame.Shape.NoFrame)
         home_scroll.setWidget(tab_home)
 
@@ -1193,6 +1196,9 @@ class AccountControlMenu(QWidget):
         self._i18n_bindings.append((lbl_sb, "lbl_sandbox_mode"))
         row1.addWidget(lbl_sb)
         self.browser_combo = QComboBox()
+        self.browser_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.browser_combo.setMinimumContentsLength(18)
+        self.browser_combo.setMinimumWidth(180)
         self.browser_combo.addItem("🔒 BFV Internal Sandbox (Inside App Only)", INTERNAL_SANDBOX_MODE)
         for lbl, exe in self.browsers:
             self.browser_combo.addItem(f"External: {lbl}", exe)
@@ -1217,6 +1223,7 @@ class AccountControlMenu(QWidget):
         row2.addWidget(lbl_url)
         self.url_edit = QLineEdit(str(self.settings.get("target_url") or DEFAULT_BLOX_FRUITS_URL))
         self.url_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.url_edit.setMinimumWidth(160)
         self.url_edit.setPlaceholderText(DEFAULT_BLOX_FRUITS_URL)
         self.url_edit.editingFinished.connect(self._save_launcher_prefs)
         row2.addWidget(self.url_edit, 1)
@@ -1241,10 +1248,16 @@ class AccountControlMenu(QWidget):
         in_lay.setContentsMargins(10, 8, 10, 8)
         in_lay.setSpacing(3)
         self.lbl_empire_best = QLabel("👑 Analyzing cross-account bags...")
+        self.lbl_empire_best.setWordWrap(True)
+        self.lbl_empire_best.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_empire_best.setStyleSheet("color: #65f2a8; font-weight: 600; font-size: 12px;")
         self.lbl_empire_combine = QLabel("")
+        self.lbl_empire_combine.setWordWrap(True)
+        self.lbl_empire_combine.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_empire_combine.setStyleSheet("color: #ffd666; font-size: 12px;")
         self.lbl_server_meta = QLabel("📡 Server Meta Radar: Ready")
+        self.lbl_server_meta.setWordWrap(True)
+        self.lbl_server_meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_server_meta.setObjectName("Muted")
         in_lay.addWidget(self.lbl_empire_best)
         in_lay.addWidget(self.lbl_empire_combine)
@@ -1338,6 +1351,8 @@ class AccountControlMenu(QWidget):
         cash_lay.addLayout(cash_opts_row)
 
         self.lbl_cash_rate = QLabel("Live Kitsune: syncing...")
+        self.lbl_cash_rate.setWordWrap(True)
+        self.lbl_cash_rate.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_cash_rate.setObjectName("Muted")
         cash_lay.addWidget(self.lbl_cash_rate)
         home_lay.addWidget(cash_card)
@@ -1390,8 +1405,12 @@ class AccountControlMenu(QWidget):
             self.chk_debug_console,
         )
         for idx, cb in enumerate(all_cbs):
+            cb.setMinimumWidth(0)
+            cb.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             cb.toggled.connect(self._on_toggle_config_flags)
             toggles_grid.addWidget(cb, idx // 3, idx % 3)
+        for col in range(3):
+            toggles_grid.setColumnStretch(col, 1)
         toggles_r3 = QHBoxLayout()
         lbl_mfont = QLabel("🔤 Menu text size:")
         self._i18n_bindings.append((lbl_mfont, "lbl_menu_font"))
@@ -1426,8 +1445,8 @@ class AccountControlMenu(QWidget):
 
         self.btn_vis = QPushButton("👁 Show / Hide Overlay (F8)")
         self.btn_mode = QPushButton("💎 Physical / Perm (F10)")
-        self.btn_ladder = QPushButton("🪜 Trade Ladder (F2)")
-        self.btn_source = QPushButton("🪟 Roblox / Screen (F7)")
+        self.btn_ladder = QPushButton("📶 Trade Ladder (F2)")
+        self.btn_source = QPushButton("🖥️ Roblox / Screen (F7)")
         self.btn_sync = QPushButton(tr(self._ui_lang, "btn_refresh_prices"))
         self.btn_ml = QPushButton(tr(self._ui_lang, "btn_train_ml"))
         self.btn_reset_bag = QPushButton(tr(self._ui_lang, "btn_reset_bag"))
@@ -1466,7 +1485,11 @@ class AccountControlMenu(QWidget):
         )
         for idx, b in enumerate(action_btns):
             b.setMinimumHeight(34)
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             grid.addWidget(b, idx // 3, idx % 3)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
         opt_lay.addLayout(grid)
         home_lay.addWidget(opt_card)
 
@@ -1485,6 +1508,7 @@ class AccountControlMenu(QWidget):
         hub_tok_row = QHBoxLayout()
         self.web_token_edit = QLineEdit(self.web_sync.load_token())
         self.web_token_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.web_token_edit.setMinimumWidth(160)
         self.web_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.web_token_edit.setPlaceholderText(tr(self._ui_lang, "web_token_ph"))
         hub_tok_row.addWidget(self.web_token_edit, 1)
@@ -1498,20 +1522,26 @@ class AccountControlMenu(QWidget):
         hub_btn_row = QHBoxLayout()
         self.btn_sync_web_bag = QPushButton(tr(self._ui_lang, "btn_sync_bag"))
         self.btn_sync_web_bag.setObjectName("AddBtn")
+        self.btn_sync_web_bag.setMinimumWidth(0)
+        self.btn_sync_web_bag.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._i18n_bindings.append((self.btn_sync_web_bag, "btn_sync_bag"))
         self.btn_sync_web_bag.clicked.connect(self._on_sync_web_bag)
-        hub_btn_row.addWidget(self.btn_sync_web_bag)
+        hub_btn_row.addWidget(self.btn_sync_web_bag, 1)
 
         self.btn_gmail_connect = QPushButton(tr(self._ui_lang, "btn_gmail_login"))
         self.btn_gmail_connect.setObjectName("AddBtn")
+        self.btn_gmail_connect.setMinimumWidth(0)
+        self.btn_gmail_connect.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._i18n_bindings.append((self.btn_gmail_connect, "btn_gmail_login"))
         self.btn_gmail_connect.clicked.connect(self._on_connect_gmail_hub)
-        hub_btn_row.addWidget(self.btn_gmail_connect)
+        hub_btn_row.addWidget(self.btn_gmail_connect, 1)
 
         btn_open_hub = QPushButton(tr(self._ui_lang, "btn_open_hub"))
+        btn_open_hub.setMinimumWidth(0)
+        btn_open_hub.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._i18n_bindings.append((btn_open_hub, "btn_open_hub"))
         btn_open_hub.clicked.connect(self._on_open_web_hub)
-        hub_btn_row.addWidget(btn_open_hub)
+        hub_btn_row.addWidget(btn_open_hub, 1)
         hub_lay.addLayout(hub_btn_row)
 
         self.lbl_web_hub_status = QLabel("")
@@ -1841,17 +1871,23 @@ class AccountControlMenu(QWidget):
             ("upgrade_ladder", "🪜 Upgrade Ladder", "Steers trade suggestions toward your upgrade goal slug in fewer steps."),
         ]
 
-        btn_row = QHBoxLayout()
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(6)
         self.strategy_btns: dict[str, QPushButton] = {}
         self.combo_strategy = QComboBox()
-        for key, label, _ in self._strategy_meta:
+        for idx, (key, label, _) in enumerate(self._strategy_meta):
             self.combo_strategy.addItem(label, key)
             b = QPushButton(label)
             b.setCheckable(True)
+            b.setMinimumWidth(0)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            b.setMinimumHeight(32)
             b.clicked.connect(lambda _=False, k=key: self._select_strategy_mode(k))
             self.strategy_btns[key] = b
-            btn_row.addWidget(b)
-        sc_lay.addLayout(btn_row)
+            btn_grid.addWidget(b, idx // 3, idx % 3)
+        for col in range(3):
+            btn_grid.setColumnStretch(col, 1)
+        sc_lay.addLayout(btn_grid)
 
         self.combo_strategy.currentIndexChanged.connect(self._on_strategy_combo_changed)
         self.combo_strategy.setVisible(False)
@@ -1884,17 +1920,19 @@ class AccountControlMenu(QWidget):
         self.spin_strat_max_win.setSuffix("%")
         b_lay.addWidget(self.spin_strat_max_win, 0, 3)
 
-        b_lay.addWidget(QLabel("Min Profit Worth (M BFV):"), 1, 0)
+        b_lay.addWidget(QLabel("Min Profit (M BFV):"), 1, 0)
         self.spin_strat_worth_m = QDoubleSpinBox()
         self.spin_strat_worth_m.setRange(0.0, 500.0)
         self.spin_strat_worth_m.setDecimals(1)
         self.spin_strat_worth_m.setSuffix("M")
         b_lay.addWidget(self.spin_strat_worth_m, 1, 1)
 
-        b_lay.addWidget(QLabel("Min Demand Filter (0-10):"), 1, 2)
+        b_lay.addWidget(QLabel("Min Demand (0-10):"), 1, 2)
         self.spin_strat_demand = QSpinBox()
         self.spin_strat_demand.setRange(0, 10)
         b_lay.addWidget(self.spin_strat_demand, 1, 3)
+        b_lay.setColumnStretch(1, 1)
+        b_lay.setColumnStretch(3, 1)
 
         self.chk_strat_reject_decl = QCheckBox("Reject Declining in WIN")
         self.chk_strat_liq_win = QCheckBox("Liquidity-Adjusted WIN")
@@ -1902,6 +1940,17 @@ class AccountControlMenu(QWidget):
         self.chk_strat_beli = QCheckBox("Strict Beli Safety (40%/100%)")
         self.chk_strat_autopilot = QCheckBox("AI Autopilot")
         self.chk_strat_chat = QCheckBox("Chat 'Ask Them' Mode")
+
+        for cb in (
+            self.chk_strat_reject_decl,
+            self.chk_strat_liq_win,
+            self.chk_strat_quota,
+            self.chk_strat_beli,
+            self.chk_strat_autopilot,
+            self.chk_strat_chat,
+        ):
+            cb.setMinimumWidth(0)
+            cb.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
         b_lay.addWidget(self.chk_strat_reject_decl, 2, 0, 1, 2)
         b_lay.addWidget(self.chk_strat_liq_win, 2, 2, 1, 2)
@@ -1915,17 +1964,23 @@ class AccountControlMenu(QWidget):
         save_row = QHBoxLayout()
         self.lbl_strat_scope = QLabel("Active Account: —")
         self.lbl_strat_scope.setObjectName("Muted")
+        self.lbl_strat_scope.setWordWrap(True)
+        self.lbl_strat_scope.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         save_row.addWidget(self.lbl_strat_scope, 1)
 
         btn_acc = QPushButton("👤 Apply to Active Account Only")
         btn_acc.setObjectName("AddBtn")
+        btn_acc.setMinimumWidth(0)
+        btn_acc.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         btn_acc.clicked.connect(self._save_strategy_active_account)
-        save_row.addWidget(btn_acc)
+        save_row.addWidget(btn_acc, 1)
 
         btn_glob = QPushButton("🌐 Save as Global Default")
         btn_glob.setObjectName("PlayBtn")
+        btn_glob.setMinimumWidth(0)
+        btn_glob.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         btn_glob.clicked.connect(self._save_strategy_global)
-        save_row.addWidget(btn_glob)
+        save_row.addWidget(btn_glob, 1)
         lay.addLayout(save_row)
 
         # Goal Roadmap & Daily Profit Plan Card
@@ -1938,32 +1993,42 @@ class AccountControlMenu(QWidget):
         rm_hdr = QHBoxLayout()
         rm_title = QLabel("🗺️ Goal Roadmap & Daily Profit Plan (What to Trade for What)")
         rm_title.setObjectName("SectionTitle")
-        rm_hdr.addWidget(rm_title)
-        rm_hdr.addStretch(1)
+        rm_title.setWordWrap(True)
+        rm_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        rm_hdr.addWidget(rm_title, 1)
         rm_lay.addLayout(rm_hdr)
 
         rm_ctrl = QHBoxLayout()
         rm_ctrl.addWidget(QLabel("Target Item:"))
         self.combo_roadmap_goal = QComboBox()
-        self.combo_roadmap_goal.setMinimumWidth(210)
+        self.combo_roadmap_goal.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_roadmap_goal.setMinimumContentsLength(14)
+        self.combo_roadmap_goal.setMinimumWidth(160)
         rm_ctrl.addWidget(self.combo_roadmap_goal, 1)
 
         btn_rm_build = QPushButton("🗺️ Build Plan")
         btn_rm_build.setObjectName("AddBtn")
+        btn_rm_build.setMinimumWidth(0)
+        btn_rm_build.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         btn_rm_build.clicked.connect(self._refresh_goal_roadmap)
-        rm_ctrl.addWidget(btn_rm_build)
+        rm_ctrl.addWidget(btn_rm_build, 1)
 
         btn_rm_set_goal = QPushButton("🎯 Set as Live Goal")
         btn_rm_set_goal.setObjectName("PlayBtn")
+        btn_rm_set_goal.setMinimumWidth(0)
+        btn_rm_set_goal.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         btn_rm_set_goal.setToolTip("Save this target as your active account's Upgrade Goal for live trades")
         btn_rm_set_goal.clicked.connect(self._apply_roadmap_goal)
-        rm_ctrl.addWidget(btn_rm_set_goal)
+        rm_ctrl.addWidget(btn_rm_set_goal, 1)
+        rm_lay.addLayout(rm_ctrl)
 
+        rm_opt_row = QHBoxLayout()
         self.chk_roadmap_cross_acc = QCheckBox("Include Other Saved Accounts")
         self.chk_roadmap_cross_acc.setToolTip("Read-only check: see if transferring an item from another saved account (costs 1 trade) shortens the path")
         self.chk_roadmap_cross_acc.toggled.connect(self._refresh_goal_roadmap)
-        rm_ctrl.addWidget(self.chk_roadmap_cross_acc)
-        rm_lay.addLayout(rm_ctrl)
+        rm_opt_row.addWidget(self.chk_roadmap_cross_acc)
+        rm_opt_row.addStretch(1)
+        rm_lay.addLayout(rm_opt_row)
 
         self.lbl_roadmap_summary = QLabel("Select a target item and click Build Plan.")
         self.lbl_roadmap_summary.setWordWrap(True)
@@ -1985,6 +2050,7 @@ class AccountControlMenu(QWidget):
 
         strat_scroll = QScrollArea()
         strat_scroll.setWidgetResizable(True)
+        strat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         strat_scroll.setFrameShape(QFrame.Shape.NoFrame)
         strat_scroll.setWidget(tab)
         self.main_tabs.addTab(strat_scroll, "🎯 Strategy & Behavior")
@@ -3259,18 +3325,18 @@ class AccountControlMenu(QWidget):
                 mode_s = "بيرم" if st.get("price_mode") == "perm" else "عادي"
                 self.btn_mode.setText(f"💎 الوضع: {mode_s} (F10)")
                 lad_s = "مفعّل" if st.get("ladder_on") else "متوقف"
-                self.btn_ladder.setText(f"🪜 السلم: {lad_s} (F2)")
+                self.btn_ladder.setText(f"📶 السلم: {lad_s} (F2)")
                 src_s = "روبلوكس" if st.get("roblox_only", True) else "الشاشة"
-                self.btn_source.setText(f"🪟 الالتقاط: {src_s} (F7)")
+                self.btn_source.setText(f"🖥️ الالتقاط: {src_s} (F7)")
             else:
                 vis_s = "Hide" if st.get("visible", True) else "Show"
                 self.btn_vis.setText(f"👁 {vis_s} Overlay (F8)")
                 mode_s = "PERM" if st.get("price_mode") == "perm" else "PHYS"
                 self.btn_mode.setText(f"💎 Mode: {mode_s} (F10)")
                 lad_s = "ON" if st.get("ladder_on") else "OFF"
-                self.btn_ladder.setText(f"🪜 Ladder: {lad_s} (F2)")
+                self.btn_ladder.setText(f"📶 Ladder: {lad_s} (F2)")
                 src_s = "Roblox" if st.get("roblox_only", True) else "Screen"
-                self.btn_source.setText(f"🪟 Capture: {src_s} (F7)")
+                self.btn_source.setText(f"🖥️ Capture: {src_s} (F7)")
 
         # Reload accounts list (including any newly auto-discovered Roblox accounts!)
         self.settings = self.store.load_settings()
@@ -3339,6 +3405,7 @@ class AccountControlMenu(QWidget):
                         bag_preview = f"\n🎒 Fruits: {top_p}{more_p}"
                 sub_lbl = QLabel(f"{stats_txt}   •   {sess_txt}{bag_preview}")
                 sub_lbl.setWordWrap(True)
+                sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 sub_lbl.setObjectName("Muted")
                 info_col.addWidget(sub_lbl)
                 rl.addLayout(info_col, 1)

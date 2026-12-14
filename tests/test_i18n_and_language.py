@@ -63,6 +63,15 @@ class TestI18nAndLanguage(unittest.TestCase):
                 self.assertEqual(load_config(tdir / "config.json").ui_language, "ar")
                 self.assertIn("الحسابات", menu.main_tabs.tabText(0))
 
+                menu.show()
+                QApplication.processEvents()
+                home_scroll = menu.main_tabs.widget(0)
+                self.assertEqual(home_scroll.horizontalScrollBar().maximum(), 0)
+                menu.main_tabs.setCurrentIndex(1)
+                QApplication.processEvents()
+                strat_scroll = menu.main_tabs.widget(1)
+                self.assertEqual(strat_scroll.horizontalScrollBar().maximum(), 0)
+
                 menu._apply_ui_language("en", save=True)
                 self.assertEqual(menu._ui_lang, "en")
                 self.assertEqual(menu.layoutDirection(), Qt.LayoutDirection.LeftToRight)

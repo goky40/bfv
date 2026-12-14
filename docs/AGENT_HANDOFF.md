@@ -1,5 +1,14 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Desktop Menu — Eliminate Horizontal Clipping & Unsupported Emojis (`HSCROLL_MAX == 0`) — Done, 2026-12-14 21:17 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):** في `bfv/account_menu.py`، كان عرض بطاقات `tab_home` و`tab_strategy` يتجاوز عرض النافذة (`998–1264px` مقابل `876px` viewport) بسبب أزرار الشبكة والـ Checkboxes والعناوين الطويلة بدون `wordWrap` أو `QSizePolicy.Policy.Ignored`، مما سبّب شريط تمرير أفقي وقصّاً في الحافة اليسرى عند تفعيل RTL (مثل `افتراضي`، `حفظ التوكن`، `كل الأسعار والحاسبة`)، إضافة إلى ظهور رمز مربع مع رموز `🪜` و`🪟` في خط `Segoe UI`.
+- **الإصلاح:**
+  - `bfv/account_menu.py`: رفع حجم النافذة (`resize(920, 820)`, `min 860x720`)، تعطيل الـ Scroll الأفقي في `home_scroll` و`strat_scroll`، تفعيل `setWordWrap(True)` مع `QSizePolicy.Policy.Ignored` للنصوص الديناميكية الطويلة (`lbl_empire_*`, `lbl_server_meta`, `lbl_cash_rate`, `rm_title`, `lbl_strat_scope`)، ضبط أعمدة الشبكات والبطاقات بـ `setColumnStretch(..., 1)` + `setMinimumWidth(0)` + `Ignored` للأزرار والـ Checkboxes، واستبدال `🪜` / `🪟` بـ `📶` / `🖥️`.
+  - `bfv/i18n.py`: تقصير بعض النصوص العربية الطويلة في الشريط العلوي (`header_title`, `btn_debug`, `chk_close_rbx`, `btn_all_prices`, `chk_debug_console`) لمنع أي قص.
+  - `tests/test_i18n_and_language.py`: تأكيد `horizontalScrollBar().maximum() == 0` في تبويبي الحسابات والاستراتيجية بالوضع العربي RTL.
+- **الفحوصات:** `py_compile` + `unittest` (`73 tests in 0.366s — OK`).
+
 ## BFV Overlay Hotfix — Missing `import sys` in `bfv/overlay.py` (`run.bat` Startup Crash) — Done, 2026-12-14 21:11 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):** في `bfv/overlay.py` (سطر 289)، استُخدم `sys.executable` و`getattr(sys, "frozen", False)` دون استيراد `import sys`، مما سبّب `NameError: name 'sys' is not defined` فور تشغيل `main.py` عبر `run.bat` (وتوقف `live_runner.py` بعد 5 محاولات).
