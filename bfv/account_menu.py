@@ -1713,7 +1713,10 @@ class AccountControlMenu(QWidget):
         try:
             active_uid = str(self.state_getter().get("active_uid") or "") if self.state_getter else ""
             if active_uid:
-                verified_trades = int(self.store.account_stats_text(active_uid).get("trades_total", 0) or 0)
+                from .trade_ledger import TradeLedger
+
+                tl = TradeLedger(self.base_dir / "cache" / "accounts" / f"trades_{active_uid}.jsonl")
+                verified_trades = int(getattr(tl, "total_trades", 0) or 0)
         except Exception:
             verified_trades = 0
 
@@ -3386,6 +3389,12 @@ class AccountControlMenu(QWidget):
                 self.status_lbl.setText("🧹 Bag cleared — open Treasure in Roblox & scroll top → bottom to scan all fruits!")
             btn_rescan.clicked.connect(_do_rescan)
             btn_row.addWidget(btn_rescan)
+
+        if uid and uid == active_uid:
+            btn_sync_now = QPushButton("☁️ Sync Bag to Website")
+            btn_sync_now.setToolTip("Push all fruits in this bag to BFV Hub website now")
+            btn_sync_now.clicked.connect(self._on_sync_web_bag)
+            btn_row.addWidget(btn_sync_now)
 
         btn_row.addStretch(1)
         btn_cls = QPushButton("Close")

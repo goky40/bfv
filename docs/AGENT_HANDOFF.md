@@ -1,5 +1,21 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub v2.2 (Treasure Full-Scroll Sync, Messenger + Notifications, Admin CPanel v8) — Done, 2026-12-14 18:15 Africa/Cairo (+02:00)
+
+- **البرنامج (`bfv/detector.py`, `main.py`, `bfv/account_menu.py`):**
+  - إزالة بوابة `vis_conf >= 0.42` داخل تبويب `treasure` وتوسيع `_ocr_queue` إلى `96` وإضافة `drain_treasure_ocr_results()` لدمج كل الفواكه المقروءة بالـ OCR حتى أثناء السكرول السريع دون الاقتصار على أول 8 فواكه.
+  - إضافة مهلة 3 فريمات (`_treasure_miss_streak`) قبل اعتبار الخروج من `treasure`، وربط `_schedule_web_hub_sync()` التلقائي عند حفظ/اكتمال مسح الشنطة أو بعد إتمام أي صفقة، وتحديث نافذة `AccountControlMenu` حياً عند تغيّر المخزون.
+  - إصلاح `account_stats_text` في `_on_sync_web_bag` وإضافة زر `☁️ Sync Bag to Website` داخل حوار الشنطة.
+- **قاعدة البيانات والموقع (`Supabase` + `web/`):**
+  - **الكتالوج والرتب:** تعديل قيم وصور الكتالوج من `👑 Admin CPanel`، تعيين/إزالة المشرفين (`site_role = mod | member`)، وعرض تيجان الأدمن الذهبي والمشرف الفضي (`crown_admin.png` / `crown_mod.png`).
+  - **رقابة الشات والأسماء:** زر حذف الرسائل ومسح الغرف، فلتر الروابط والشتائم التلقائي (`trg_chat_messages_guard`) القابل للتعديل من CPanel، وقفل تعديل `display_name` للأعضاء ليبقى باسم جوجل إلا عند التعديل من الأدمن (`bfv_admin_set_display_name`).
+  - **الماسنجر والإشعارات:** جرس `🔔 الإشعارات` الفوري + تنبيه منبثق + إشعارات جماعية من CPanel (`bfv_admin_broadcast`)، وماسنجر فيسبوك منفصل (`💬 الرسائل` + نافذة شات عائمة مستقلة عن الشات العام) مع حالة `🟢 Online / ⚫ Offline` و`✓ Sent / ✓✓ Seen`.
+  - **الشنطة والعروض:** إزالة قيد أول 12 فاكهة، عرض اسم حساب Roblox، وعرض فواكه شنطتك للبيع باختيار **من شنطتك / الكتالوج** و**سعر الموقع / سعر على مزاجي** (مع تجميع Bundle).
+- **الفحوصات المنفّذة فعلياً:**
+  - `py_compile` على `main.py`, `bfv/detector.py`, `bfv/account_menu.py`: نجح (`exit code 0`).
+  - `.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 68 tests in 0.355s — OK`.
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`): نجح (`exit code 0`).
+
 ## BFV Hub v2.1 (Online Presence, Fruit Icons, Device ID/Gmail Manager, Admin Wallet, Auto-Sync & EXE Packager) — Done, 2026-12-14 16:45 Africa/Cairo (+02:00)
 
 - **Supabase (`rmwvzgikfcelwdgbvsmg`):** تطبيق `bfv_hub_v2_wallet_devices_releases` (`wallet_egp`/`wallet_usdt` محمية بتريجر، `wallet_transactions`، `app_releases`، `device_code`/`device_label`/`platform_kind` في `user_devices`) + تحديث `hub-api` (v2).

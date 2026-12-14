@@ -211,8 +211,10 @@ class FruitDetector:
         self._ocr = None
         self._ocr_lock = threading.Lock()
         self._prev_picker_thumb: np.ndarray | None = None
-        self._ocr_queue: queue.Queue[tuple[np.ndarray, np.ndarray, bool, np.ndarray, bool]] = queue.Queue(maxsize=32)
+        self._ocr_queue: queue.Queue[tuple[np.ndarray, np.ndarray, bool, np.ndarray, bool]] = queue.Queue(maxsize=96)
         self._pending_feats: list[tuple[np.ndarray, np.ndarray, bool]] = []
+        self._treasure_ocr_buffer: list[DetectedFruit] = []
+        self._in_treasure_mode: bool = False
         self._stop_event = threading.Event()
         self._ocr_thread: threading.Thread | None = None
 
@@ -1029,6 +1031,15 @@ class FruitDetector:
                     return True
         return False
 
+    def drain_treasure_ocr_results(self) -> list[DetectedFruit]:
+        """Return and clear async OCR detections finished while scanning Treasure (prevents missed scroll rows)."""
+        with self._lock:
+            if not self._treasure_ocr_buffer:
+                return []
+            out = list(self._treasure_ocr_buffer)
+            self._treasure_ocr_buffer.clear()
+            return out
+
     def _remove_pending(self, card_feat: np.ndarray) -> None:
         for i, (pf_c, _, _) in enumerate(self._pending_feats):
             if pf_c is card_feat or float(np.dot(pf_c, card_feat)) >= 0.99:
@@ -1070,6 +1081,25 @@ class FruitDetector:
                         method,
                         raw_ocr,
                     )
+                    if (
+                        not is_trade
+                        and self._in_treasure_mode
+                        and method in {"hybrid", "ocr"}
+                        and chosen_conf >= 0.78
+                    ):
+                        with self._lock:
+                            self._treasure_ocr_buffer.append(
+                                DetectedFruit(
+                                    bbox=(0, 0, 0, 0),
+                                    item=chosen_item,
+                                    quantity=qty,
+                                    confidence=chosen_conf,
+                                    method=method,
+                                    raw_ocr=raw_ocr,
+                                )
+                            )
+                            if len(self._treasure_ocr_buffer) > 64:
+                                self._treasure_ocr_buffer = self._treasure_ocr_buffer[-64:]
                     # Hard-example mining: when ML guessed wrong/unsure but OCR verified truth,
                     # save extra copies (max_per_class=24) & bump counter +2 so AutoML fixes it fast!
                     ml_disagreed = (
@@ -2214,6 +2244,7 @@ class FruitDetector:
         # Step 0A: Check if Blox Fruits 'TREASURE TRADE' window is open!
         trade_box = self.detect_trade_window(frame_bgr)
         if trade_box is not None:
+            self._in_treasure_mode = False
             return self._analyze_trade_window(frame_bgr, trade_box, sync_ocr=sync_ocr, t0=t0)
 
         # Step 0B: Check whether the Blox Fruits Items window is open on a NON-Treasure tab
@@ -2221,6 +2252,7 @@ class FruitDetector:
         # ONLY 'treasure' (or Trade screen where active_tab == '') contains tradable fruits!
         active_tab, items_roi = self.detect_items_tab(frame_bgr)
         if active_tab in {"wardrobe", "backpack", "stash", "build"}:
+            self._in_treasure_mode = False
             self.last_raw_box_count = 0
             return FrameAnalysis(
                 detections=[],
@@ -2232,6 +2264,7 @@ class FruitDetector:
         # When inside the Treasure window, restrict card detection strictly to the Items body ROI
         # so 3D walls, windows, sidebar icons, and hotbar buttons NEVER trigger false positives!
         in_treasure = active_tab == "treasure" and items_roi is not None
+        self._in_treasure_mode = bool(in_treasure)
         if in_treasure and items_roi is not None:
             rx0, ry0, rx1, ry1 = items_roi
             sub_boxes = self.find_card_boxes(frame_bgr[ry0:ry1, rx0:rx1])
@@ -2288,9 +2321,10 @@ class FruitDetector:
                         )
                     )
             else:
-                # Only enqueue OCR on plausible OOD-verified cards (avoids wasting CPU on 3D world!)
-                ocr_gate = 0.42 if in_treasure else (0.52 if trade_mode else 0.58)
-                if self.enable_ocr and vis_item is not None and vis_conf >= ocr_gate:
+                # In Treasure, queue ALL detected card boxes inside items_roi for OCR so unseen/scrolled
+                # fruits or skins are NEVER dropped by the visual pre-filter!
+                ocr_gate = 0.0 if in_treasure else (0.52 if trade_mode else 0.58)
+                if self.enable_ocr and (in_treasure or (vis_item is not None and vis_conf >= ocr_gate)):
                     with self._lock:
                         if not self._is_pending(card_feat, qty_feat, has_qty):
                             try:

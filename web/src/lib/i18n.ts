@@ -129,6 +129,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     messengerTitle: "💬 Friends Messenger",
     adminRenameBtn: "✏️ Rename",
     adminResetNameBtn: "🔄 Google Name",
+    sourceMyBag: "🎒 From My Bag",
+    sourceAllCatalog: "📦 All Catalog",
+    priceModeSite: "🏷️ Site Fair Price",
+    priceModeCustom: "✏️ Custom Price",
+    sellFromBagBtn: "💰 Sell / Offer",
+    myBagItemsTitle: "Synced Fruits in Your Bag:",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -258,6 +264,12 @@ const DICT: Record<Lang, Record<string, string>> = {
     messengerTitle: "💬 ماسنجر الأصدقاء",
     adminRenameBtn: "✏️ تعديل الاسم",
     adminResetNameBtn: "🔄 اسم جوجل",
+    sourceMyBag: "🎒 من شنطتي",
+    sourceAllCatalog: "📦 كل الكتالوج",
+    priceModeSite: "🏷️ حسب سعر الموقع",
+    priceModeCustom: "✏️ سعر على مزاجي",
+    sellFromBagBtn: "💰 عرض للبيع",
+    myBagItemsTitle: "الفواكه المتزامنة في شنطتك:",
   },
 };
 

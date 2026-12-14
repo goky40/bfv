@@ -284,6 +284,7 @@ class LiveOverlayApp:
         self._treasure_single_page_signature: tuple[tuple[str, int], ...] = ()
         self._treasure_scan_complete: bool = False
         self._in_treasure_prev: bool = False
+        self._treasure_miss_streak: int = 0
 
         # Initialize System Tray once and open Control Menu on startup (user minimizes it manually)
         self._init_system_tray()
@@ -557,13 +558,13 @@ class LiveOverlayApp:
         )
         self._schedule_web_hub_sync()
 
-    def _schedule_web_hub_sync(self) -> None:
-        """If the user linked their Gmail/Hub token, sync sanitized bag + Device ID on startup/switch."""
+    def _schedule_web_hub_sync(self, force: bool = False, min_interval_sec: float = 15.0) -> None:
+        """If the user linked their Gmail/Hub token, sync sanitized bag + Device ID on startup/switch/scan."""
         tok = self.web_sync.load_token()
         if not tok:
             return
         now = time.monotonic()
-        if (now - self._last_web_sync_ts) < 15.0:
+        if not force and (now - self._last_web_sync_ts) < float(min_interval_sec):
             return
         self._last_web_sync_ts = now
         stock = self.inventory.snapshot_stock()
@@ -576,7 +577,7 @@ class LiveOverlayApp:
 
         def _bg() -> None:
             ok, msg = self.web_sync.sync_bag(stock, verified_trades_count=trades_cnt)
-            self.tracer.log(f"WEB_HUB_SYNC ok={ok} {msg}", console=False)
+            self.tracer.log(f"WEB_HUB_SYNC ok={ok} {msg}", console=not ok)
 
         threading.Thread(target=_bg, daemon=True).start()
 
@@ -1141,6 +1142,7 @@ class LiveOverlayApp:
                         self.flight_recorder.finalize_session(
                             outcome="completed", outcome_frame_bgr=self._last_frame
                         )
+                        self._schedule_web_hub_sync(force=True)
                         self._market_alert_text = log_msg
                         self._market_alert_until = time.time() + 9.0
                         self.tracer.log(f"TRADE_COMPLETED_VERIFIED {log_msg} | {ai_note}", console=True)
@@ -1179,6 +1181,7 @@ class LiveOverlayApp:
                 # STRICTLY save owned tradable fruits ONLY when inside the Treasure tab!
                 # (Never Wardrobe cosmetic skins, never Trade opponent items, never unknown screens!)
                 if active_tab == "treasure":
+                    self._treasure_miss_streak = 0
                     if not self._in_treasure_prev:
                         self._treasure_sweep_seen.clear()
                         self._treasure_saw_top = False
@@ -1210,17 +1213,22 @@ class LiveOverlayApp:
                     else:
                         self._treasure_single_page_streak = 0
                         self._treasure_single_page_signature = ()
-                    for d in analysis.detections:
+                    async_treasure_dets = self.detector.drain_treasure_ocr_results()
+                    all_treasure_dets = list(analysis.detections) + async_treasure_dets
+                    for d in all_treasure_dets:
                         if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
                             self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
                     if self._rescan_active:
                         self._rescan_saw_treasure = True
-                    if self.inventory.update_from_detections(analysis.detections):
+                    if self.inventory.update_from_detections(all_treasure_dets):
                         n_dist = self.inventory.count_distinct()
                         n_tot = self.inventory.count_total_units()
                         self.tracer.log(
                             f"INVENTORY_SAVED distinct={n_dist} total={n_tot}"
                         )
+                        self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
+                        if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                            QTimer.singleShot(0, self._account_menu_win.refresh_ui)
                         if self._rescan_active:
                             self._market_alert_text = (
                                 f"SCANNING TREASURE ✓ {n_dist} fruit types ({n_tot} total) "
@@ -1228,53 +1236,71 @@ class LiveOverlayApp:
                             )
                             self._market_alert_until = time.time() + 12.0
                 else:
-                    # Phase 3B: On leaving Treasure after a COMPLETE top->bottom sweep, auto-remove stale fruits!
-                    saw_multipage_scroll = (
-                        self._treasure_saw_top or self._treasure_saw_mid or self._treasure_saw_bottom
-                    )
-                    single_page_complete = (
-                        self._treasure_single_page_streak >= 3 and not saw_multipage_scroll
-                    )
-                    multipage_complete = (
-                        self._treasure_saw_top and self._treasure_saw_mid
-                        and self._treasure_saw_bottom and len(self._treasure_sweep_seen) >= 8
-                    )
-                    if (
-                        self._in_treasure_prev
-                        and (single_page_complete or multipage_complete)
-                        and not self._rescan_active
-                    ):
-                        removed = self.inventory.reconcile_full_sweep(
-                            self._treasure_sweep_seen, min_distinct=1 if single_page_complete else 8
+                    # Wait 3 consecutive non-treasure frames before exiting sweep (prevents reset on scroll flicker)
+                    self._treasure_miss_streak += 1
+                    async_tail = self.detector.drain_treasure_ocr_results()
+                    if async_tail and self._in_treasure_prev:
+                        for d in async_tail:
+                            if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
+                                self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
+                        if self.inventory.update_from_detections(async_tail):
+                            self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
+                    if self._in_treasure_prev and self._treasure_miss_streak < 3 and not active_tab:
+                        pass
+                    else:
+                        # Phase 3B: On leaving Treasure after a COMPLETE top->bottom sweep, auto-remove stale fruits!
+                        saw_multipage_scroll = (
+                            self._treasure_saw_top or self._treasure_saw_mid or self._treasure_saw_bottom
                         )
-                        self._treasure_scan_complete = True
-                        n_dist = self.inventory.count_distinct()
-                        n_tot = self.inventory.count_total_units()
-                        self._market_alert_text = (
-                            f"✓ Treasure synced: {n_dist} types / {n_tot} fruits"
-                            + (f" • removed {removed} stale type(s)" if removed else "")
+                        single_page_complete = (
+                            self._treasure_single_page_streak >= 3 and not saw_multipage_scroll
                         )
-                        self._market_alert_until = time.time() + 6.0
-                        self.tracer.log(
-                            f"INVENTORY_AUTOSYNC_COMPLETE seen={len(self._treasure_sweep_seen)} "
-                            f"distinct={n_dist} total={n_tot} removed={removed}",
-                            console=True,
+                        multipage_complete = (
+                            self._treasure_saw_top and self._treasure_saw_mid
+                            and self._treasure_saw_bottom and len(self._treasure_sweep_seen) >= 8
                         )
-                    self._in_treasure_prev = False
-                    if self._rescan_active and self._rescan_saw_treasure:
-                        # User finished scrolling Treasure and closed it!
-                        self._rescan_active = False
-                        self._rescan_saw_treasure = False
-                        n_dist = self.inventory.count_distinct()
-                        n_tot = self.inventory.count_total_units()
-                        self._market_alert_text = (
-                            f"✓ INVENTORY SYNCED: {n_dist} fruit types ({n_tot} total) saved!"
-                        )
-                        self._market_alert_until = time.time() + 7.0
-                        self.tracer.log(
-                            f"INVENTORY_RESCAN_DONE distinct={n_dist} total={n_tot}",
-                            console=True,
-                                                )
+                        if (
+                            self._in_treasure_prev
+                            and (single_page_complete or multipage_complete)
+                            and not self._rescan_active
+                        ):
+                            removed = self.inventory.reconcile_full_sweep(
+                                self._treasure_sweep_seen, min_distinct=1 if single_page_complete else 8
+                            )
+                            self._treasure_scan_complete = True
+                            n_dist = self.inventory.count_distinct()
+                            n_tot = self.inventory.count_total_units()
+                            self._market_alert_text = (
+                                f"✓ Treasure synced: {n_dist} types / {n_tot} fruits"
+                                + (f" • removed {removed} stale type(s)" if removed else "")
+                            )
+                            self._market_alert_until = time.time() + 6.0
+                            self.tracer.log(
+                                f"INVENTORY_AUTOSYNC_COMPLETE seen={len(self._treasure_sweep_seen)} "
+                                f"distinct={n_dist} total={n_tot} removed={removed}",
+                                console=True,
+                            )
+                            self._schedule_web_hub_sync(force=True)
+                            if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                                QTimer.singleShot(0, self._account_menu_win.refresh_ui)
+                        self._in_treasure_prev = False
+                        if self._rescan_active and self._rescan_saw_treasure:
+                            # User finished scrolling Treasure and closed it!
+                            self._rescan_active = False
+                            self._rescan_saw_treasure = False
+                            n_dist = self.inventory.count_distinct()
+                            n_tot = self.inventory.count_total_units()
+                            self._market_alert_text = (
+                                f"✓ INVENTORY SYNCED: {n_dist} fruit types ({n_tot} total) saved!"
+                            )
+                            self._market_alert_until = time.time() + 7.0
+                            self.tracer.log(
+                                f"INVENTORY_RESCAN_DONE distinct={n_dist} total={n_tot}",
+                                console=True,
+                            )
+                            self._schedule_web_hub_sync(force=True)
+                            if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                                QTimer.singleShot(0, self._account_menu_win.refresh_ui)
             else:
                 self._was_in_trade = True
                 self._in_treasure_prev = False
@@ -1676,6 +1702,7 @@ class LiveOverlayApp:
                         self.flight_recorder.finalize_session(
                             outcome="completed", outcome_frame_bgr=self._last_frame
                         )
+                        self._schedule_web_hub_sync(force=True)
                         self._market_alert_text = log_msg
                         self._market_alert_until = time.time() + 9.0
                         self.tracer.log(f"TRADE_COMPLETED_VERIFIED {log_msg} | {ai_note}", console=True)

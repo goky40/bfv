@@ -131,7 +131,11 @@ export default function App() {
   const [onlyCashSellers, setOnlyCashSellers] = useState(false);
 
   const [newOfferType, setNewOfferType] = useState<"trade" | "cash_sell" | "cash_buy">("trade");
+  const [newOfferSource, setNewOfferSource] = useState<"bag" | "catalog">("bag");
   const [newOfferSlug, setNewOfferSlug] = useState("kitsune");
+  const [newOfferQty, setNewOfferQty] = useState<number>(1);
+  const [newOfferBundle, setNewOfferBundle] = useState<Array<{ slug: string; qty: number }>>([]);
+  const [newOfferPricing, setNewOfferPricing] = useState<"site" | "custom">("site");
   const [newWantSlug, setNewWantSlug] = useState("yeti");
   const [newCashEgp, setNewCashEgp] = useState<string>("");
   const [newOfferNotes, setNewOfferNotes] = useState("");
@@ -608,19 +612,42 @@ export default function App() {
   async function handleCreateListing(e: FormEvent) {
     e.preventDefault();
     if (!session?.user || banState.banned) return;
-    const offItem = catalogMap.get(newOfferSlug);
-    const wantItem = catalogMap.get(newWantSlug);
-    if (!offItem) return;
+    const rawItems =
+      newOfferBundle.length > 0
+        ? newOfferBundle
+        : [{ slug: newOfferSlug, qty: Math.max(1, Number(newOfferQty) || 1) }];
 
-    const offeringArr: BagEntry[] = [{ slug: offItem.slug, name: offItem.name, qty: 1, unit_bfv: offItem.physical_value }];
+    const offeringArr: BagEntry[] = [];
+    let offeringBfvTotal = 0;
+    for (const entry of rawItems) {
+      const catIt = catalogMap.get(entry.slug);
+      if (!catIt) continue;
+      const q = Math.max(1, Math.min(99, Number(entry.qty) || 1));
+      offeringArr.push({ slug: catIt.slug, name: catIt.name, qty: q, unit_bfv: catIt.physical_value });
+      offeringBfvTotal += catIt.physical_value * q;
+    }
+    if (offeringArr.length === 0) return;
+
+    const wantItem = catalogMap.get(newWantSlug);
     const wantingArr: BagEntry[] =
       newOfferType === "trade" && wantItem
         ? [{ slug: wantItem.slug, name: wantItem.name, qty: 1, unit_bfv: wantItem.physical_value }]
         : [];
     const beliRes =
       newOfferType === "trade" ? computeBeliCheck(offeringArr, wantingArr, catalogMap, "physical") : { beliOk: true };
-    const egpVal = newCashEgp ? Number(newCashEgp) : null;
-    const usdtVal = egpVal && usdtEgp > 0 ? Number((egpVal / usdtEgp).toFixed(2)) : null;
+
+    const fairCash = computeCashValuation(offeringBfvTotal, kitsuneBfv, anchorEgp, usdtEgp);
+    let egpVal: number | null = null;
+    let usdtVal: number | null = null;
+    if (newOfferType !== "trade") {
+      if (newOfferPricing === "site") {
+        egpVal = Number(fairCash.fairEgp.toFixed(1));
+        usdtVal = Number(fairCash.fairUsdt.toFixed(2));
+      } else {
+        egpVal = newCashEgp ? Number(newCashEgp) : null;
+        usdtVal = egpVal && usdtEgp > 0 ? Number((egpVal / usdtEgp).toFixed(2)) : null;
+      }
+    }
 
     await supabase.from("profiles").update({ is_seller: true }).eq("id", session.user.id);
     const { error } = await supabase.from("market_listings").insert({
@@ -629,7 +656,7 @@ export default function App() {
       mode: "physical",
       offering_json: offeringArr,
       wanting_json: wantingArr,
-      offering_bfv: offItem.physical_value,
+      offering_bfv: offeringBfvTotal,
       wanting_bfv: wantItem ? wantItem.physical_value : 0,
       cash_price_egp: egpVal,
       cash_price_usdt: usdtVal,
@@ -640,6 +667,8 @@ export default function App() {
       setStatusNotice(error.message);
       return;
     }
+    setNewOfferBundle([]);
+    setNewOfferQty(1);
     setNewOfferNotes("");
     setStatusNotice(lang === "ar" ? "✓ تم نشر عرضك في سوق البائعين!" : "✓ Listing posted to Sellers & Offers!");
     loadPublicData(session);
@@ -1931,47 +1960,163 @@ export default function App() {
               <h3 style={{ marginTop: 0 }} className="gold">
                 {t(lang, "postOfferTitle")}
               </h3>
-              <form onSubmit={handleCreateListing} className="controls-row">
-                <select value={newOfferType} onChange={(e) => setNewOfferType(e.target.value as "trade" | "cash_sell" | "cash_buy")}>
-                  <option value="trade">In-Game Trade</option>
-                  <option value="cash_sell">Cash Sell (EGP / USDT)</option>
-                  <option value="cash_buy">Cash Buy (EGP / USDT)</option>
-                </select>
-                <select value={newOfferSlug} onChange={(e) => setNewOfferSlug(e.target.value)}>
-                  {catalog.map((c) => (
-                    <option key={c.slug} value={c.slug}>
-                      Offer: {c.name} ({formatValue(c.physical_value)})
-                    </option>
-                  ))}
-                </select>
-                {newOfferType === "trade" ? (
-                  <select value={newWantSlug} onChange={(e) => setNewWantSlug(e.target.value)}>
-                    {catalog.map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        Want: {c.name} ({formatValue(c.physical_value)})
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="input"
-                    type="number"
-                    placeholder="Price EGP"
-                    value={newCashEgp}
-                    onChange={(e) => setNewCashEgp(e.target.value)}
-                  />
-                )}
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 180 }}
-                  placeholder="Optional note..."
-                  value={newOfferNotes}
-                  onChange={(e) => setNewOfferNotes(e.target.value)}
-                />
-                <button className="btn btn-green" type="submit">
-                  Post Offer
-                </button>
-              </form>
+              {(() => {
+                const bagItems = myBag?.items_json ?? [];
+                const effectiveSource = newOfferSource === "bag" && bagItems.length > 0 ? "bag" : "catalog";
+                const selectableList: Array<{ slug: string; label: string; unitBfv: number }> =
+                  effectiveSource === "bag"
+                    ? bagItems.map((b) => {
+                        const c = catalogMap.get(b.slug);
+                        const uv = c?.physical_value ?? b.unit_bfv ?? 0;
+                        return { slug: b.slug, label: `${b.name} ×${b.qty} (${formatValue(uv)})`, unitBfv: uv };
+                      })
+                    : catalog.map((c) => ({
+                        slug: c.slug,
+                        label: `${c.name} (${formatValue(c.physical_value)})`,
+                        unitBfv: c.physical_value,
+                      }));
+                const selectedValidSlug = selectableList.some((s) => s.slug === newOfferSlug)
+                  ? newOfferSlug
+                  : selectableList[0]?.slug || "kitsune";
+
+                const previewItems =
+                  newOfferBundle.length > 0
+                    ? newOfferBundle
+                    : [{ slug: selectedValidSlug, qty: Math.max(1, newOfferQty) }];
+                const previewBfv = previewItems.reduce(
+                  (sum, it) => sum + (catalogMap.get(it.slug)?.physical_value ?? 0) * it.qty,
+                  0
+                );
+                const previewCash = computeCashValuation(previewBfv, kitsuneBfv, anchorEgp, usdtEgp);
+
+                return (
+                  <form onSubmit={handleCreateListing} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div className="controls-row">
+                      <select value={newOfferType} onChange={(e) => setNewOfferType(e.target.value as "trade" | "cash_sell" | "cash_buy")}>
+                        <option value="trade">In-Game Trade</option>
+                        <option value="cash_sell">Cash Sell (EGP / USDT)</option>
+                        <option value="cash_buy">Cash Buy (EGP / USDT)</option>
+                      </select>
+                      <select
+                        value={effectiveSource}
+                        onChange={(e) => {
+                          const src = e.target.value as "bag" | "catalog";
+                          setNewOfferSource(src);
+                          if (src === "bag" && bagItems[0]) setNewOfferSlug(bagItems[0].slug);
+                        }}
+                      >
+                        {bagItems.length > 0 && <option value="bag">{t(lang, "sourceMyBag")} ({bagItems.length})</option>}
+                        <option value="catalog">{t(lang, "sourceAllCatalog")}</option>
+                      </select>
+                      <select
+                        value={selectedValidSlug}
+                        onChange={(e) => setNewOfferSlug(e.target.value)}
+                      >
+                        {selectableList.map((s) => (
+                          <option key={s.slug} value={s.slug}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        max={99}
+                        style={{ width: 68 }}
+                        value={newOfferQty}
+                        onChange={(e) => setNewOfferQty(Math.max(1, Number(e.target.value) || 1))}
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          setNewOfferBundle((prev) => {
+                            const ex = prev.find((x) => x.slug === selectedValidSlug);
+                            if (ex) {
+                              return prev.map((x) =>
+                                x.slug === selectedValidSlug ? { ...x, qty: x.qty + newOfferQty } : x
+                              );
+                            }
+                            return [...prev, { slug: selectedValidSlug, qty: newOfferQty }];
+                          });
+                        }}
+                      >
+                        ➕ Bundle
+                      </button>
+                    </div>
+
+                    {newOfferBundle.length > 0 && (
+                      <div className="controls-row">
+                        <span className="muted">Bundle:</span>
+                        {newOfferBundle.map((b) => (
+                          <button
+                            key={b.slug}
+                            type="button"
+                            className="btn"
+                            onClick={() => setNewOfferBundle((prev) => prev.filter((x) => x.slug !== b.slug))}
+                          >
+                            {catalogMap.get(b.slug)?.name || b.slug} ×{b.qty} ✕
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="controls-row">
+                      {newOfferType === "trade" ? (
+                        <select value={newWantSlug} onChange={(e) => setNewWantSlug(e.target.value)}>
+                          {catalog.map((c) => (
+                            <option key={c.slug} value={c.slug}>
+                              Want: {c.name} ({formatValue(c.physical_value)})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <>
+                          <select
+                            value={newOfferPricing}
+                            onChange={(e) => setNewOfferPricing(e.target.value as "site" | "custom")}
+                          >
+                            <option value="site">{t(lang, "priceModeSite")}</option>
+                            <option value="custom">{t(lang, "priceModeCustom")}</option>
+                          </select>
+                          {newOfferPricing === "site" ? (
+                            <span className="badge badge-hot">
+                              🏷️ {previewCash.fairEgp.toFixed(1)} EGP (${previewCash.fairUsdt.toFixed(2)}) • {formatValue(previewBfv)}
+                            </span>
+                          ) : (
+                            <>
+                              <input
+                                className="input"
+                                type="number"
+                                step="0.5"
+                                placeholder="Price EGP"
+                                value={newCashEgp}
+                                onChange={(e) => setNewCashEgp(e.target.value)}
+                              />
+                              {newCashEgp && usdtEgp > 0 && (
+                                <span className="muted">
+                                  (${(Number(newCashEgp) / usdtEgp).toFixed(2)} USDT)
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </>
+                      )}
+                      <input
+                        className="input"
+                        style={{ flex: 1, minWidth: 180 }}
+                        placeholder="Optional note..."
+                        value={newOfferNotes}
+                        onChange={(e) => setNewOfferNotes(e.target.value)}
+                      />
+                      <button className="btn btn-green" type="submit">
+                        Post Offer
+                      </button>
+                    </div>
+                  </form>
+                );
+              })()}
             </section>
           ) : (
             <div className="banner-info">{t(lang, "needLoginMsg")}</div>
@@ -2026,18 +2171,59 @@ export default function App() {
                   </button>
                 </form>
                 {myBag && (myBag.items_json ?? []).length > 0 && (
-                  <div className="controls-row" style={{ marginTop: 10 }}>
-                    {(myBag.items_json ?? []).map((it) => (
-                      <button
-                        key={it.slug}
-                        type="button"
-                        className="btn"
-                        title="Remove from bag"
-                        onClick={() => handleRemoveManualBagItem(it.slug)}
-                      >
-                        {it.name} ×{it.qty} ✕
-                      </button>
-                    ))}
+                  <div style={{ marginTop: 12 }}>
+                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                      <strong className="green">
+                        {t(lang, "myBagItemsTitle")} {(myBag.items_json ?? []).length} types •{" "}
+                        {formatValue(myBag.total_bfv)} (
+                        {computeCashValuation(myBag.total_bfv, kitsuneBfv, anchorEgp, usdtEgp).fairEgp.toFixed(1)} EGP)
+                      </strong>
+                      {myProfile?.roblox_username && (
+                        <span className="badge badge-gold">@{myProfile.roblox_username}</span>
+                      )}
+                    </div>
+                    <div className="controls-row">
+                      {(myBag.items_json ?? []).map((it) => {
+                        const unitV = catalogMap.get(it.slug)?.physical_value ?? it.unit_bfv ?? 0;
+                        const cv = computeCashValuation(unitV * it.qty, kitsuneBfv, anchorEgp, usdtEgp);
+                        return (
+                          <div
+                            key={it.slug}
+                            className="badge badge-neutral"
+                            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 8px" }}
+                          >
+                            <FruitIcon slug={it.slug} name={it.name} iconUrl={catalogMap.get(it.slug)?.icon_url} size={20} />
+                            <span>
+                              <strong>{it.name}</strong> ×{it.qty} ({cv.fairEgp.toFixed(1)} EGP)
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-green"
+                              style={{ padding: "2px 6px", fontSize: "0.72rem" }}
+                              onClick={() => {
+                                setNewOfferSource("bag");
+                                setNewOfferType("cash_sell");
+                                setNewOfferSlug(it.slug);
+                                setNewOfferQty(1);
+                                setNewOfferBundle([]);
+                                setActiveTab("sellers");
+                              }}
+                            >
+                              {t(lang, "sellFromBagBtn")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              style={{ padding: "2px 6px", fontSize: "0.72rem" }}
+                              title="Remove from bag"
+                              onClick={() => handleRemoveManualBagItem(it.slug)}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </section>
@@ -2116,6 +2302,11 @@ export default function App() {
                       <strong>
                         <RoleCrown role={prof?.site_role} lang={lang} />
                         {prof?.display_name || "Trader"}
+                        {prof?.roblox_username && (
+                          <span className="badge badge-gold" style={{ marginInlineStart: 6 }}>
+                            @{prof.roblox_username}
+                          </span>
+                        )}
                       </strong>
                       <span className={`badge ${b.desktop_verified ? "badge-hot" : "badge-neutral"}`}>
                         {b.desktop_verified ? t(lang, "desktopSyncedBadge") : t(lang, "manualBadge")}
@@ -2126,7 +2317,7 @@ export default function App() {
                       {formatValue(b.top4_bfv)}
                     </div>
                     <div className="controls-row">
-                      {(b.items_json ?? []).slice(0, 12).map((it) => (
+                      {(b.items_json ?? []).map((it) => (
                         <span key={it.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
                           <FruitIcon slug={it.slug} name={it.name} iconUrl={catalogMap.get(it.slug)?.icon_url} size={18} />
                           {it.name} ×{it.qty}
