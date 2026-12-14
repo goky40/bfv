@@ -11,6 +11,7 @@ import {
   FriendshipRow,
   Lang,
   MarketListingRow,
+  NotificationRow,
   ProfileRow,
   ScamReportRow,
   ScammerBlacklistRow,
@@ -148,8 +149,13 @@ export default function App() {
   const [lastChatSentAt, setLastChatSentAt] = useState(0);
   const [friendships, setFriendships] = useState<FriendshipRow[]>([]);
   const [friendSearch, setFriendSearch] = useState("");
+  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
 
-  // Admin Chat Filter State
+  // Admin Broadcast & Chat Filter State
+  const [broadcastTargetUid, setBroadcastTargetUid] = useState<string>("");
+  const [broadcastTitle, setBroadcastTitle] = useState<string>("");
+  const [broadcastBody, setBroadcastBody] = useState<string>("");
   const [autoDeleteLinks, setAutoDeleteLinks] = useState(true);
   const [allowRobloxLinks, setAllowRobloxLinks] = useState(false);
   const [autoDeleteProfanity, setAutoDeleteProfanity] = useState(true);
@@ -236,14 +242,17 @@ export default function App() {
     if (blRows) setBlacklist(blRows as ScammerBlacklistRow[]);
 
     if (activeSession?.user) {
-      const [{ data: repRows }, { data: frRows }] = await Promise.all([
+      const [{ data: repRows }, { data: frRows }, { data: notifRows }] = await Promise.all([
         supabase.from("scam_reports").select("*").order("created_at", { ascending: false }),
         supabase.from("friendships").select("*").order("updated_at", { ascending: false }),
+        supabase.from("notifications").select("*").order("created_at", { ascending: false }).limit(40),
       ]);
       if (repRows) setReports(repRows as ScamReportRow[]);
       if (frRows) setFriendships(frRows as FriendshipRow[]);
+      if (notifRows) setNotifications(notifRows as NotificationRow[]);
     } else {
       setFriendships([]);
+      setNotifications([]);
     }
   }
 
@@ -403,6 +412,29 @@ export default function App() {
       supabase.removeChannel(ch);
     };
   }, [session]);
+
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    const ch = supabase
+      .channel(`bfv-notif-${uid}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "notifications", filter: `recipient_id=eq.${uid}` },
+        (payload) => {
+          const n = payload.new as NotificationRow;
+          setNotifications((prev) => [n, ...prev.filter((x) => x.id !== n.id)].slice(0, 40));
+          setStatusNotice(`🔔 ${n.title}: ${n.body}`);
+        }
+      )
+      .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => {
+        loadPublicData(session);
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [session?.user?.id]);
 
   useEffect(() => {
     const presenceKey = session?.user?.id || `guest_${Math.random().toString(36).slice(2, 8)}`;
@@ -804,6 +836,68 @@ export default function App() {
     loadPublicData(session);
   }
 
+  const pendingFriendRequests = useMemo(
+    () =>
+      session?.user?.id
+        ? friendships.filter((f) => f.status === "pending" && f.addressee_id === session.user.id)
+        : [],
+    [friendships, session?.user?.id]
+  );
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
+  );
+
+  async function handleClickNotification(n: NotificationRow) {
+    if (!n.is_read) {
+      await supabase.from("notifications").update({ is_read: true }).eq("id", n.id);
+      setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
+    }
+    if (n.room_key) {
+      setChatRoom(n.room_key);
+      setActiveTab("chat");
+      setNotifOpen(false);
+    } else if (n.kind === "friend_request") {
+      setActiveTab("chat");
+      setNotifOpen(false);
+    }
+  }
+
+  async function handleMarkAllNotifsRead() {
+    if (!session?.user) return;
+    await supabase
+      .from("notifications")
+      .update({ is_read: true })
+      .eq("recipient_id", session.user.id)
+      .eq("is_read", false);
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+  }
+
+  async function handleClearNotifications() {
+    if (!session?.user) return;
+    await supabase.from("notifications").delete().eq("recipient_id", session.user.id);
+    setNotifications([]);
+  }
+
+  async function handleAdminSendBroadcast(e: FormEvent) {
+    e.preventDefault();
+    if (!session || !isAdmin || !isAdminDevice || !broadcastBody.trim()) return;
+    const { data, error } = await supabase.rpc("bfv_admin_broadcast", {
+      p_title: broadcastTitle.trim(),
+      p_body: broadcastBody.trim(),
+      p_target_uid: broadcastTargetUid || null,
+    });
+    if (error) {
+      setStatusNotice(error.message);
+      return;
+    }
+    const sent = (data as { sent_count?: number } | null)?.sent_count ?? 1;
+    setBroadcastTitle("");
+    setBroadcastBody("");
+    setStatusNotice(`📢 Sent notification to ${sent} member(s)!`);
+  }
+
   function handleCheckScammerId(e: FormEvent) {
     e.preventDefault();
     const q = lookupInput.trim().toLowerCase();
@@ -1031,6 +1125,85 @@ export default function App() {
 
           {session ? (
             <>
+              <div className="notif-wrap">
+                <button
+                  type="button"
+                  className="notif-bell-btn"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  title={t(lang, "notifBellTitle")}
+                >
+                  🔔
+                  {(unreadNotifCount > 0 || pendingFriendRequests.length > 0) && (
+                    <span className="notif-badge">
+                      {Math.max(unreadNotifCount, pendingFriendRequests.length)}
+                    </span>
+                  )}
+                </button>
+                {notifOpen && (
+                  <div className="notif-dropdown">
+                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                      <strong className="gold">{t(lang, "notifBellTitle")}</strong>
+                      <div className="controls-row" style={{ gap: 4 }}>
+                        <button type="button" className="btn" style={{ padding: "3px 8px", fontSize: "0.75rem" }} onClick={handleMarkAllNotifsRead}>
+                          {t(lang, "markAllReadBtn")}
+                        </button>
+                        <button type="button" className="btn btn-danger" style={{ padding: "3px 8px", fontSize: "0.75rem" }} onClick={handleClearNotifications}>
+                          🗑️
+                        </button>
+                      </div>
+                    </div>
+
+                    {pendingFriendRequests.length > 0 && (
+                      <div style={{ marginBottom: 10 }}>
+                        <div className="muted" style={{ marginBottom: 4 }}>
+                          {t(lang, "pendingRequestsTitle")} ({pendingFriendRequests.length})
+                        </div>
+                        {pendingFriendRequests.map((fr) => {
+                          const reqProf = profiles[fr.requester_id];
+                          return (
+                            <div key={`fr-${fr.id}`} className="notif-item unread">
+                              <div style={{ marginBottom: 6 }}>
+                                <RoleCrown role={reqProf?.site_role} lang={lang} />
+                                <strong>{reqProf?.display_name || "Member"}</strong>
+                              </div>
+                              <div className="controls-row" style={{ gap: 6 }}>
+                                <button type="button" className="btn btn-green" style={{ padding: "4px 9px" }} onClick={() => handleFriendAction(fr.requester_id, "accept")}>
+                                  {t(lang, "acceptFriendBtn")}
+                                </button>
+                                <button type="button" className="btn btn-danger" style={{ padding: "4px 9px" }} onClick={() => handleFriendAction(fr.requester_id, "remove")}>
+                                  {t(lang, "declineFriendBtn")}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        className={`notif-item ${!n.is_read ? "unread" : ""}`}
+                        onClick={() => handleClickNotification(n)}
+                      >
+                        <div className="controls-row" style={{ justifyContent: "space-between" }}>
+                          <strong style={{ fontSize: "0.86rem" }}>
+                            {n.kind === "broadcast" ? "📢 " : n.kind === "dm" ? "💬 " : "👥 "}
+                            {n.title}
+                          </strong>
+                          <span className="muted" style={{ fontSize: "0.72rem" }}>
+                            {new Date(n.created_at).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <div className="muted" style={{ marginTop: 3 }}>{n.body}</div>
+                      </div>
+                    ))}
+                    {notifications.length === 0 && pendingFriendRequests.length === 0 && (
+                      <div className="muted">{t(lang, "notifEmpty")}</div>
+                    )}
+                  </div>
+                )}
+              </div>
               <span className="badge badge-gold">
                 <RoleCrown role={myProfile?.site_role} lang={lang} />
                 {myProfile?.display_name || "Member"}
@@ -1078,6 +1251,11 @@ export default function App() {
               onClick={() => setActiveTab(tb)}
             >
               {t(lang, mapKey[tb])}
+              {tb === "chat" && (unreadNotifCount > 0 || pendingFriendRequests.length > 0) && (
+                <span className="notif-badge" style={{ marginInlineStart: 6 }}>
+                  {Math.max(unreadNotifCount, pendingFriendRequests.length)}
+                </span>
+              )}
             </button>
           );
         })}
@@ -2142,6 +2320,39 @@ export default function App() {
               />
               <button className="btn btn-green" type="submit">
                 {t(lang, "applyWalletBtn")}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "adminBroadcastTitle")}
+            </h3>
+            <form onSubmit={handleAdminSendBroadcast} className="controls-row">
+              <select value={broadcastTargetUid} onChange={(e) => setBroadcastTargetUid(e.target.value)}>
+                <option value="">{t(lang, "broadcastTargetAll")}</option>
+                {adminMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.display_name} ({m.email_normalized})
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input"
+                style={{ minWidth: 200 }}
+                placeholder={t(lang, "broadcastTitlePh")}
+                value={broadcastTitle}
+                onChange={(e) => setBroadcastTitle(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 240 }}
+                placeholder={t(lang, "broadcastBodyPh")}
+                value={broadcastBody}
+                onChange={(e) => setBroadcastBody(e.target.value)}
+              />
+              <button className="btn btn-primary" type="submit">
+                {t(lang, "sendBroadcastBtn")}
               </button>
             </form>
           </section>

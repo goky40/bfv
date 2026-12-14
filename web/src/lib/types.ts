@@ -62,6 +62,18 @@ export interface FriendshipRow {
   updated_at?: string;
 }
 
+export interface NotificationRow {
+  id: number;
+  recipient_id: string;
+  sender_id?: string | null;
+  kind: "friend_request" | "friend_accept" | "dm" | "broadcast" | "system";
+  title: string;
+  body: string;
+  room_key: string;
+  is_read: boolean;
+  created_at: string;
+}
+
 export interface DeviceEntry {
   id: number;
   device_code: string;
