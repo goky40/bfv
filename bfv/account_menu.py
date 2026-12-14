@@ -1703,19 +1703,19 @@ class AccountControlMenu(QWidget):
 
         webbrowser.open(DEFAULT_WEB_PAGE_URL)
 
-    def _on_sync_web_bag(self) -> None:
+    def _on_sync_web_bag(self, custom_stock: dict[str, int] | None = None, target_uid: str = "") -> None:
         import threading as _threading
 
         tok = self.web_token_edit.text().strip()
         if tok and tok != self.web_sync.load_token():
             self.web_sync.save_token(tok)
-        stock = self._get_active_stock()
+        stock = dict(custom_stock) if isinstance(custom_stock, dict) and custom_stock else self._get_active_stock()
         if not stock:
             self.status_lbl.setText("⚠ Active bag is empty — scan Treasure tab in Roblox first.")
             return
         verified_trades = 0
         try:
-            active_uid = str(self.state_getter().get("active_uid") or "") if self.state_getter else ""
+            active_uid = str(target_uid or (self.state_getter().get("active_uid") if self.state_getter else "") or "")
             if active_uid:
                 from .trade_ledger import TradeLedger
 
@@ -2958,7 +2958,19 @@ class AccountControlMenu(QWidget):
         active_uid = ""
         if self.state_getter is not None:
             active_uid = str(self.state_getter().get("active_uid") or "")
-        return self._get_stock_for_uid(active_uid)
+        st = self._get_stock_for_uid(active_uid)
+        if st:
+            return st
+        # Fallback if overlay hasn't detected active window yet: pick saved account with most fruits
+        accs = list(self.store.load_settings().get("accounts") or [])
+        best: dict[str, int] = {}
+        for entry in accs:
+            u = str(entry.get("user_id") or "").strip()
+            if u:
+                s = self._get_stock_for_uid(u)
+                if sum(s.values()) > sum(best.values()):
+                    best = s
+        return best
 
     def _open_cash_price_menu(self) -> None:
         if self._price_dialog is None:
@@ -3394,11 +3406,15 @@ class AccountControlMenu(QWidget):
             btn_rescan.clicked.connect(_do_rescan)
             btn_row.addWidget(btn_rescan)
 
-        if uid and uid == active_uid:
-            btn_sync_now = QPushButton("☁️ Sync Bag to Website")
-            btn_sync_now.setToolTip("Push all fruits in this bag to BFV Hub website now")
-            btn_sync_now.clicked.connect(self._on_sync_web_bag)
-            btn_row.addWidget(btn_sync_now)
+        btn_sync_now = QPushButton("☁️ Sync Bag to Website")
+        btn_sync_now.setToolTip("Push all fruits in this bag to BFV Hub website now")
+        btn_sync_now.clicked.connect(lambda _=False: self._on_sync_web_bag(self._get_stock_for_uid(uid), uid))
+        btn_row.addWidget(btn_sync_now)
+
+        btn_sell_web = QPushButton("🌐 My Bag on Website")
+        btn_sell_web.setToolTip("Open BFV Hub website to view or sell fruits from My Bag")
+        btn_sell_web.clicked.connect(self._on_open_web_hub)
+        btn_row.addWidget(btn_sell_web)
 
         btn_row.addStretch(1)
         btn_cls = QPushButton("Close")
