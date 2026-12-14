@@ -1102,55 +1102,73 @@ export default function App() {
             <h4 style={{ margin: "0 0 8px 0" }} className="green">
               {t(lang, "risingStripTitle")}
             </h4>
-            <div className="h-scroll-strip">
-              {catalog
-                .filter((c) => ["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
-                .slice(0, 20)
-                .map((it) => {
-                  const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
-                  return (
-                    <div key={it.slug} className="h-scroll-card">
-                      <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                        <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={24} />
-                        <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
+            <div className="marquee-viewport">
+              <div className="marquee-track">
+                {(() => {
+                  const rising = catalog
+                    .filter((c) => ["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
+                    .slice(0, 16);
+                  const loop = rising.length > 0 ? [...rising, ...rising] : [];
+                  return loop.map((it, idx) => {
+                    const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+                    return (
+                      <div
+                        key={`r-${it.slug}-${idx}`}
+                        className="h-scroll-card rising"
+                        onClick={() => setCatQuery(it.name)}
+                      >
+                        <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
+                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={26} />
+                          <strong style={{ fontSize: "0.9rem" }}>{it.name}</strong>
+                        </div>
+                        <div className="gold" style={{ fontWeight: 700, fontSize: "0.9rem" }}>
+                          {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
+                        </div>
+                        <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                          <span className="muted">D{it.demand}/10</span>
+                          <span className="badge badge-hot">{it.trend}</span>
+                        </div>
                       </div>
-                      <div className="gold" style={{ fontWeight: 700 }}>
-                        {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
-                      </div>
-                      <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                        <span className="muted">D{it.demand}/10</span>
-                        <span className="badge badge-hot">{it.trend}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
+              </div>
             </div>
 
             <h4 style={{ margin: "12px 0 8px 0" }} className="amber">
               {t(lang, "otherStripTitle")}
             </h4>
-            <div className="h-scroll-strip">
-              {catalog
-                .filter((c) => !["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
-                .slice(0, 20)
-                .map((it) => {
-                  const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
-                  return (
-                    <div key={it.slug} className="h-scroll-card">
-                      <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                        <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={24} />
-                        <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
+            <div className="marquee-viewport">
+              <div className="marquee-track slow">
+                {(() => {
+                  const dropping = catalog
+                    .filter((c) => !["Overpaid", "Doing Well", "Recovering"].includes(c.trend) && c.physical_value > 0)
+                    .slice(0, 16);
+                  const loop = dropping.length > 0 ? [...dropping, ...dropping] : [];
+                  return loop.map((it, idx) => {
+                    const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+                    return (
+                      <div
+                        key={`d-${it.slug}-${idx}`}
+                        className="h-scroll-card dropping"
+                        onClick={() => setCatQuery(it.name)}
+                      >
+                        <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
+                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={26} />
+                          <strong style={{ fontSize: "0.9rem" }}>{it.name}</strong>
+                        </div>
+                        <div className="gold" style={{ fontWeight: 700, fontSize: "0.9rem" }}>
+                          {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
+                        </div>
+                        <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
+                          <span className="muted">D{it.demand}/10</span>
+                          <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
+                        </div>
                       </div>
-                      <div className="gold" style={{ fontWeight: 700 }}>
-                        {formatValue(it.physical_value)} • {cv.fairEgp.toFixed(0)} EGP
-                      </div>
-                      <div className="controls-row" style={{ justifyContent: "space-between", marginTop: 4 }}>
-                        <span className="muted">D{it.demand}/10</span>
-                        <span className={`badge ${trendColorClass(it.trend)}`}>{it.trend || "Stable"}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
+              </div>
             </div>
           </section>
 

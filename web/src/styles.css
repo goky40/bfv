@@ -278,15 +278,59 @@ tr:hover td {
   scrollbar-color: var(--border) transparent;
 }
 
+.marquee-viewport {
+  overflow: hidden;
+  position: relative;
+  padding: 4px 0 6px 0;
+  mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+
+.marquee-track {
+  display: flex;
+  gap: 12px;
+  width: max-content;
+  animation: bfv-marquee 45s linear infinite;
+}
+
+.marquee-track.slow {
+  animation-duration: 55s;
+}
+
+.marquee-viewport:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes bfv-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
 .h-scroll-card {
-  min-width: 190px;
+  min-width: 198px;
   flex: 0 0 auto;
-  background: var(--card-alt);
+  background: linear-gradient(145deg, #1b2538 0%, #131b2b 100%);
   border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 10px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease, border-color 0.18s ease;
+  cursor: pointer;
+}
+
+.h-scroll-card.rising {
+  border-color: rgba(101, 242, 168, 0.28);
+}
+
+.h-scroll-card.dropping {
+  border-color: rgba(255, 184, 77, 0.28);
 }
 
 .h-scroll-card:hover {
   border-color: var(--blue);
+  transform: translateY(-2px);
 }
