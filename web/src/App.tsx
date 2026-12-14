@@ -28,10 +28,21 @@ import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "
 
 type TabId = "catalog" | "sellers" | "bags" | "chat" | "safety" | "admin";
 
-function FruitIcon({ slug, name, size = 24 }: { slug: string; name?: string; size?: number }) {
+function FruitIcon({
+  slug,
+  name,
+  iconUrl,
+  size = 24,
+}: {
+  slug: string;
+  name?: string;
+  iconUrl?: string;
+  size?: number;
+}) {
+  const src = iconUrl && iconUrl.trim() ? iconUrl.trim() : `./icons/${slug}.png`;
   return (
     <img
-      src={`./icons/${slug}.png`}
+      src={src}
       alt={name || slug}
       width={size}
       height={size}
@@ -40,6 +51,22 @@ function FruitIcon({ slug, name, size = 24 }: { slug: string; name?: string; siz
       onError={(e) => {
         (e.currentTarget as HTMLImageElement).style.display = "none";
       }}
+    />
+  );
+}
+
+function RoleCrown({ role, lang }: { role?: string; lang: Lang }) {
+  if (role !== "admin" && role !== "mod") return null;
+  const isAdm = role === "admin";
+  const label = t(lang, isAdm ? "roleAdmin" : "roleMod");
+  return (
+    <img
+      src={isAdm ? "./badges/crown_admin.png" : "./badges/crown_mod.png"}
+      alt={label}
+      title={label}
+      width={18}
+      height={18}
+      style={{ verticalAlign: "middle", marginInlineEnd: 4, imageRendering: "pixelated", flexShrink: 0 }}
     />
   );
 }
@@ -65,6 +92,17 @@ export default function App() {
   const [walletDeltaEgp, setWalletDeltaEgp] = useState<string>("0");
   const [walletDeltaUsdt, setWalletDeltaUsdt] = useState<string>("0");
   const [walletNote, setWalletNote] = useState<string>("");
+
+  // Admin Catalog Editor State
+  const [editCatSlug, setEditCatSlug] = useState<string>("kitsune");
+  const [editCatPhys, setEditCatPhys] = useState<string>("0");
+  const [editCatPerm, setEditCatPerm] = useState<string>("0");
+  const [editCatDemand, setEditCatDemand] = useState<string>("8");
+  const [editCatTrend, setEditCatTrend] = useState<string>("Stable");
+  const [editCatIconUrl, setEditCatIconUrl] = useState<string>("");
+
+  const isMod = myProfile?.site_role === "mod";
+  const canModerate = (isAdmin && isAdminDevice) || isMod;
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [profiles, setProfiles] = useState<Record<string, ProfileRow>>({});
@@ -667,7 +705,7 @@ export default function App() {
   }
 
   async function handleAdminBan(rep: ScamReportRow) {
-    if (!session || !isAdmin || !isAdminDevice) return;
+    if (!session || !canModerate) return;
     try {
       const fp = await getBrowserSoftSignal();
       const res = await callHubApi<{ ok: boolean; devices_banned: number }>(
@@ -715,6 +753,57 @@ export default function App() {
         session
       );
       setStatusNotice(`✓ Global site rate updated: Kitsune = ${anchorEgp} EGP | 1 USDT = ${usdtEgp} EGP`);
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  function handleSelectEditCatalog(slug: string) {
+    setEditCatSlug(slug);
+    const it = catalogMap.get(slug);
+    if (it) {
+      setEditCatPhys(String(it.physical_value ?? 0));
+      setEditCatPerm(String(it.perm_value ?? 0));
+      setEditCatDemand(String(it.demand ?? 0));
+      setEditCatTrend(it.trend || "Stable");
+      setEditCatIconUrl(it.icon_url || "");
+    }
+  }
+
+  async function handleAdminSaveCatalog(e: FormEvent) {
+    e.preventDefault();
+    if (!session || !isAdmin || !isAdminDevice || !editCatSlug) return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      await callHubApi(
+        "admin_update_catalog",
+        {
+          slug: editCatSlug,
+          physical_value: Number(editCatPhys) || 0,
+          perm_value: Number(editCatPerm) || 0,
+          demand: Number(editCatDemand) || 0,
+          trend: editCatTrend.trim() || "Stable",
+          icon_url: editCatIconUrl.trim(),
+          web_fp: fp,
+        },
+        session
+      );
+      setStatusNotice(`✓ ${t(lang, "adminCatalogSaved")} (${editCatSlug})`);
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleAdminToggleMod(m: AdminMemberRow) {
+    if (!session || !isAdmin || !isAdminDevice) return;
+    const nextRole = m.site_role === "mod" ? "member" : "mod";
+    try {
+      const fp = await getBrowserSoftSignal();
+      await callHubApi("admin_set_role", { target_user_id: m.id, role: nextRole, web_fp: fp }, session);
+      setStatusNotice(`✓ ${m.display_name} -> ${nextRole.toUpperCase()}`);
+      loadAdminMembers(session);
       loadPublicData(session);
     } catch (err) {
       setStatusNotice(String(err));
@@ -796,6 +885,7 @@ export default function App() {
           {session ? (
             <>
               <span className="badge badge-gold">
+                <RoleCrown role={myProfile?.site_role} lang={lang} />
                 {myProfile?.display_name || "Member"}
                 {myProfile?.desktop_verified ? " ✅" : ""}
               </span>
@@ -874,7 +964,7 @@ export default function App() {
                   return (
                     <div key={it.slug} className="h-scroll-card">
                       <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                        <FruitIcon slug={it.slug} name={it.name} size={24} />
+                        <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={24} />
                         <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
                       </div>
                       <div className="gold" style={{ fontWeight: 700 }}>
@@ -901,7 +991,7 @@ export default function App() {
                   return (
                     <div key={it.slug} className="h-scroll-card">
                       <div className="controls-row" style={{ gap: 6, flexWrap: "nowrap", marginBottom: 4 }}>
-                        <FruitIcon slug={it.slug} name={it.name} size={24} />
+                        <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={24} />
                         <strong style={{ fontSize: "0.88rem" }}>{it.name}</strong>
                       </div>
                       <div className="gold" style={{ fontWeight: 700 }}>
@@ -933,7 +1023,10 @@ export default function App() {
                   return (
                     <div key={l.id} className="h-scroll-card" style={{ minWidth: 230 }}>
                       <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
-                        <strong>{seller?.display_name || "Trader"}</strong>
+                        <strong>
+                        <RoleCrown role={seller?.site_role} lang={lang} />
+                        {seller?.display_name || "Trader"}
+                      </strong>
                         <span className="badge badge-neutral">{l.listing_type}</span>
                       </div>
                       <div className="green" style={{ fontSize: "0.85rem" }}>
@@ -995,7 +1088,7 @@ export default function App() {
                     <tr key={it.slug}>
                       <td>
                         <div className="controls-row" style={{ gap: 8, flexWrap: "nowrap" }}>
-                          <FruitIcon slug={it.slug} name={it.name} size={28} />
+                          <FruitIcon slug={it.slug} name={it.name} iconUrl={it.icon_url} size={28} />
                           <div>
                             <strong>{it.name}</strong>
                             {it.arabic_name && <div className="muted">{it.arabic_name}</div>}
@@ -1076,7 +1169,10 @@ export default function App() {
                 return (
                   <div key={l.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                     <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
-                      <strong>{seller?.display_name || "Trader"}</strong>
+                      <strong>
+                        <RoleCrown role={seller?.site_role} lang={lang} />
+                        {seller?.display_name || "Trader"}
+                      </strong>
                       <div className="controls-row">
                         {seller?.desktop_verified && <span className="badge badge-hot">{t(lang, "desktopSyncedBadge")}</span>}
                         {seller?.roblox_verified && (
@@ -1092,7 +1188,7 @@ export default function App() {
                       <span className="green">Offering:</span>
                       {(l.offering_json ?? []).map((x) => (
                         <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <FruitIcon slug={x.slug} name={x.name} size={18} />
+                          <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={18} />
                           {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
                         </span>
                       ))}
@@ -1106,7 +1202,7 @@ export default function App() {
                         <>
                           {(l.wanting_json ?? []).map((x) => (
                             <span key={x.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <FruitIcon slug={x.slug} name={x.name} size={18} />
+                              <FruitIcon slug={x.slug} name={x.name} iconUrl={catalogMap.get(x.slug)?.icon_url} size={18} />
                               {x.qty > 1 ? `${x.qty}x ` : ""}{x.name}
                             </span>
                           ))}
@@ -1357,7 +1453,10 @@ export default function App() {
                 return (
                   <div key={b.user_id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                     <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                      <strong>{prof?.display_name || "Trader"}</strong>
+                      <strong>
+                        <RoleCrown role={prof?.site_role} lang={lang} />
+                        {prof?.display_name || "Trader"}
+                      </strong>
                       <span className={`badge ${b.desktop_verified ? "badge-hot" : "badge-neutral"}`}>
                         {b.desktop_verified ? t(lang, "desktopSyncedBadge") : t(lang, "manualBadge")}
                       </span>
@@ -1369,7 +1468,7 @@ export default function App() {
                     <div className="controls-row">
                       {(b.items_json ?? []).slice(0, 12).map((it) => (
                         <span key={it.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <FruitIcon slug={it.slug} name={it.name} size={18} />
+                          <FruitIcon slug={it.slug} name={it.name} iconUrl={catalogMap.get(it.slug)?.icon_url} size={18} />
                           {it.name} ×{it.qty}
                         </span>
                       ))}
@@ -1405,6 +1504,7 @@ export default function App() {
                 <div key={m.id} className="chat-msg">
                   <div className="controls-row" style={{ justifyContent: "space-between" }}>
                     <span>
+                      <RoleCrown role={sender?.site_role} lang={lang} />
                       <strong>{sender?.display_name || "Member"}</strong>{" "}
                       {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
                       {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
@@ -1522,7 +1622,7 @@ export default function App() {
             </section>
           )}
 
-          {isAdmin && isAdminDevice && (
+          {canModerate && (
             <section className="card">
               <h3 style={{ marginTop: 0 }} className="red">
                 {t(lang, "adminCourtTitle")}
@@ -1552,6 +1652,7 @@ export default function App() {
               <h3 style={{ marginTop: 18 }} className="gold">
                 {t(lang, "adminWalletTitle")}
               </h3>
+              {isAdmin && isAdminDevice && (
               <form onSubmit={handleAdminAdjustWallet} className="controls-row">
                 <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
                   <option value="">Select Member...</option>
@@ -1590,6 +1691,7 @@ export default function App() {
                   {t(lang, "applyWalletBtn")}
                 </button>
               </form>
+              )}
             </section>
           )}
         </>
@@ -1629,6 +1731,71 @@ export default function App() {
               </label>
               <button className="btn btn-green" type="submit">
                 💾 Save Global Rates
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h3 style={{ marginTop: 0 }} className="gold">
+              {t(lang, "adminCatalogTitle")}
+            </h3>
+            <form onSubmit={handleAdminSaveCatalog} className="controls-row">
+              <FruitIcon slug={editCatSlug} iconUrl={editCatIconUrl} size={28} />
+              <select value={editCatSlug} onChange={(e) => handleSelectEditCatalog(e.target.value)}>
+                {catalog.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.name} ({formatValue(c.physical_value)})
+                  </option>
+                ))}
+              </select>
+              <label className="muted">
+                Phys:{" "}
+                <input
+                  type="number"
+                  className="input"
+                  style={{ width: 120 }}
+                  value={editCatPhys}
+                  onChange={(e) => setEditCatPhys(e.target.value)}
+                />
+              </label>
+              <label className="muted">
+                Perm:{" "}
+                <input
+                  type="number"
+                  className="input"
+                  style={{ width: 120 }}
+                  value={editCatPerm}
+                  onChange={(e) => setEditCatPerm(e.target.value)}
+                />
+              </label>
+              <label className="muted">
+                Demand:{" "}
+                <input
+                  type="number"
+                  className="input"
+                  style={{ width: 70 }}
+                  min={0}
+                  max={10}
+                  value={editCatDemand}
+                  onChange={(e) => setEditCatDemand(e.target.value)}
+                />
+              </label>
+              <select value={editCatTrend} onChange={(e) => setEditCatTrend(e.target.value)}>
+                {["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable", "Underpaid", "Declining", "Lowering"].map((tr) => (
+                  <option key={tr} value={tr}>
+                    {tr}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 200 }}
+                placeholder="Custom Icon URL (empty = default ./icons/slug.png)"
+                value={editCatIconUrl}
+                onChange={(e) => setEditCatIconUrl(e.target.value)}
+              />
+              <button className="btn btn-green" type="submit">
+                {t(lang, "adminSaveCatalog")}
               </button>
             </form>
           </section>
@@ -1690,7 +1857,10 @@ export default function App() {
               {adminMembers.map((m) => (
                 <div key={m.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                   <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                    <strong>{m.display_name}</strong>
+                    <strong>
+                      <RoleCrown role={m.site_role} lang={lang} />
+                      {m.display_name}
+                    </strong>
                     <span className={`badge ${m.is_banned ? "badge-warn" : "badge-hot"}`}>
                       {m.is_banned ? "BANNED" : m.seller_tier}
                     </span>
@@ -1723,6 +1893,11 @@ export default function App() {
                     <button className="btn btn-green" onClick={() => setWalletTargetUid(m.id)}>
                       💳 Select for Wallet
                     </button>
+                    {m.site_role !== "admin" && (
+                      <button className="btn btn-primary" onClick={() => handleAdminToggleMod(m)}>
+                        {m.site_role === "mod" ? t(lang, "adminRemoveMod") : t(lang, "adminMakeMod")}
+                      </button>
+                    )}
                     {!m.is_banned && (
                       <button className="btn btn-danger" onClick={() => handleAdminBanMemberDirect(m.id, m.display_name)}>
                         🔨 Ban All Devices + Gmail

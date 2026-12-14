@@ -11,6 +11,7 @@ export interface CatalogItem {
   beli_price: number;
   demand: number;
   trend: string;
+  icon_url?: string;
   updated_at?: string;
 }
 
@@ -45,6 +46,7 @@ export interface ProfileRow {
   report_count: number;
   wallet_egp: number;
   wallet_usdt: number;
+  site_role?: "member" | "mod" | "admin";
   is_banned: boolean;
   ban_reason: string;
   updated_at?: string;
@@ -83,6 +85,7 @@ export interface AdminMemberRow {
   id: string;
   display_name: string;
   email_normalized: string;
+  site_role?: "member" | "mod" | "admin";
   roblox_user_id: string | null;
   roblox_username: string;
   roblox_verified: boolean;

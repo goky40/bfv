@@ -78,6 +78,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     memberOffersTitle: "🤝 Member Trade & Sell Values",
     adminRatesTitle: "💵 Global Cash Anchor Settings (Admin Only)",
     adminMembersTitle: "👥 All Members, Gmail, Devices & Bag Values",
+    adminCatalogTitle: "📦 Edit Catalog Item (BFV / Demand / Trend / Icon URL)",
+    adminSaveCatalog: "💾 Save Catalog Item",
+    adminCatalogSaved: "Catalog item updated!",
+    adminMakeMod: "🛡️ Make Mod",
+    adminRemoveMod: "Remove Mod",
+    roleAdmin: "Admin",
+    roleMod: "Moderator",
   },
   ar: {
     brand: "⚡ مركز BFV الحي",
@@ -156,6 +163,13 @@ const DICT: Record<Lang, Record<string, string>> = {
     memberOffersTitle: "🤝 قيمة التبادل والبيع لكل مستخدم",
     adminRatesTitle: "💵 تسعير كيتسوني والدولار العام للموقع (للأدمن فقط)",
     adminMembersTitle: "👥 جميع الأعضاء + Gmail + كل الأجهزة + قيمة الشنطة",
+    adminCatalogTitle: "📦 تعديل عنصر الكتالوج (السعر / الطلب / الترند / رابط الصورة)",
+    adminSaveCatalog: "💾 حفظ تعديل العنصر",
+    adminCatalogSaved: "تم تحديث العنصر بنجاح!",
+    adminMakeMod: "🛡️ تعيين مشرف",
+    adminRemoveMod: "إزالة الإشراف",
+    roleAdmin: "أدمن",
+    roleMod: "مشرف",
   },
 };
 
