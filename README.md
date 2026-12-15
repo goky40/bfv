@@ -19,6 +19,7 @@
 - [الدليل العملي لفهم المشروع والكود](docs/project-guide.md)
 - [سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)](docs/AGENT_HANDOFF.md)
 - [نظرة معمارية وتدفّق البيانات](docs/architecture.md)
+- [معمارية الأمان ودروس التصليح (`security-architecture`)](docs/security-architecture.md)
 - [دليل الوحدات والملفات](docs/modules.md)
 - [الإعدادات والبيانات المحلية](docs/configuration-and-data.md)
 - [التطوير والتشغيل واستكشاف الأعطال](docs/development.md)

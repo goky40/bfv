@@ -205,11 +205,38 @@ export default function App() {
     return stats;
   }, [bags]);
 
+  const PUBLIC_PROFILE_COLS = [
+    "id",
+    "display_name",
+    "avatar_url",
+    "roblox_user_id",
+    "roblox_username",
+    "roblox_verified",
+    "is_seller",
+    "seller_tier",
+    "seller_bio",
+    "cash_sell_enabled",
+    "cash_rate_100m_egp",
+    "cash_rate_100m_usdt",
+    "default_anchor_egp",
+    "default_usdt_egp",
+    "verified_trades_count",
+    "desktop_verified",
+    "trust_score",
+    "report_count",
+    "is_banned",
+    "created_at",
+    "updated_at",
+    "site_role",
+    "dm_policy",
+    "custom_name_by_admin",
+  ].join(",");
+
   async function loadPublicData(activeSession: Session | null = session) {
     const [{ data: catRows }, { data: profRows }, { data: bagRows }, { data: listRows }, { data: blRows }, { data: relRows }, { data: siteRow }] =
       await Promise.all([
         supabase.from("catalog_items").select("*").order("physical_value", { ascending: false }),
-        supabase.from("profiles").select("*").order("trust_score", { ascending: false }),
+        supabase.from("profiles").select(PUBLIC_PROFILE_COLS).order("trust_score", { ascending: false }),
         supabase.from("bag_snapshots").select("*").order("synced_at", { ascending: false }),
         supabase.from("market_listings").select("*").eq("status", "active").order("created_at", { ascending: false }),
         supabase.from("scammer_blacklist").select("*").order("banned_at", { ascending: false }),
@@ -231,10 +258,17 @@ export default function App() {
     if (catRows) setCatalog(catRows as CatalogItem[]);
     if (profRows) {
       const map: Record<string, ProfileRow> = {};
-      for (const p of profRows as ProfileRow[]) map[p.id] = p;
+      for (const p of profRows as unknown as ProfileRow[]) map[p.id] = p;
       setProfiles(map);
       if (activeSession?.user?.id && map[activeSession.user.id]) {
-        setMyProfile(map[activeSession.user.id]);
+        const pub = map[activeSession.user.id];
+        setMyProfile((prev) => ({
+          ...(prev ?? pub),
+          ...pub,
+          wallet_egp: prev?.wallet_egp ?? pub.wallet_egp ?? 0,
+          wallet_usdt: prev?.wallet_usdt ?? pub.wallet_usdt ?? 0,
+          ban_reason: prev?.ban_reason ?? pub.ban_reason ?? "",
+        }));
       }
     }
     if (bagRows) setBags(bagRows as BagSnapshotRow[]);
@@ -885,18 +919,36 @@ export default function App() {
       .split(",")
       .map((w) => w.trim())
       .filter((w) => w.length >= 2);
-    const { error } = await supabase.rpc("bfv_admin_update_chat_settings", {
-      p_auto_links: autoDeleteLinks,
-      p_allow_roblox: allowRobloxLinks,
-      p_auto_profanity: autoDeleteProfanity,
-      p_blocked_words: words,
-    });
-    if (error) {
-      setStatusNotice(error.message);
-      return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      try {
+        await callHubApi(
+          "admin_update_chat_settings",
+          {
+            auto_links: autoDeleteLinks,
+            allow_roblox: allowRobloxLinks,
+            auto_profanity: autoDeleteProfanity,
+            blocked_words: words,
+            web_fp: fp,
+          },
+          session
+        );
+      } catch (hubErr) {
+        if (!String(hubErr).includes("Unknown action:")) throw hubErr;
+        const { error } = await supabase.rpc("bfv_admin_v2_update_chat_settings", {
+          p_auto_links: autoDeleteLinks,
+          p_allow_roblox: allowRobloxLinks,
+          p_auto_profanity: autoDeleteProfanity,
+          p_blocked_words: words,
+          p_web_fp: fp,
+        });
+        if (error) throw error;
+      }
+      setStatusNotice("✓ Chat auto-filter settings saved!");
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
     }
-    setStatusNotice("✓ Chat auto-filter settings saved!");
-    loadPublicData(session);
   }
 
   const pendingFriendRequests = useMemo(
@@ -960,19 +1012,38 @@ export default function App() {
   async function handleAdminSendBroadcast(e: FormEvent) {
     e.preventDefault();
     if (!session || !isAdmin || !isAdminDevice || !broadcastBody.trim()) return;
-    const { data, error } = await supabase.rpc("bfv_admin_broadcast", {
-      p_title: broadcastTitle.trim(),
-      p_body: broadcastBody.trim(),
-      p_target_uid: broadcastTargetUid || null,
-    });
-    if (error) {
-      setStatusNotice(error.message);
-      return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      let res: { ok: boolean; sent_count?: number };
+      try {
+        res = await callHubApi<{ ok: boolean; sent_count?: number }>(
+          "admin_broadcast",
+          {
+            title: broadcastTitle.trim(),
+            body: broadcastBody.trim(),
+            target_uid: broadcastTargetUid || null,
+            web_fp: fp,
+          },
+          session
+        );
+      } catch (hubErr) {
+        if (!String(hubErr).includes("Unknown action:")) throw hubErr;
+        const { data, error } = await supabase.rpc("bfv_admin_v2_broadcast", {
+          p_title: broadcastTitle.trim(),
+          p_body: broadcastBody.trim(),
+          p_target_uid: broadcastTargetUid || null,
+          p_web_fp: fp,
+        });
+        if (error) throw error;
+        res = (data as { ok: boolean; sent_count?: number } | null) ?? { ok: true, sent_count: 1 };
+      }
+      const sent = res.sent_count ?? 1;
+      setBroadcastTitle("");
+      setBroadcastBody("");
+      setStatusNotice(`📢 Sent notification to ${sent} member(s)!`);
+    } catch (err) {
+      setStatusNotice(String(err));
     }
-    const sent = (data as { sent_count?: number } | null)?.sent_count ?? 1;
-    setBroadcastTitle("");
-    setBroadcastBody("");
-    setStatusNotice(`📢 Sent notification to ${sent} member(s)!`);
   }
 
   function handleCheckScammerId(e: FormEvent) {
@@ -993,9 +1064,9 @@ export default function App() {
         p.display_name.toLowerCase() === q
     );
     if (flaggedProf?.is_banned) {
-      setLookupResult(`🚫 BANNED — ${flaggedProf.display_name}: ${flaggedProf.ban_reason}`);
-    } else if (flaggedProf?.seller_tier === "flagged" || (flaggedProf?.report_count ?? 0) >= 2) {
-      setLookupResult(`⚠️ WARNING — ${flaggedProf?.display_name} has ${flaggedProf?.report_count} open scam report(s) under Admin review.`);
+      setLookupResult(`🚫 BANNED — ${flaggedProf.display_name}: ${flaggedProf.ban_reason || "Banned"}`);
+    } else if (flaggedProf?.seller_tier === "flagged") {
+      setLookupResult(`⚠️ WARNING — ${flaggedProf?.display_name} is flagged by moderation review.`);
     } else {
       setLookupResult(t(lang, "cleanIdMsg"));
     }
@@ -1073,18 +1144,32 @@ export default function App() {
       if (entered === null) return;
       nextName = entered.trim();
     }
-    const { data, error } = await supabase.rpc("bfv_admin_set_display_name", {
-      p_target_uid: m.id,
-      p_new_name: nextName,
-    });
-    if (error) {
-      setStatusNotice(error.message);
-      return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      let res: { ok: boolean; display_name?: string };
+      try {
+        res = await callHubApi<{ ok: boolean; display_name?: string }>(
+          "admin_set_display_name",
+          { target_uid: m.id, new_name: nextName, web_fp: fp },
+          session
+        );
+      } catch (hubErr) {
+        if (!String(hubErr).includes("Unknown action:")) throw hubErr;
+        const { data, error } = await supabase.rpc("bfv_admin_v2_set_display_name", {
+          p_target_uid: m.id,
+          p_new_name: nextName,
+          p_web_fp: fp,
+        });
+        if (error) throw error;
+        res = (data as { ok: boolean; display_name?: string } | null) ?? { ok: true, display_name: nextName };
+      }
+      const updatedName = res.display_name || nextName;
+      setStatusNotice(`✓ Updated display name -> ${updatedName}`);
+      loadAdminMembers(session);
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
     }
-    const updatedName = (data as { display_name?: string } | null)?.display_name || nextName;
-    setStatusNotice(`✓ Updated display name -> ${updatedName}`);
-    loadAdminMembers(session);
-    loadPublicData(session);
   }
 
   async function handleAdminSaveRates(e: FormEvent) {
@@ -1196,6 +1281,13 @@ export default function App() {
       setWalletDeltaEgp("0");
       setWalletDeltaUsdt("0");
       setWalletNote("");
+      if (walletTargetUid === session.user.id) {
+        setMyProfile((prev) =>
+          prev
+            ? { ...prev, wallet_egp: Number(res.wallet_egp ?? 0), wallet_usdt: Number(res.wallet_usdt ?? 0) }
+            : prev
+        );
+      }
       setStatusNotice(`✓ Wallet updated -> ${res.wallet_egp} EGP / $${res.wallet_usdt}`);
       loadPublicData(session);
       loadAdminMembers(session);

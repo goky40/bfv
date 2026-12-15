@@ -103,8 +103,7 @@ export function TradeListingCard({
   const isFlagged =
     isBlacklisted ||
     seller?.seller_tier === "flagged" ||
-    seller?.is_banned ||
-    (seller?.report_count ?? 0) >= 2;
+    seller?.is_banned;
 
   const offeringSlots = toCalcSlots(listing.offering_json ?? [], listing.mode, catalogMap);
   const wantingSlots = toCalcSlots(listing.wanting_json ?? [], listing.mode, catalogMap);

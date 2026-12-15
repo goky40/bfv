@@ -4,7 +4,7 @@
 
 Use [docs/AI_WORKFLOW_PROMPT.md](docs/AI_WORKFLOW_PROMPT.md) as the reusable cross-agent workflow prompt. The live task state remains in `docs/AGENT_HANDOFF.md`; do not treat the prompt roadmap as proof of completion.
 
-Before changing code, read [README.md](README.md), [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md), and [docs/project-guide.md](docs/project-guide.md), along with the relevant guides in `docs/`. For architecture and ownership, begin with `docs/project-guide.md`, `docs/architecture.md`, and `docs/modules.md`; for local runtime/configuration details, use `docs/configuration-and-data.md` and `docs/ai-integration.md`.
+Before changing code, read [README.md](README.md), [docs/AGENT_HANDOFF.md](docs/AGENT_HANDOFF.md), [docs/project-guide.md](docs/project-guide.md), and [docs/security-architecture.md](docs/security-architecture.md) (mandatory before any Supabase, Edge Function, auth, or `web/` change), along with the relevant guides in `docs/`. For architecture and ownership, begin with `docs/project-guide.md`, `docs/architecture.md`, and `docs/modules.md`; for local runtime/configuration details, use `docs/configuration-and-data.md` and `docs/ai-integration.md`.
 
 Always check `docs/AGENT_HANDOFF.md` first for active P0 bugs, in-progress work, and hot-reload warnings (`live_runner.py` restarts the running overlay when `main.py` or `bfv/*.py` is saved).
 

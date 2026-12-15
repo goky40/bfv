@@ -14,6 +14,7 @@ for (const file of files) {
   const code = fs.readFileSync(fullPath, "utf8");
   const result = JavaScriptObfuscator.obfuscate(code, {
     compact: true,
+    target: "browser-no-eval",
     controlFlowFlattening: false,
     deadCodeInjection: false,
     debugProtection: false,

@@ -226,7 +226,7 @@ export function useTradesHub(
   const updateOfferStatus = useCallback(
     async (
       offerId: number,
-      status: "accepted" | "declined" | "withdrawn"
+      status: "declined" | "withdrawn"
     ): Promise<{ ok: boolean; error?: string }> => {
       if (!userId) return { ok: false, error: "Not signed in." };
       const { data, error } = await supabase

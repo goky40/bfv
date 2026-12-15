@@ -234,6 +234,7 @@ flowchart TD
 3. **راجع العقود المتأثرة:** إذا أضفت حقلًا إلى `FrameAnalysis` في [`bfv/models.py`](../bfv/models.py)، مرّره في **كلا** الموضعين: `FruitDetector` **و**`DetectionStabilizer.update`. وإذا أضفت عنصرًا مرئيًا إلى `OverlayState`، أضفه إلى `_build_render_signature`.
 4. **احترم حساسية Win32 والخصوصية:** لا تستخدم `WA_TranslucentBackground` على نافذة الـOverlay، ولا تقرأ كوكيز أو جلسات متصفح، ولا تكتب مسارات مطلقة ثابتة، واجعل أي حفظ على القرص ذريًا عبر ملف مؤقت `.tmp` ثم `Path.replace()` كما تفعل الوحدات الحالية.
 5. **حدّث التوثيق وسجل التسليم:** حدّث [`docs/AGENT_HANDOFF.md`](AGENT_HANDOFF.md) بما تغيّر وما تم التحقق منه فعليًا مقابل ما يحتاج تجربة داخل اللعبة.
+6. **حافظ على عقود الأمان:** عند أي تعديل في Supabase أو Edge Function أو `web/`، راجع [`docs/security-architecture.md`](security-architecture.md) ونفّذ قائمة الفحص الأمني قبل النشر.
 
 ---
 

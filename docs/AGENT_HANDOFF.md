@@ -1,5 +1,22 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Security Hardening (`v12` / `v12b`) & Architecture Docs — Done, 2026-12-15 20:23 Africa/Cairo (+02:00)
+
+- **السبب والمنفّذ:** إصلاح الثغرات المعمارية المكتشفة في الفحص الأمني (ثغرة `current_user` داخل `SECURITY DEFINER`, حقن `bag_verified` و`offers_count` وتحديثات `trade_offers` المباشرة، كشف `wallet_egp`/`wallet_usdt`/`ban_reason`، استدعاء دوال `bfv_admin_*` بدون بصمة جهاز الأدمن، غرف `deal:%`، تقييمات البلاغات غير الموثقة، وغياب CSP بدون `eval`).
+- **التغييرات المنفذة:**
+  - **Supabase SQL Migrations `bfv_hub_v12_security_hardening` و`bfv_hub_v12b_device_verified_admin_rpcs` (مطبّقة على `rmwvzgikfcelwdgbvsmg`):** إضافة `private_security.is_trusted_server_call()` و`public.bfv_has_unsafe_link()`، إصلاح `guard_profile_sensitive_columns()` و`guard_bag_source()`، إضافة تريجرات `trg_guard_market_listings` (`bfv_compute_bag_verified` + حماية `offers_count` والروابط) و`trg_guard_trade_offers` (قفل التعديلات المباشرة)، قصر `SELECT` على الأعمدة العامة في `profiles`، إزالة `deal:%` وفحص `offer_card_json` في `chat_messages`، تقييد `seller_reviews` بصفقة `completed` وفهرس فريد لـ `listing_id IS NULL`، إيقاف الوسم التلقائي `seller_tier = 'flagged'` من `report_count >= 2`، تجاهل `p_verified_trades` في `bfv_srv_sync_bag`، استبدال `bfv_admin_*` بدوال `bfv_srv_admin_*` ودوال `bfv_admin_v2_*` المحمية بالتحقق الثنائي (`app_metadata.role` + `site_role` + `bfv_srv_is_admin_device`)، وقصر `EXECUTE` وصلاحيات السياسات `TO authenticated`.
+  - **Edge Function المحلي:** حفظ النسخة المشدّدة [`supabase/functions/hub-api/index.ts`](../supabase/functions/hub-api/index.ts) (CORS مقيّد، Rate Limiting، `p_verified_trades: 0`، وأفعال الأدمن الثلاثة عبر `verifyAdminAndDevice()`).
+  - **الواجهة (`web/`):** تحديث `web/scripts/obfuscate.mjs` (`target: "browser-no-eval"`)، إضافة `referrer` في `web/index.html`، إضافة `buildOnlyCspPlugin()` في `web/vite.config.ts`، استعلام `PUBLIC_PROFILE_COLS` + استدعاء `hub-api` مع Fallback تلقائي إلى `bfv_admin_v2_*` لإجراءات الأدمن في `web/src/App.tsx`، إزالة التحذير المبني على `report_count >= 2` في `web/src/components/TradeListingCard.tsx`، وقصر `updateOfferStatus` على `"declined" | "withdrawn"` في `web/src/hooks/useTradesHub.ts`.
+  - **التوثيق:** إنشاء [`docs/security-architecture.md`](security-architecture.md) وربطه في [`AGENTS.md`](../AGENTS.md) و[`README.md`](../README.md) و[`docs/project-guide.md`](project-guide.md).
+- **الفحوصات المنفذة:**
+  - `supabase_mcp` Security Advisors: `anon_security_definer_function_executable = 0`.
+  - فحص REST مباشر على `rmwvzgikfcelwdgbvsmg`: `profiles?select=*` و`profiles?select=wallet_egp` -> `HTTP 401`، `profiles?select=id,display_name` -> `HTTP 200`، `rpc/bfv_admin_broadcast` -> `HTTP 404`، `rpc/bfv_srv_admin_list_members` -> `HTTP 401`.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests`: `73 tests — OK`.
+  - `web/` `npm run build` (`tsc && vite build && obfuscate.mjs`): نجاح كامل، وجود `<meta http-equiv="Content-Security-Policy"` بدون `'unsafe-eval'` في `dist/index.html` وخلو `dist/assets/*.js` من `Function(`.
+- **إجراءات يدوية متبقية للمالك في لوحة Supabase:**
+  1. نشر [`supabase/functions/hub-api/index.ts`](../supabase/functions/hub-api/index.ts) إلى Supabase Edge Functions (`npx supabase login` ثم `npx supabase functions deploy hub-api --no-verify-jwt --project-ref rmwvzgikfcelwdgbvsmg` أو عبر Supabase Dashboard) لتفعيل CORS الصارم والـ Rate Limiting على `hub-api`.
+  2. مراجعة `Authentication -> Providers` في لوحة Supabase لتعطيل المزوّدات غير المستخدمة (مثل Email/Facebook) إذا كان الدخول مقصوراً على Google OAuth.
+
 ## BFV Standalone EXE `v2.2.1` Release & Live Website Link — Done, 2026-12-15 14:46 Africa/Cairo (+02:00)
 
 - **التحديث:** رفع `APP_VERSION` إلى `"2.2.1"` في `bfv/web_sync.py`، وبناء `dist\BFV-Overlay.exe` (`326,668,937 bytes` / `311.5 MB` — يشمل إصلاحات `import sys` في `overlay.py` ومحاذاة العربية RTL ومنع القص الأفقي في `account_menu.py`).
