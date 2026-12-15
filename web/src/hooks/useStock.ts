@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { StockAlertRow, StockSnapshotRow } from "../lib/types";
@@ -36,7 +36,10 @@ export function useStock(session: Session | null) {
   const [snapshots, setSnapshots] = useState<StockSnapshotRow[]>([]);
   const [alerts, setAlerts] = useState<StockAlertRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [syncingLive, setSyncingLive] = useState<boolean>(false);
   const [alertBusySlug, setAlertBusySlug] = useState<string>("");
+  const lastRemoteTriggerRef = useRef<number>(0);
+  const retryTimersRef = useRef<number[]>([]);
 
   const userId = session?.user?.id ?? null;
 
@@ -84,6 +87,10 @@ export function useStock(session: Session | null) {
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
+      for (const tid of retryTimersRef.current) {
+        window.clearTimeout(tid);
+      }
+      retryTimersRef.current = [];
     };
   }, [loadStockSnapshots]);
 
@@ -118,6 +125,47 @@ export function useStock(session: Session | null) {
     if (!mirageCurrent) return null;
     return mirageHistory.find((s) => s.id !== mirageCurrent.id) ?? null;
   }, [mirageHistory, mirageCurrent]);
+
+  const requestLiveRefresh = useCallback(
+    async (force = false): Promise<void> => {
+      await loadStockSnapshots();
+      if (!userId) return;
+
+      const nowMs = Date.now();
+      const normalEnd = normalCurrent?.cycle_end ? Date.parse(normalCurrent.cycle_end) : 0;
+      const mirageEnd = mirageCurrent?.cycle_end ? Date.parse(mirageCurrent.cycle_end) : 0;
+      const isStale =
+        !normalCurrent ||
+        !mirageCurrent ||
+        !Number.isFinite(normalEnd) ||
+        normalEnd <= nowMs ||
+        !Number.isFinite(mirageEnd) ||
+        mirageEnd <= nowMs;
+
+      if (!force && !isStale) return;
+      if (nowMs - lastRemoteTriggerRef.current < 90_000) return;
+
+      lastRemoteTriggerRef.current = nowMs;
+      setSyncingLive(true);
+      try {
+        await supabase.rpc("bfv_request_stock_refresh");
+        for (const tid of retryTimersRef.current) {
+          window.clearTimeout(tid);
+        }
+        const t1 = window.setTimeout(() => {
+          void loadStockSnapshots();
+        }, 8_000);
+        const t2 = window.setTimeout(() => {
+          void loadStockSnapshots();
+          setSyncingLive(false);
+        }, 65_000);
+        retryTimersRef.current = [t1, t2];
+      } catch {
+        setSyncingLive(false);
+      }
+    },
+    [loadStockSnapshots, userId, normalCurrent, mirageCurrent]
+  );
 
   const recentHistory = useMemo(() => snapshots.slice(0, 10), [snapshots]);
 
@@ -211,6 +259,7 @@ export function useStock(session: Session | null) {
 
   return {
     loading,
+    syncingLive,
     snapshots,
     recentHistory,
     normalCurrent,
@@ -222,5 +271,6 @@ export function useStock(session: Session | null) {
     alertBusySlug,
     toggleAlert,
     refreshStock: loadStockSnapshots,
+    requestLiveRefresh,
   };
 }

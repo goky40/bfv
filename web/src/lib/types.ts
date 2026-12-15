@@ -225,6 +225,7 @@ export interface StockSnapshotRow {
   cycle_start: string | null;
   cycle_end: string | null;
   is_current: boolean;
+  checked_at?: string | null;
   created_at: string;
 }
 

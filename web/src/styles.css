@@ -785,6 +785,30 @@ tr:hover td {
   margin: 4px 0;
 }
 
+.stock-sync-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.badge-live-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(101, 242, 168, 0.14);
+  color: var(--green);
+  border: 1px solid rgba(101, 242, 168, 0.38);
+}
+
 .stock-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));

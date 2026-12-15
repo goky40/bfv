@@ -2,10 +2,10 @@ name: Sync BFV Market & Stock
 
 on:
   schedule:
-    # Every 15 minutes -> Normal (4h) & Mirage (2h) live stock sync
-    - cron: "*/15 * * * *"
-    # Minute 0 of every hour -> Full catalog values & 7D history sync
-    - cron: "0 * * * *"
+    # Backup stock sync offset from congested :00 (primary runs inside Supabase pg_cron)
+    - cron: "4,19,34,49 * * * *"
+    # Minute 7 of every hour -> Full catalog values & 7D history sync
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +25,7 @@ jobs:
   sync-stock:
     name: Sync Live Stock
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '*/15 * * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '4,19,34,49 * * * *') ||
       (github.event_name == 'workflow_dispatch' && (inputs.mode == 'stock' || inputs.mode == 'both' || inputs.mode == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -50,7 +50,7 @@ jobs:
   sync-catalog:
     name: Sync Catalog & Value History
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '0 * * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '7 * * * *') ||
       (github.event_name == 'workflow_dispatch' && (inputs.mode == 'catalog' || inputs.mode == 'both' || inputs.mode == ''))
     runs-on: ubuntu-latest
     timeout-minutes: 10

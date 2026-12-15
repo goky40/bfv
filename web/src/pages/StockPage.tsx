@@ -15,6 +15,7 @@ import {
 
 interface UseStockController {
   loading: boolean;
+  syncingLive: boolean;
   recentHistory: StockSnapshotRow[];
   normalCurrent: StockSnapshotRow | null;
   mirageCurrent: StockSnapshotRow | null;
@@ -29,6 +30,29 @@ interface UseStockController {
     notifyMirage?: boolean
   ) => Promise<boolean>;
   refreshStock: () => Promise<void>;
+  requestLiveRefresh: (force?: boolean) => Promise<void>;
+}
+
+function formatRelativeSync(
+  iso: string | null | undefined,
+  nowMs: number,
+  lang: Lang
+): string {
+  if (!iso) return "—";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "—";
+  const diffMin = Math.max(0, Math.floor((nowMs - ts) / 60_000));
+  const localStr = new Date(ts).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  let rel = t(lang, "justNowLabel");
+  if (diffMin >= 60) {
+    rel = `${Math.floor(diffMin / 60)}${t(lang, "hoursAgoLabel")}`;
+  } else if (diffMin >= 1) {
+    rel = `${diffMin}${t(lang, "minsAgoLabel")}`;
+  }
+  return `${rel} (${localStr})`;
 }
 
 function formatUtcAndLocal(ms: number): { local: string; utc: string } {
@@ -143,6 +167,28 @@ export function StockPage({
   const mirageEndMs = computeNextCycleEndMs(stock.mirageCurrent?.cycle_end, 2, nowMs);
   const normalCountdown = formatCountdownHhMmSs(normalEndMs - nowMs);
   const mirageCountdown = formatCountdownHhMmSs(mirageEndMs - nowMs);
+
+  const isNormalStale =
+    !stock.normalCurrent?.cycle_end ||
+    !Number.isFinite(Date.parse(stock.normalCurrent.cycle_end)) ||
+    Date.parse(stock.normalCurrent.cycle_end) <= nowMs;
+  const isMirageStale =
+    !stock.mirageCurrent?.cycle_end ||
+    !Number.isFinite(Date.parse(stock.mirageCurrent.cycle_end)) ||
+    Date.parse(stock.mirageCurrent.cycle_end) <= nowMs;
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void stock.refreshStock();
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, [stock.refreshStock]);
+
+  useEffect(() => {
+    if (isNormalStale || isMirageStale) {
+      void stock.requestLiveRefresh(false);
+    }
+  }, [isNormalStale, isMirageStale, stock.requestLiveRefresh]);
 
   const normalPrevSet = useMemo(
     () => new Set(stock.normalPrevious?.item_slugs ?? []),
@@ -344,9 +390,10 @@ export function StockPage({
             <button
               type="button"
               className="btn"
-              onClick={() => stock.refreshStock()}
+              disabled={stock.syncingLive}
+              onClick={() => void stock.requestLiveRefresh(true)}
             >
-              🔄 {t(lang, "refreshBtn")}
+              🔄 {stock.syncingLive ? t(lang, "stockRefreshingBtn") : t(lang, "refreshBtn")}
             </button>
           </div>
         </div>
@@ -364,6 +411,19 @@ export function StockPage({
             <div className="muted" style={{ fontSize: "0.82rem" }}>
               {t(lang, "nextResetLabel")}: <strong>{normalTimes.local}</strong> ({normalTimes.utc})
             </div>
+            <div className="stock-sync-meta">
+              <span className={isNormalStale ? "badge badge-amber" : "badge-live-dot"}>
+                {isNormalStale ? `⏳ ${t(lang, "stockSyncingBadge")}` : `● ${t(lang, "stockLiveBadge")}`}
+              </span>
+              <span>
+                {t(lang, "stockLastSynced")}:{" "}
+                {formatRelativeSync(
+                  stock.normalCurrent?.checked_at || stock.normalCurrent?.created_at,
+                  nowMs,
+                  lang
+                )}
+              </span>
+            </div>
           </div>
 
           <div className="stock-timer-card mirage">
@@ -377,6 +437,19 @@ export function StockPage({
             <div className="stock-countdown">{mirageCountdown}</div>
             <div className="muted" style={{ fontSize: "0.82rem" }}>
               {t(lang, "nextResetLabel")}: <strong>{mirageTimes.local}</strong> ({mirageTimes.utc})
+            </div>
+            <div className="stock-sync-meta">
+              <span className={isMirageStale ? "badge badge-amber" : "badge-live-dot"}>
+                {isMirageStale ? `⏳ ${t(lang, "stockSyncingBadge")}` : `● ${t(lang, "stockLiveBadge")}`}
+              </span>
+              <span>
+                {t(lang, "stockLastSynced")}:{" "}
+                {formatRelativeSync(
+                  stock.mirageCurrent?.checked_at || stock.mirageCurrent?.created_at,
+                  nowMs,
+                  lang
+                )}
+              </span>
             </div>
           </div>
         </div>

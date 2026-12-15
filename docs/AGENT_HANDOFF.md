@@ -1,5 +1,24 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub — Autonomous 24/7 Live Stock Sync (`pg_cron` + `pg_net`) & `#/stock` UI — Done, 2026-12-15 20:52 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):** مؤقّت GitHub Actions (`*/15 * * * *`) في خطة التشغيل المجانية تعرّض للإسقاط/التأخير لأكثر من 4 ساعات متواصلة، بينما استمر العداد الأمامي في `#/stock` بالدوران للدورة التالية مع عرض بيانات قديمة من `14:19 UTC`.
+- **التغييرات المنفذة:**
+  - **Supabase Migrations `bfv_hub_v13_live_stock_cron` و`bfv_hub_v13b_fix_stock_parser_offset` (مطبّقة على `rmwvzgikfcelwdgbvsmg`):**
+    - تفعيل إضافتي `pg_cron` و`pg_net`، وإضافة عمود `checked_at` إلى `public.stock_snapshots`.
+    - تحديث `public.bfv_sync_stock_snapshot` لتحديث `checked_at` و`cycle_start`/`cycle_end`/`raw_items` حتى عندما تتطابق الفواكه بين فحصين.
+    - إنشاء جدول الحالة المغلق `private_security.stock_sync_state` ودوال الاستخراج والجلب الداخلية في `private_security` (`parse_stock_price`, `extract_stock_shops_json`, `cron_fetch_live_stock`, `cron_process_live_stock`)، وجدولة مهمتي `bfv_stock_fetch_5m` (كل 5 دقائق عند `:01,:06,...`) و`bfv_stock_process_1m` (كل دقيقة).
+    - إنشاء دالة `public.bfv_request_stock_refresh()` (محصورة على `authenticated, service_role` وبـ Rate Limit كل 60 ثانية عالمياً).
+  - **واجهة `#/stock` (`web/src/lib/types.ts`, `web/src/hooks/useStock.ts`, `web/src/pages/StockPage.tsx`, `web/src/lib/i18n.ts`, `web/src/styles.css`):**
+    - إضافة `checked_at` وعرض شارة الحالة (`● محدّث / Live` أو `⏳ جاري جلب الدورة الجديدة...`) ووقت `آخر تحقق` النسبي والمحلي في بطاقتي Normal وMirage.
+    - إضافة فحص دوري كل 60 ثانية عند فتح الصفحة، وطلب تحديث فوري من الخادم (`bfv_request_stock_refresh`) عند انتهاء الدورة أو ضغط زر التحديث مع فترة تهدئة 90 ثانية.
+  - **جدول GitHub Actions الاحتياطي (`.github/workflows/sync-bfv.yml`):** إزاحة الجدول عن الدقائق المزدحمة إلى `4,19,34,49 * * * *` للستوك و`7 * * * *` للكتالوج والتاريخ.
+- **الفحوصات المنفذة:**
+  - تجربة حية في Supabase (`cron_fetch_live_stock` + `cron_process_live_stock`): تحديث فوري لـ Normal (`4` عناصر: `rocket, spin, spike, creation`) وMirage (`8` عناصر: `rocket, spin, blade, smoke, flame, light, pain, gravity`).
+  - `supabase_mcp:get_advisors` (`type: "security"`): `0` تحذيرات `anon_security_definer_function_executable` و`0` تحذيرات `function_search_path_mutable`.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests`: `Ran 73 tests — OK`.
+  - `web/` `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`): نجاح بـ 0 أخطاء (`index-B84EGXzB.js`, `2779 KB`, `HAS_CSP=True`, `HAS_UNSAFE_EVAL=False`, `HAS_FUNCTION_CALL=False`).
+
 ## BFV Hub Security Hardening (`v12` / `v12b`) & Architecture Docs — Done, 2026-12-15 20:23 Africa/Cairo (+02:00)
 
 - **السبب والمنفّذ:** إصلاح الثغرات المعمارية المكتشفة في الفحص الأمني (ثغرة `current_user` داخل `SECURITY DEFINER`, حقن `bag_verified` و`offers_count` وتحديثات `trade_offers` المباشرة، كشف `wallet_egp`/`wallet_usdt`/`ban_reason`، استدعاء دوال `bfv_admin_*` بدون بصمة جهاز الأدمن، غرف `deal:%`، تقييمات البلاغات غير الموثقة، وغياب CSP بدون `eval`).
