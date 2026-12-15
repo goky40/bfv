@@ -1,10 +1,12 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
-## BFV Standalone EXE `v2.2.1` Build & Tag Ready — Done, 2026-12-14 21:24 Africa/Cairo (+02:00)
+## BFV Standalone EXE `v2.2.1` Release & Live Website Link — Done, 2026-12-15 14:46 Africa/Cairo (+02:00)
 
-- **التحديث:** رفع `APP_VERSION` إلى `"2.2.1"` في `bfv/web_sync.py`، وبناء `dist\BFV-Overlay.exe` (`311.5 MB` — يشمل إصلاحات `import sys` في `overlay.py` ومحاذاة العربية RTL ومنع القص الأفقي في `account_menu.py`).
-- **الفحوصات:** `unittest` (`73 tests in 0.355s — OK`) + `dist\BFV-Overlay.exe --smoke-test` (`SMOKE_EXIT=0`) + اختبار إقلاع فعلي (`EXE_BOOT_OK`).
-- **الحالة على GitHub / Supabase:** دفع `main` + الوسم `v2.2.1`؛ بانتظار رفع الملف يدوياً إلى GitHub Release `v2.2.1` ثم تفعيل صف `v2.2.1` في `public.app_releases` (لإبقاء زر التحميل الحي على `v2.2.0` عاملاً بدون 404 حتى يكتمل الرفع).
+- **التحديث:** رفع `APP_VERSION` إلى `"2.2.1"` في `bfv/web_sync.py`، وبناء `dist\BFV-Overlay.exe` (`326,668,937 bytes` / `311.5 MB` — يشمل إصلاحات `import sys` في `overlay.py` ومحاذاة العربية RTL ومنع القص الأفقي في `account_menu.py`).
+- **الفحوصات:** `unittest` (`73 tests in 0.355s — OK`) + `dist\BFV-Overlay.exe --smoke-test` (`SMOKE_EXIT=0`) + اختبار إقلاع فعلي (`EXE_BOOT_OK`) + فحص رابط التحميل المباشر (`HTTP 200`).
+- **النشر الحي:**
+  - GitHub Release: `https://github.com/goky40/bfv/releases/tag/v2.2.1` (`BFV-Overlay.exe`).
+  - Supabase `public.app_releases` (`rmwvzgikfcelwdgbvsmg`): تحديث `is_latest = true` لإصدار `2.2.1` (`id=3`) بالرابط المباشر `https://github.com/goky40/bfv/releases/download/v2.2.1/BFV-Overlay.exe`.
 
 ## BFV Desktop Menu — Eliminate Horizontal Clipping & Unsupported Emojis (`HSCROLL_MAX == 0`) — Done, 2026-12-14 21:17 Africa/Cairo (+02:00)
 
