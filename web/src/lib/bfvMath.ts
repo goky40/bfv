@@ -33,6 +33,27 @@ export function computeCashValuation(
   return { fairEgp, fairUsdt, rate100mEgp };
 }
 
+export function computeBfvFromEgp(
+  egpValue: number,
+  kitsuneBfv: number,
+  anchorEgp: number
+): number {
+  if (egpValue <= 0 || kitsuneBfv <= 0 || anchorEgp <= 0) return 0;
+  const units = egpValue / anchorEgp;
+  return units * kitsuneBfv;
+}
+
+export function computeBfvFromUsdt(
+  usdtValue: number,
+  kitsuneBfv: number,
+  anchorEgp: number,
+  usdtToEgp: number
+): number {
+  if (usdtValue <= 0 || kitsuneBfv <= 0 || anchorEgp <= 0 || usdtToEgp <= 0) return 0;
+  const egpValue = usdtValue * usdtToEgp;
+  return computeBfvFromEgp(egpValue, kitsuneBfv, anchorEgp);
+}
+
 export function itemValueForMode(item: CatalogItem, mode: "physical" | "perm"): number {
   const isPassOrLimited =
     item.category === "Gamepasses" ||

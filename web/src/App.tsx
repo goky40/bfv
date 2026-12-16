@@ -2214,6 +2214,9 @@ export default function App() {
           <FullCatalogPriceEditorPanel
             lang={lang}
             catalog={catalog}
+            anchorEgp={anchorEgp}
+            usdtEgp={usdtEgp}
+            kitsuneBfv={kitsuneBfv}
             isVerifiedAdmin={isAdmin && isAdminDevice}
             canProposePrices={canProposePrices}
             session={session}

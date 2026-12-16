@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import { FruitIcon, StyledUserName } from "./FruitIcon";
-import { formatValue } from "../lib/bfvMath";
+import { computeBfvFromEgp, computeBfvFromUsdt, computeCashValuation, formatValue } from "../lib/bfvMath";
 import { RSPS_RANK_PRESETS } from "../lib/ranks";
 import { supabase } from "../lib/supabase";
 import { AdminMemberRow, CatalogItem, Lang, PriceChangeRequestRow } from "../lib/types";
 
 type DraftRow = {
   physical_value: string;
+  physical_value_egp: string;
+  physical_value_usdt: string;
   perm_value: string;
   demand: string;
   trend: string;
@@ -19,6 +21,9 @@ const TRENDS = ["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable",
 export function FullCatalogPriceEditorPanel({
   lang,
   catalog,
+  anchorEgp,
+  usdtEgp,
+  kitsuneBfv,
   isVerifiedAdmin,
   canProposePrices,
   session,
@@ -29,6 +34,9 @@ export function FullCatalogPriceEditorPanel({
 }: {
   lang: Lang;
   catalog: CatalogItem[];
+  anchorEgp: number;
+  usdtEgp: number;
+  kitsuneBfv: number;
   isVerifiedAdmin: boolean;
   canProposePrices: boolean;
   session: Session;
@@ -86,9 +94,12 @@ export function FullCatalogPriceEditorPanel({
   }, [catalog, search, catFilter]);
 
   function getRowVal(c: CatalogItem): DraftRow {
+    const cv = computeCashValuation(c.physical_value ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
     return (
       drafts[c.slug] ?? {
         physical_value: String(c.physical_value ?? 0),
+        physical_value_egp: String(cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : ""),
+        physical_value_usdt: String(cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : ""),
         perm_value: String(c.perm_value ?? 0),
         demand: String(c.demand ?? 5),
         trend: c.trend || "Stable",
@@ -105,12 +116,58 @@ export function FullCatalogPriceEditorPanel({
     }));
   }
 
+  function handlePhysicalBfvChange(c: CatalogItem, rawVal: string) {
+    if (rawVal.trim() === "") {
+      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
+      return;
+    }
+    const bfv = Math.max(0, Number(rawVal) || 0);
+    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
+    updateDraft(c, {
+      physical_value: rawVal,
+      physical_value_egp: cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : "",
+      physical_value_usdt: cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : "",
+    });
+  }
+
+  function handlePhysicalEgpChange(c: CatalogItem, rawVal: string) {
+    if (rawVal.trim() === "") {
+      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
+      return;
+    }
+    const egp = Math.max(0, Number(rawVal) || 0);
+    const bfv = Math.round(computeBfvFromEgp(egp, kitsuneBfv, anchorEgp));
+    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
+    updateDraft(c, {
+      physical_value: String(bfv),
+      physical_value_egp: rawVal,
+      physical_value_usdt: cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : "",
+    });
+  }
+
+  function handlePhysicalUsdtChange(c: CatalogItem, rawVal: string) {
+    if (rawVal.trim() === "") {
+      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
+      return;
+    }
+    const usdt = Math.max(0, Number(rawVal) || 0);
+    const bfv = Math.round(computeBfvFromUsdt(usdt, kitsuneBfv, anchorEgp, usdtEgp));
+    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
+    updateDraft(c, {
+      physical_value: String(bfv),
+      physical_value_egp: cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : "",
+      physical_value_usdt: rawVal,
+    });
+  }
+
   const changedItems = useMemo(() => {
     const out: Array<{ item: CatalogItem; draft: DraftRow }> = [];
     for (const c of catalog) {
       const d = drafts[c.slug];
       if (!d) continue;
       const pPhys = Math.max(0, Number(d.physical_value) || 0);
+      const pPhysEgp = Math.max(0, Number(d.physical_value_egp) || 0);
+      const pPhysUsdt = Math.max(0, Number(d.physical_value_usdt) || 0);
       const pPerm = Math.max(0, Number(d.perm_value) || 0);
       const pDem = Math.max(0, Math.min(10, Number(d.demand) || 0));
       const pTrend = d.trend.trim() || "Stable";
@@ -133,6 +190,8 @@ export function FullCatalogPriceEditorPanel({
       const payloadItems = rowsToSend.map(({ item, draft }) => ({
         slug: item.slug,
         physical_value: Math.max(0, Number(draft.physical_value) || 0),
+        physical_value_egp: Math.max(0, Number(draft.physical_value_egp) || 0),
+        physical_value_usdt: Math.max(0, Number(draft.physical_value_usdt) || 0),
         perm_value: Math.max(0, Number(draft.perm_value) || 0),
         demand: Math.max(0, Math.min(10, Number(draft.demand) || 0)),
         trend: draft.trend.trim() || "Stable",
@@ -430,6 +489,8 @@ export function FullCatalogPriceEditorPanel({
               <tr style={{ textAlign: "start", borderBottom: "1px solid #2b3852", color: "#ffd666" }}>
                 <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "العنصر" : "Item"}</th>
                 <th style={{ padding: "6px 8px" }}>Physical</th>
+                <th style={{ padding: "6px 8px" }}>EGP</th>
+                <th style={{ padding: "6px 8px" }}>USDT</th>
                 <th style={{ padding: "6px 8px" }}>Perm</th>
                 <th style={{ padding: "6px 8px" }}>Demand</th>
                 <th style={{ padding: "6px 8px" }}>Trend</th>
@@ -469,7 +530,27 @@ export function FullCatalogPriceEditorPanel({
                         className="input"
                         style={{ width: 112 }}
                         value={d.physical_value}
-                        onChange={(e) => updateDraft(c, { physical_value: e.target.value })}
+                        onChange={(e) => handlePhysicalBfvChange(c, e.target.value)}
+                      />
+                    </td>
+                    <td style={{ padding: "4px 6px" }}>
+                      <input
+                        type="number"
+                        className="input"
+                        style={{ width: 100 }}
+                        step="0.1"
+                        value={d.physical_value_egp}
+                        onChange={(e) => handlePhysicalEgpChange(c, e.target.value)}
+                      />
+                    </td>
+                    <td style={{ padding: "4px 6px" }}>
+                      <input
+                        type="number"
+                        className="input"
+                        style={{ width: 100 }}
+                        step="0.01"
+                        value={d.physical_value_usdt}
+                        onChange={(e) => handlePhysicalUsdtChange(c, e.target.value)}
                       />
                     </td>
                     <td style={{ padding: "4px 6px" }}>
