@@ -17,6 +17,14 @@ from PIL import Image
 from .models import FruitItem, PriceChange, format_value, normalize_name, parse_value
 
 BASE_URL = "https://bloxfruitsvalues.com"
+_KNOWN_SITE_BANNER_IMAGE = "a1/a1653fee76848028980835519727c777.webp"
+
+
+def _is_banner_dimensions(width: int, height: int) -> bool:
+    """Reject wide banner logos (e.g., 256x64 site header) or tiny corrupt thumbnails."""
+    return width <= 0 or height <= 0 or width >= height * 2 or width < 16 or height < 16
+
+
 LIST_ENDPOINTS = [
     ("Fruits", f"{BASE_URL}/value-list/fruits"),
     ("Skins", f"{BASE_URL}/value-list/skins"),
@@ -337,11 +345,26 @@ def _parse_single_item_page(slug: str, body: str) -> FruitItem | None:
     if m_vmax:
         value_max = parse_value(m_vmax.group(1).strip('"'))
 
-    # Extract primary image path
+    # Extract primary image path: prefer RSC imageKey / JSON-LD / item-image testId,
+    # avoiding the site-wide 256x64 navbar banner (a1/a1653fee...).
     image_path = ""
-    m_img = re.search(r"/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)", body)
-    if m_img:
-        image_path = m_img.group(1)
+    for pat, hay in (
+        (r'"imageKey":"([0-9a-f]{2}/[0-9a-f]{32}\.webp)"', rsc),
+        (r'"image":"https?://[^"]+/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)', body),
+        (r'data-testid="item-image"[^>]*\bsrc="/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)', body),
+    ):
+        m_img = re.search(pat, hay, re.I)
+        if m_img and m_img.group(1) != _KNOWN_SITE_BANNER_IMAGE:
+            image_path = m_img.group(1)
+            break
+
+    if not image_path:
+        for m_img in re.finditer(r"/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)", body):
+            cand_path = m_img.group(1)
+            if cand_path != _KNOWN_SITE_BANNER_IMAGE:
+                image_path = cand_path
+                break
+
     image_url = (
         f"{BASE_URL}/media/{image_path}?w=256&format=webp&v=unmarked-v1"
         if image_path
@@ -764,11 +787,29 @@ class PriceCatalog:
 
                 async def ensure_icon(it: FruitItem) -> None:
                     dest = self.icons_dir / f"{it.slug}.png"
+                    if it.image_path == _KNOWN_SITE_BANNER_IMAGE:
+                        it.image_path = ""
+                        it.image_url = ""
+
+                    is_bad_cached = False
+                    if dest.exists():
+                        if dest.stat().st_size <= 200:
+                            is_bad_cached = True
+                        else:
+                            try:
+                                with Image.open(dest) as cached_im:
+                                    if _is_banner_dimensions(cached_im.width, cached_im.height):
+                                        is_bad_cached = True
+                            except Exception:
+                                is_bad_cached = True
+                        if is_bad_cached:
+                            it.local_icon = ""
+
                     image_changed = (
                         bool(it.image_path)
                         and prev_image_paths.get(it.slug, "") != it.image_path
                     )
-                    if dest.exists() and dest.stat().st_size > 200 and not image_changed:
+                    if dest.exists() and not is_bad_cached and not image_changed:
                         it.local_icon = str(dest)
                         return
                     if not it.image_url:
@@ -778,6 +819,8 @@ class PriceCatalog:
                             r = await client.get(it.image_url)
                             if r.status_code == 200 and len(r.content) > 100:
                                 img = Image.open(BytesIO(r.content)).convert("RGBA")
+                                if _is_banner_dimensions(img.width, img.height):
+                                    return
                                 img.save(dest, format="PNG")
                                 it.local_icon = str(dest)
                         except Exception:

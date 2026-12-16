@@ -29,7 +29,8 @@ import {
   saveManualLang,
 } from "./lib/geoLang";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
-import { FruitIcon, RoleCrown } from "./components/FruitIcon";
+import { FruitIcon, StyledUserName } from "./components/FruitIcon";
+import { FullCatalogPriceEditorPanel, MemberRankEditorControls } from "./components/AdminPriceAndRanksPanel";
 import { CommandSearch } from "./components/CommandSearch";
 import { RateTraderModal } from "./components/RateTraderModal";
 import { TabId, useHashRoute } from "./hooks/useHashRoute";
@@ -72,7 +73,10 @@ export default function App() {
   const [editCatIconUrl, setEditCatIconUrl] = useState<string>("");
 
   const isMod = myProfile?.site_role === "mod";
+  const isPriceMod = myProfile?.site_role === "price_mod";
+  const canProposePrices = isMod || isPriceMod;
   const canModerate = (isAdmin && isAdminDevice) || isMod;
+  const canOpenAdminTab = (isAdmin && isAdminDevice) || canProposePrices;
 
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [profiles, setProfiles] = useState<Record<string, ProfileRow>>({});
@@ -228,6 +232,10 @@ export default function App() {
     "created_at",
     "updated_at",
     "site_role",
+    "rank_badge",
+    "name_color",
+    "name_glow",
+    "rank_title",
     "dm_policy",
     "custom_name_by_admin",
   ].join(",");
@@ -1226,13 +1234,42 @@ export default function App() {
     }
   }
 
-  async function handleAdminToggleMod(m: AdminMemberRow) {
+  async function handleAdminSetRole(m: AdminMemberRow, nextRole: "member" | "price_mod" | "mod") {
     if (!session || !isAdmin || !isAdminDevice) return;
-    const nextRole = m.site_role === "mod" ? "member" : "mod";
     try {
       const fp = await getBrowserSoftSignal();
       await callHubApi("admin_set_role", { target_user_id: m.id, role: nextRole, web_fp: fp }, session);
       setStatusNotice(`✓ ${m.display_name} -> ${nextRole.toUpperCase()}`);
+      loadAdminMembers(session);
+      loadPublicData(session);
+    } catch (err) {
+      setStatusNotice(String(err));
+    }
+  }
+
+  async function handleAdminSaveRank(
+    m: AdminMemberRow,
+    rankBadge: string,
+    nameColor: string,
+    nameGlow: boolean,
+    rankTitle: string
+  ) {
+    if (!session || !isAdmin || !isAdminDevice) return;
+    try {
+      const fp = await getBrowserSoftSignal();
+      await callHubApi(
+        "admin_set_rank",
+        {
+          target_user_id: m.id,
+          rank_badge: rankBadge,
+          name_color: nameColor,
+          name_glow: nameGlow,
+          rank_title: rankTitle,
+          web_fp: fp,
+        },
+        session
+      );
+      setStatusNotice(`✓ Updated RSPS rank & name color for ${m.display_name}`);
       loadAdminMembers(session);
       loadPublicData(session);
     } catch (err) {
@@ -1385,8 +1422,9 @@ export default function App() {
                             <div className="controls-row" style={{ justifyContent: "space-between" }}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                                 <span className={`status-dot ${isOnline ? "on" : "off"}`} />
-                                <RoleCrown role={p.site_role} lang={lang} />
-                                <strong>{p.display_name}</strong>
+                                <strong>
+                                  <StyledUserName name={p.display_name} profile={p} lang={lang} />
+                                </strong>
                                 {unreadFromPeer > 0 && <span className="notif-badge">{unreadFromPeer}</span>}
                               </span>
                               <span className="muted" style={{ fontSize: "0.75rem" }}>
@@ -1476,8 +1514,9 @@ export default function App() {
                           return (
                             <div key={`fr-${fr.id}`} className="notif-item unread">
                               <div style={{ marginBottom: 6 }}>
-                                <RoleCrown role={reqProf?.site_role} lang={lang} />
-                                <strong>{reqProf?.display_name || "Member"}</strong>
+                                <strong>
+                                  <StyledUserName name={reqProf?.display_name || "Member"} profile={reqProf} lang={lang} />
+                                </strong>
                               </div>
                               <div className="controls-row" style={{ gap: 6 }}>
                                 <button type="button" className="btn btn-green" style={{ padding: "4px 9px" }} onClick={() => handleFriendAction(fr.requester_id, "accept")}>
@@ -1526,8 +1565,7 @@ export default function App() {
                 )}
               </div>
               <span className="badge badge-gold">
-                <RoleCrown role={myProfile?.site_role} lang={lang} />
-                {myProfile?.display_name || "Member"}
+                <StyledUserName name={myProfile?.display_name || "Member"} profile={myProfile} lang={lang} />
                 {myProfile?.desktop_verified ? " ✅" : ""}
               </span>
               {deviceCode && <span className="badge badge-neutral">{deviceCode}</span>}
@@ -1582,22 +1620,22 @@ export default function App() {
             </button>
           );
         })}
-        {isAdmin && isAdminDevice && (
+        {canOpenAdminTab && (
           <button
             className={`tab-btn ${activeTab === "admin" ? "active" : ""}`}
             style={{ borderColor: "#ffd666" }}
             onClick={() => {
               setActiveTab("admin");
-              loadAdminMembers(session);
+              if (isAdmin && isAdminDevice) loadAdminMembers(session);
             }}
           >
-            {t(lang, "tabAdmin")}
+            {isAdmin && isAdminDevice ? t(lang, "tabAdmin") : lang === "ar" ? "📊 لوحة الأسعار" : "📊 Price CPanel"}
           </button>
         )}
         <CommandSearch
           lang={lang}
           catalog={catalog}
-          canAdmin={isAdmin && isAdminDevice}
+          canAdmin={canOpenAdminTab}
           onNavigate={navigate}
           onSelectItem={(it) => {
             setCatQuery(it.name);
@@ -1866,8 +1904,7 @@ export default function App() {
                   <div key={b.user_id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                     <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
                       <strong>
-                        <RoleCrown role={prof?.site_role} lang={lang} />
-                        {prof?.display_name || "Trader"}
+                        <StyledUserName name={prof?.display_name || "Trader"} profile={prof} lang={lang} showTitle />
                         {prof?.roblox_username && (
                           <span className="badge badge-gold" style={{ marginInlineStart: 6 }}>
                             @{prof.roblox_username}
@@ -1927,8 +1964,9 @@ export default function App() {
                 <div key={m.id} className="chat-msg">
                   <div className="controls-row" style={{ justifyContent: "space-between" }}>
                     <span>
-                      <RoleCrown role={sender?.site_role} lang={lang} />
-                      <strong>{sender?.display_name || "Member"}</strong>{" "}
+                      <strong>
+                        <StyledUserName name={sender?.display_name || "Member"} profile={sender} lang={lang} showTitle />
+                      </strong>{" "}
                       {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
                       {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
                     </span>
@@ -2132,109 +2170,128 @@ export default function App() {
           )}
         </>
       )}
-      {/* TAB 6: DEDICATED ADMIN CPANEL (Gmail + Admin Device Fingerprint Verified Only!) */}
-      {activeTab === "admin" && isAdmin && isAdminDevice && (
+      {/* TAB 6: DEDICATED ADMIN & PRICE MOD CPANEL */}
+      {activeTab === "admin" && canOpenAdminTab && session && (
         <>
-          <section className="card">
-            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }} className="gold">
-                {t(lang, "adminRatesTitle")}
-              </h3>
-              <span className="badge badge-hot">👑 Admin Device Verified: {deviceCode}</span>
-            </div>
-            <form onSubmit={handleAdminSaveRates} className="controls-row">
-              <label className="muted">
-                {t(lang, "kitsuneLabel")}{" "}
-                <input
-                  type="number"
-                  className="input"
-                  style={{ width: 95 }}
-                  value={anchorEgp}
-                  min={1}
-                  onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
-                />
-              </label>
-              <label className="muted">
-                {t(lang, "usdtLabel")}{" "}
-                <input
-                  type="number"
-                  className="input"
-                  style={{ width: 95 }}
-                  value={usdtEgp}
-                  min={1}
-                  onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
-                />
-              </label>
-              <button className="btn btn-green" type="submit">
-                💾 Save Global Rates
-              </button>
-            </form>
-          </section>
+          {isAdmin && isAdminDevice && (
+            <section className="card">
+              <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }} className="gold">
+                  {t(lang, "adminRatesTitle")}
+                </h3>
+                <span className="badge badge-hot">👑 Admin Device Verified: {deviceCode}</span>
+              </div>
+              <form onSubmit={handleAdminSaveRates} className="controls-row">
+                <label className="muted">
+                  {t(lang, "kitsuneLabel")}{" "}
+                  <input
+                    type="number"
+                    className="input"
+                    style={{ width: 95 }}
+                    value={anchorEgp}
+                    min={1}
+                    onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
+                  />
+                </label>
+                <label className="muted">
+                  {t(lang, "usdtLabel")}{" "}
+                  <input
+                    type="number"
+                    className="input"
+                    style={{ width: 95 }}
+                    value={usdtEgp}
+                    min={1}
+                    onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
+                  />
+                </label>
+                <button className="btn btn-green" type="submit">
+                  💾 Save Global Rates
+                </button>
+              </form>
+            </section>
+          )}
 
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "adminCatalogTitle")}
-            </h3>
-            <form onSubmit={handleAdminSaveCatalog} className="controls-row">
-              <FruitIcon slug={editCatSlug} iconUrl={editCatIconUrl} size={28} />
-              <select value={editCatSlug} onChange={(e) => handleSelectEditCatalog(e.target.value)}>
-                {catalog.map((c) => (
-                  <option key={c.slug} value={c.slug}>
-                    {c.name} ({formatValue(c.physical_value)})
-                  </option>
-                ))}
-              </select>
-              <label className="muted">
-                Phys:{" "}
+          <FullCatalogPriceEditorPanel
+            lang={lang}
+            catalog={catalog}
+            isVerifiedAdmin={isAdmin && isAdminDevice}
+            canProposePrices={canProposePrices}
+            session={session}
+            callHubApi={callHubApi}
+            getBrowserSoftSignal={getBrowserSoftSignal}
+            onReloadPublicData={() => loadPublicData(session)}
+            onStatusNotice={setStatusNotice}
+          />
+
+          {isAdmin && isAdminDevice && (
+            <section className="card">
+              <h3 style={{ marginTop: 0 }} className="gold">
+                {t(lang, "adminCatalogTitle")} (Custom Icon / Quick Single)
+              </h3>
+              <form onSubmit={handleAdminSaveCatalog} className="controls-row">
+                <FruitIcon slug={editCatSlug} iconUrl={editCatIconUrl} size={28} />
+                <select value={editCatSlug} onChange={(e) => handleSelectEditCatalog(e.target.value)}>
+                  {catalog.map((c) => (
+                    <option key={c.slug} value={c.slug}>
+                      {c.name} ({formatValue(c.physical_value)})
+                    </option>
+                  ))}
+                </select>
+                <label className="muted">
+                  Phys:{" "}
+                  <input
+                    type="number"
+                    className="input"
+                    style={{ width: 120 }}
+                    value={editCatPhys}
+                    onChange={(e) => setEditCatPhys(e.target.value)}
+                  />
+                </label>
+                <label className="muted">
+                  Perm:{" "}
+                  <input
+                    type="number"
+                    className="input"
+                    style={{ width: 120 }}
+                    value={editCatPerm}
+                    onChange={(e) => setEditCatPerm(e.target.value)}
+                  />
+                </label>
+                <label className="muted">
+                  Demand:{" "}
+                  <input
+                    type="number"
+                    className="input"
+                    style={{ width: 70 }}
+                    min={0}
+                    max={10}
+                    value={editCatDemand}
+                    onChange={(e) => setEditCatDemand(e.target.value)}
+                  />
+                </label>
+                <select value={editCatTrend} onChange={(e) => setEditCatTrend(e.target.value)}>
+                  {["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable", "Underpaid", "Declining", "Lowering"].map((tr) => (
+                    <option key={tr} value={tr}>
+                      {tr}
+                    </option>
+                  ))}
+                </select>
                 <input
-                  type="number"
                   className="input"
-                  style={{ width: 120 }}
-                  value={editCatPhys}
-                  onChange={(e) => setEditCatPhys(e.target.value)}
+                  style={{ flex: 1, minWidth: 200 }}
+                  placeholder="Custom Icon URL (empty = default ./icons/slug.png)"
+                  value={editCatIconUrl}
+                  onChange={(e) => setEditCatIconUrl(e.target.value)}
                 />
-              </label>
-              <label className="muted">
-                Perm:{" "}
-                <input
-                  type="number"
-                  className="input"
-                  style={{ width: 120 }}
-                  value={editCatPerm}
-                  onChange={(e) => setEditCatPerm(e.target.value)}
-                />
-              </label>
-              <label className="muted">
-                Demand:{" "}
-                <input
-                  type="number"
-                  className="input"
-                  style={{ width: 70 }}
-                  min={0}
-                  max={10}
-                  value={editCatDemand}
-                  onChange={(e) => setEditCatDemand(e.target.value)}
-                />
-              </label>
-              <select value={editCatTrend} onChange={(e) => setEditCatTrend(e.target.value)}>
-                {["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable", "Underpaid", "Declining", "Lowering"].map((tr) => (
-                  <option key={tr} value={tr}>
-                    {tr}
-                  </option>
-                ))}
-              </select>
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 200 }}
-                placeholder="Custom Icon URL (empty = default ./icons/slug.png)"
-                value={editCatIconUrl}
-                onChange={(e) => setEditCatIconUrl(e.target.value)}
-              />
-              <button className="btn btn-green" type="submit">
-                {t(lang, "adminSaveCatalog")}
-              </button>
-            </form>
-          </section>
+                <button className="btn btn-green" type="submit">
+                  {t(lang, "adminSaveCatalog")}
+                </button>
+              </form>
+            </section>
+          )}
+
+          {isAdmin && isAdminDevice && (
+            <>
 
           <section className="card">
             <h3 style={{ marginTop: 0 }} className="gold">
@@ -2378,8 +2435,7 @@ export default function App() {
                 <div key={m.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                   <div className="controls-row" style={{ justifyContent: "space-between" }}>
                     <strong>
-                      <RoleCrown role={m.site_role} lang={lang} />
-                      {m.display_name}
+                      <StyledUserName name={m.display_name} profile={m} lang={lang} showTitle />
                     </strong>
                     <span className={`badge ${m.is_banned ? "badge-warn" : "badge-hot"}`}>
                       {m.is_banned ? "BANNED" : m.seller_tier}
@@ -2419,21 +2475,24 @@ export default function App() {
                     <button className="btn" onClick={() => handleAdminRenameMember(m, true)}>
                       {t(lang, "adminResetNameBtn")}
                     </button>
-                    {m.site_role !== "admin" && (
-                      <button className="btn btn-primary" onClick={() => handleAdminToggleMod(m)}>
-                        {m.site_role === "mod" ? t(lang, "adminRemoveMod") : t(lang, "adminMakeMod")}
-                      </button>
-                    )}
                     {!m.is_banned && (
                       <button className="btn btn-danger" onClick={() => handleAdminBanMemberDirect(m.id, m.display_name)}>
                         🔨 Ban All Devices + Gmail
                       </button>
                     )}
                   </div>
+                  <MemberRankEditorControls
+                    member={m}
+                    lang={lang}
+                    onSetRole={handleAdminSetRole}
+                    onSaveRank={handleAdminSaveRank}
+                  />
                 </div>
               ))}
             </div>
           </section>
+            </>
+          )}
         </>
       )}
 
@@ -2451,8 +2510,9 @@ export default function App() {
             <div className="fb-chat-header" onClick={() => setDmMinimized((v) => !v)}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <span className={`status-dot ${isOnline ? "on" : "off"}`} />
-                <RoleCrown role={peer?.site_role} lang={lang} />
-                <strong>{peer?.display_name || "Friend"}</strong>
+                <strong>
+                  <StyledUserName name={peer?.display_name || "Friend"} profile={peer} lang={lang} />
+                </strong>
                 <span className="muted" style={{ fontSize: "0.75rem" }}>
                   ({isOnline ? t(lang, "onlineNow") : t(lang, "offlineNow")})
                 </span>

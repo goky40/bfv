@@ -339,6 +339,42 @@ class TestRuntimeWarningFixes(unittest.TestCase):
             self.assertEqual(sum(d["bfv_profit"] for d in s_a), 25_000_000)
             self.assertAlmostEqual(sum(d["egp"] for d in s_a), 5.0, places=2)
 
+    def test_tray_menu_has_no_export_roadmap_and_includes_useful_shortcuts(self) -> None:
+        import os
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from main import LiveOverlayApp
+
+        _ = QApplication.instance() or QApplication([])
+        dummy = LiveOverlayApp.__new__(LiveOverlayApp)
+        dummy.visible = True
+        dummy.price_mode = "physical"
+        dummy.roblox_only = True
+        dummy._open_account_menu = lambda: None
+        dummy._open_ai_hunter_from_tray = lambda: None
+        dummy._toggle_visible = lambda: None
+        dummy._toggle_mode = lambda: None
+        dummy._toggle_source = lambda: None
+        dummy._refresh_prices = lambda: None
+        dummy._reset_inventory = lambda: None
+        dummy._schedule_web_hub_sync = lambda force=False: None
+        dummy.quit = lambda: None
+
+        menu = LiveOverlayApp._build_tray_menu(dummy)
+        labels = [act.text() for act in menu.actions() if act.text()]
+        joined = " | ".join(labels)
+        self.assertNotIn("Export Project Roadmap", joined)
+        self.assertIn("Open Control Menu", joined)
+        self.assertIn("Open AI Trade Hunter", joined)
+        self.assertIn("Overlay:", joined)
+        self.assertIn("Price Mode:", joined)
+        self.assertIn("Capture:", joined)
+        self.assertIn("Refresh Prices", joined)
+        self.assertIn("Fresh Scan Bag", joined)
+        self.assertIn("Sync Bag to Web Hub", joined)
+        self.assertIn("Quit", joined)
+
 
 if __name__ == "__main__":
     unittest.main()

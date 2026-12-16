@@ -211,6 +211,7 @@ class FruitDetector:
         self._ocr = None
         self._ocr_lock = threading.Lock()
         self._prev_picker_thumb: np.ndarray | None = None
+        self._last_detected_trade_box: tuple[int, int, int, int] | None = None
         self._ocr_queue: queue.Queue[tuple[np.ndarray, np.ndarray, bool, np.ndarray, bool]] = queue.Queue(maxsize=96)
         self._pending_feats: list[tuple[np.ndarray, np.ndarray, bool]] = []
         self._treasure_ocr_buffer: list[DetectedFruit] = []
@@ -1263,13 +1264,17 @@ class FruitDetector:
     # Step 0A: Detect Blox Fruits 'TREASURE TRADE' Window & 2x2+2x2 Slots
     # ------------------------------------------------------------------
     @staticmethod
-    def detect_trade_window(frame_bgr: np.ndarray) -> tuple[int, int, int, int] | None:
+    def detect_trade_window(
+        frame_bgr: np.ndarray,
+        prev_box: tuple[int, int, int, int] | None = None,
+    ) -> tuple[int, int, int, int] | None:
         """
         Detect the golden-bordered 'TREASURE TRADE' window across 720p/1080p/1440p/4K:
           - Border-thickness-independent edge continuity check (works for thin 4px 4K borders!)
           - Pass A: External bright-gold contour
           - Pass B: Wall-proof black 'TREASURE TRADE' header-hole finder (immune even when
             bright yellow Cafe/Mansion walls touch the outer gold border!)
+          - Pass C1/C2: Chat-safe detector tolerant of top-left Roblox Chat overlay (translucent or opaque)
         Returns (tx, ty, tw, th) in original frame pixels, or None if not open.
         """
         fh, fw = frame_bgr.shape[:2]
@@ -1295,6 +1300,12 @@ class FruitDetector:
             & (hsv[:, :, 0] <= 36)
             & (hsv[:, :, 1] >= 120)
             & (hsv[:, :, 2] >= 175)
+        ).astype(np.uint8) * 255
+        dim_gmask = (
+            (hsv[:, :, 0] >= 16)
+            & (hsv[:, :, 0] <= 38)
+            & (hsv[:, :, 1] >= 95)
+            & (hsv[:, :, 2] >= 62)
         ).astype(np.uint8) * 255
         # Accept/Cancel buttons (yellow) OR Accepted countdown button (green)
         btn_ok_mask = (
@@ -1339,6 +1350,50 @@ class FruitDetector:
                 return False
 
             # Accept / Cancel buttons at bottom-center (y: 70%..95%, x: 28%..72%)
+            btn_zone = btn_ok_mask[
+                y + int(bh * 0.70) : y + int(bh * 0.95),
+                x + int(bw * 0.28) : x + int(bw * 0.72),
+            ]
+            if btn_zone.size == 0 or float(btn_zone.mean()) < 0.12:
+                return False
+            return True
+
+        def _validate_box_chat_safe(x: int, y: int, bw: int, bh: int) -> bool:
+            if bw < int(sw * 0.20) or bh < int(sh * 0.25):
+                return False
+            if x < 0 or y < 0 or x + bw > sw or y + bh > sh:
+                return False
+            asp = bw / float(max(1, bh))
+            if not (1.02 <= asp <= 1.75):
+                return False
+
+            b = max(6, min(14, int(min(bw, bh) * 0.038)))
+            bot_edge = float((gmask[y + bh - b : y + bh, x : x + bw] > 0).any(axis=0).mean())
+            right_edge = float((gmask[y : y + bh, x + bw - b : x + bw] > 0).any(axis=1).mean())
+            if bot_edge < 0.78 or right_edge < 0.78:
+                return False
+
+            top_right_half = float((gmask[y : y + b, x + bw // 2 : x + bw] > 0).any(axis=0).mean())
+            left_bot_half = float((gmask[y + bh // 2 : y + bh, x : x + b] > 0).any(axis=1).mean())
+            dim_top = float((dim_gmask[y : y + b, x : x + bw] > 0).any(axis=0).mean())
+            dim_left = float((dim_gmask[y : y + bh, x : x + b] > 0).any(axis=1).mean())
+            if not ((top_right_half >= 0.72 and left_bot_half >= 0.72) or (dim_top >= 0.55 and dim_left >= 0.55)):
+                return False
+
+            # Right half of 'TREASURE TRADE' dark title bar stays uncovered by top-left chat
+            hdr_v_right = hsv[
+                y + int(bh * 0.03) : y + max(4, int(bh * 0.13)),
+                x + int(bw * 0.48) : x + int(bw * 0.95),
+                2,
+            ]
+            if hdr_v_right.size == 0 or float((hdr_v_right < 55).mean()) < 0.55:
+                return False
+
+            pad = max(8, b)
+            inner_v = hsv[y + pad : y + bh - pad, x + pad : x + bw - pad, 2]
+            if inner_v.size == 0 or float((inner_v < 65).mean()) < 0.24:
+                return False
+
             btn_zone = btn_ok_mask[
                 y + int(bh * 0.70) : y + int(bh * 0.95),
                 x + int(bw * 0.28) : x + int(bw * 0.72),
@@ -1401,6 +1456,34 @@ class FruitDetector:
                     best_area = tw * th
                     best_box = (tx, ty, tw, th)
 
+        # Pass C1: Chat-safe re-validation of previous trade box when Roblox Chat dims top-left corner
+        if best_box is None and prev_box is not None:
+            px, py, pw, ph = prev_box
+            sx = max(0, int(round(px * scale)))
+            sy = max(0, int(round(py * scale)))
+            sbw = min(sw - sx, int(round(pw * scale)))
+            sbh = min(sh - sy, int(round(ph * scale)))
+            if sbw > 0 and sbh > 0 and _validate_box_chat_safe(sx, sy, sbw, sbh):
+                best_box = (sx, sy, sbw, sbh)
+                best_area = sbw * sbh
+
+        # Pass C2: Chat-already-open discovery via bright L/C contour or dimmed gold union
+        if best_box is None:
+            for c in contours:
+                x, y, bw, bh = cv2.boundingRect(c)
+                if _validate_box_chat_safe(x, y, bw, bh) and bw * bh > best_area:
+                    best_area = bw * bh
+                    best_box = (x, y, bw, bh)
+
+        if best_box is None:
+            union_mask = cv2.bitwise_or(gmask, dim_gmask)
+            uc, _ = cv2.findContours(union_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            for c in uc:
+                x, y, bw, bh = cv2.boundingRect(c)
+                if _validate_box_chat_safe(x, y, bw, bh) and bw * bh > best_area:
+                    best_area = bw * bh
+                    best_box = (x, y, bw, bh)
+
         if best_box is None:
             return None
 
@@ -1436,14 +1519,17 @@ class FruitDetector:
         return sat_frac >= 0.35
 
     @classmethod
-    def _prepare_trade_slot(cls, slot_bgr: np.ndarray, side_ready: bool) -> np.ndarray | None:
+    def _prepare_trade_slot(
+        cls, slot_bgr: np.ndarray, side_ready: bool, allow_dimmed: bool = False
+    ) -> np.ndarray | None:
         """
         Validate an occupied TREASURE TRADE slot and automatically restore full brightness
-        when Blox Fruits dims a side's cards under 'Ready!' (~42% V) or mutual countdown (~25% V)!
+        when Blox Fruits dims a side's cards under 'Ready!' (~42% V), mutual countdown (~25% V),
+        or translucent Roblox Chat overlap (`allow_dimmed=True`)!
         """
         if cls._is_occupied_trade_slot(slot_bgr):
             return slot_bgr
-        if not side_ready or slot_bgr is None or slot_bgr.size == 0:
+        if (not side_ready and not allow_dimmed) or slot_bgr is None or slot_bgr.size == 0:
             return None
         h, w = slot_bgr.shape[:2]
         if h < 28 or w < 28:
@@ -1883,6 +1969,18 @@ class FruitDetector:
         your_ready = self._check_ready_strip("left", l_strip, sync=sync_ocr)
         their_ready = self._check_ready_strip("right", r_strip, sync=sync_ocr)
 
+        # Detect whether Roblox Chat is darkening the top-left gold border (x: 0..42%)
+        chat_top_left_occluded = False
+        b_chk = max(8, int(round(min(tw, th) * 0.038)))
+        tl_border = frame_bgr[max(0, ty) : min(orig_h, ty + b_chk), max(0, tx) : min(orig_w, tx + int(round(tw * 0.42)))]
+        tr_border = frame_bgr[max(0, ty) : min(orig_h, ty + b_chk), max(0, tx + int(round(tw * 0.55))) : min(orig_w, tx + tw)]
+        if tl_border.size > 0 and tr_border.size > 0:
+            tl_h = cv2.cvtColor(tl_border, cv2.COLOR_BGR2HSV)
+            tr_h = cv2.cvtColor(tr_border, cv2.COLOR_BGR2HSV)
+            tl_gold = float((((tl_h[:, :, 0] >= 17) & (tl_h[:, :, 0] <= 36) & (tl_h[:, :, 1] >= 120) & (tl_h[:, :, 2] >= 175)).any(axis=0)).mean())
+            tr_gold = float((((tr_h[:, :, 0] >= 17) & (tr_h[:, :, 0] <= 36) & (tr_h[:, :, 1] >= 120) & (tr_h[:, :, 2] >= 175)).any(axis=0)).mean())
+            chat_top_left_occluded = (tl_gold < 0.55 and tr_gold >= 0.72)
+
         # Detect if the user clicked '+' on the Left side to open the in-trade Fruit Picker
         # (supports BOTH populated picker tiles AND an empty dark picker when searched fruit has 0 left in bag!)
         left_top = frame_bgr[
@@ -1906,14 +2004,12 @@ class FruitDetector:
                 else np.empty((0,), dtype=np.uint8)
             )
             has_picker_tiles = lb_v.size > 0 and float(lb_v.mean()) >= 88.0
-            has_empty_search = False
-            if dark_search and not has_picker_tiles and lb_v.size > 0:
-                dark_desat = float(((lt_hsv[:, :, 2] < 78) & (lt_hsv[:, :, 1] < 65)).mean())
+            has_yline = 0.0
+            if dark_search and (chat_top_left_occluded or not has_picker_tiles):
                 yl = frame_bgr[
                     ty + int(round(th * 0.226)) : ty + int(round(th * 0.248)),
                     tx + int(round(tw * 0.025)) : tx + int(round(tw * 0.480)),
                 ]
-                has_yline = 0.0
                 if yl.size > 0:
                     yl_hsv = cv2.cvtColor(yl, cv2.COLOR_BGR2HSV)
                     has_yline = float(
@@ -1924,9 +2020,15 @@ class FruitDetector:
                             & (yl_hsv[:, :, 2] >= 120)
                         ).mean()
                     )
+            has_empty_search = False
+            if dark_search and not has_picker_tiles and lb_v.size > 0:
+                dark_desat = float(((lt_hsv[:, :, 2] < 78) & (lt_hsv[:, :, 1] < 65)).mean())
                 if dark_desat >= 0.58 and has_yline >= 0.04 and float(np.percentile(lb_v, 98)) <= 56.0:
                     has_empty_search = True
-            left_picker_open = dark_search and (has_picker_tiles or has_empty_search)
+            if chat_top_left_occluded:
+                left_picker_open = dark_search and (has_yline >= 0.04) and (has_picker_tiles or has_empty_search)
+            else:
+                left_picker_open = dark_search and (has_picker_tiles or has_empty_search)
             picker_empty_results = bool(left_picker_open and has_empty_search and not has_picker_tiles)
             if picker_empty_results and self.enable_ocr:
                 q_crop = frame_bgr[
@@ -1976,7 +2078,7 @@ class FruitDetector:
         detections: list[DetectedFruit] = []
         occupied_count = 0
 
-        for sy in row_ys:
+        for row_i, sy in enumerate(row_ys):
             for col_i, sx in enumerate(col_xs):
                 # Skip scanning Left slots while the in-trade Search/Fruit-Picker menu covers them!
                 if left_picker_open and col_i < 2:
@@ -1985,7 +2087,8 @@ class FruitDetector:
                 x1, y1 = min(orig_w, sx + slot_w), min(orig_h, sy + slot_h)
                 raw_slot = frame_bgr[y0:y1, x0:x1]
                 side_is_ready = (your_ready or their_ready) if (your_ready and their_ready) else (your_ready if col_i < 2 else their_ready)
-                slot = self._prepare_trade_slot(raw_slot, side_ready=side_is_ready)
+                allow_chat_dim = bool(chat_top_left_occluded and col_i < 2 and row_i == 0)
+                slot = self._prepare_trade_slot(raw_slot, side_ready=side_is_ready, allow_dimmed=allow_chat_dim)
                 if slot is None:
                     continue
                 occupied_count += 1
@@ -2242,10 +2345,12 @@ class FruitDetector:
         orig_h, orig_w = frame_bgr.shape[:2]
 
         # Step 0A: Check if Blox Fruits 'TREASURE TRADE' window is open!
-        trade_box = self.detect_trade_window(frame_bgr)
+        trade_box = self.detect_trade_window(frame_bgr, prev_box=self._last_detected_trade_box)
         if trade_box is not None:
+            self._last_detected_trade_box = trade_box
             self._in_treasure_mode = False
             return self._analyze_trade_window(frame_bgr, trade_box, sync_ocr=sync_ocr, t0=t0)
+        self._last_detected_trade_box = None
 
         # Step 0B: Check whether the Blox Fruits Items window is open on a NON-Treasure tab
         # (Wardrobe = cosmetic skins, Backpack = swords/accessories, Stash = materials, Build = presets).

@@ -559,10 +559,20 @@ class RobloxAccountManager:
         if len(accs) < 2:
             return ""
         need_min = int(their_total * 0.68)
+        cur_top4 = next((a["top4_bfv"] for a in accs if a["user_id"] == current_uid), 0)
         for a in accs:
             if a["user_id"] != current_uid and a["trades_left"] > 0 and a["top4_bfv"] >= need_min:
                 return (
                     f"💡 Suggestion: @{a['username']} has enough stock for this! "
                     f"(Top-4: {format_value(a['top4_bfv'])} • {a['trades_left']}/{a['max_trades']} trades)"
                 )
-        return emp.get("combine_tip", "") if their_total <= int(max((a["top4_bfv"] for a in accs), default=0) * 1.9) else ""
+        combine_tip = (
+            emp.get("combine_tip", "")
+            if their_total <= int(max((a["top4_bfv"] for a in accs), default=0) * 1.9)
+            else ""
+        )
+        if combine_tip:
+            return combine_tip
+        if cur_top4 <= 0 and any(a["user_id"] != current_uid and a["top4_bfv"] > 0 for a in accs):
+            return "⚠ Active bag has 0 fruits — switch profile or scan Treasure tab!"
+        return ""

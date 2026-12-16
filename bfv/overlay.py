@@ -415,6 +415,10 @@ class LiveOverlayWindow(QWidget):
                 adv.your_total,
                 adv.their_total,
                 adv.status_headline,
+                adv.live_ai_verdict,
+                adv.take_recommendation,
+                adv.opponent_intent,
+                adv.negotiation_plan,
                 tuple(adv.trap_warnings),
                 tuple(adv.blocked_fruits),
                 adv.receiver_capacity,
@@ -428,6 +432,7 @@ class LiveOverlayWindow(QWidget):
                         p.add_value,
                         p.beli_ok,
                         int(p.beli_limit_pct),
+                        round(p.accept_prob, 2),
                         p.items_text(),
                         p.target_item.slug if p.target_item else "",
                     )
@@ -1297,12 +1302,16 @@ class LiveOverlayWindow(QWidget):
             hdr_bg, border_c, hdr_fg = QColor(14, 62, 38), QColor(85, 240, 155), QColor(195, 255, 220)
             hdr_lbl = "✅ ALL FRUITS ADDED!"
         else:
-            hdr_bg, border_c, hdr_fg = QColor(16, 42, 66), QColor(75, 215, 255), QColor(205, 245, 255)
             step_tag = f" [{fq.placed_count + 1}/{fq.total_count}]" if (has_steps and fq.next_step) else ""
             if fq.target_name:
                 hdr_bg, border_c, hdr_fg = QColor(58, 44, 12), QColor(255, 210, 60), QColor(255, 240, 170)
                 hdr_lbl = f"🎯 TARGET: {fq.target_name}{step_tag}"
+            elif fq.next_step is not None and fq.next_step.skip_search:
+                hdr_bg, border_c, hdr_fg = QColor(14, 58, 44), QColor(85, 240, 165), QColor(200, 255, 225)
+                saved_tag = f" (Saved {fq.searches_saved} Ctrl+V)" if fq.searches_saved > 0 else ""
+                hdr_lbl = f"⚡ AI PICKER — NO Ctrl+V{step_tag}{saved_tag}"
             else:
+                hdr_bg, border_c, hdr_fg = QColor(16, 42, 66), QColor(75, 215, 255), QColor(205, 245, 255)
                 hdr_lbl = f"📋 LIVE Ctrl+V MONITOR{step_tag}"
 
         outer = QRectF(px, py, panel_w, panel_h)
@@ -1562,6 +1571,7 @@ class LiveOverlayWindow(QWidget):
         tag_colors = {
             "BUNDLE UP": QColor(60, 238, 215),
             "TARGET": QColor(255, 212, 55),
+            "LOWBALL": QColor(255, 175, 65),
             "SWAP WIN": QColor(255, 175, 65),
             "REMOVE": QColor(255, 115, 115),
             "SAFE START": QColor(95, 210, 255),
@@ -1730,10 +1740,30 @@ class LiveOverlayWindow(QWidget):
                 elif fq.next_step is not None:
                     nxt = fq.next_step
                     painter.setFont(self._font_badge)
-                    painter.setPen(QColor(115, 230, 255))
+                    if nxt.skip_reason == "TOP_OF_BAG":
+                        raw_t1 = f"👆 TOP #{nxt.grid_rank}: Click {nxt.item.name}"
+                        raw_t2 = (
+                            f"NO Ctrl+V • AI Saved {fq.searches_saved}"
+                            if fq.searches_saved > 0
+                            else f"Verified {fq.placed_count}/{fq.total_count} • NO Ctrl+V"
+                        )
+                        c_t1 = QColor(115, 250, 175)
+                    elif nxt.skip_reason == "SAME_TILE":
+                        raw_t1 = f"👆 Click {nxt.item.name} again"
+                        raw_t2 = f"Still open • NO Ctrl+V ({fq.placed_count}/{fq.total_count})"
+                        c_t1 = QColor(115, 250, 175)
+                    elif nxt.skip_reason == "SHARED_QUERY":
+                        raw_t1 = f"⚡ Click {nxt.item.name} now"
+                        raw_t2 = f"From '{nxt.search_text}' • NO Ctrl+V"
+                        c_t1 = QColor(115, 250, 175)
+                    else:
+                        raw_t1 = f"Copied: {nxt.search_text}"
+                        raw_t2 = f"Verified {fq.placed_count}/{fq.total_count} • [F1] or Ctrl+V"
+                        c_t1 = QColor(115, 230, 255)
+                    painter.setPen(c_t1)
                     fm_q = QFontMetrics(self._font_badge)
                     t1 = fm_q.elidedText(
-                        f"Copied: {nxt.search_text}",
+                        raw_t1,
                         Qt.TextElideMode.ElideRight,
                         int(txt_w),
                     )
@@ -1747,7 +1777,7 @@ class LiveOverlayWindow(QWidget):
                     painter.drawText(
                         QRectF(txt_x, qy + 23, txt_w, 15),
                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                        f"Verified {fq.placed_count}/{fq.total_count} • Ctrl+V or F1",
+                        raw_t2,
                     )
 
             if has_blocked:
@@ -1872,7 +1902,12 @@ class LiveOverlayWindow(QWidget):
                     else:
                         if pat.profit > 0:
                             p_cash = f" ({format_egp(compute_cash_valuation(pat.profit, bench).fair_egp)})" if bench.is_ready else " WIN"
-                            profit_txt = f"+{format_value(pat.profit)}{p_cash}"
+                            acc_s = (
+                                f" • ~{int(round(pat.accept_prob * 100))}%"
+                                if (pat.accept_prob > 0.0 and pat.direction in {"add_yours", "swap_yours"})
+                                else ""
+                            )
+                            profit_txt = f"+{format_value(pat.profit)}{p_cash}{acc_s}"
                         else:
                             profit_txt = format_value(pat.add_value)
                     if pat.direction == "ask_them":

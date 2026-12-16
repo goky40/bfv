@@ -16,7 +16,7 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.fonts=false")
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QTabWidget
 from PySide6.QtGui import QIcon, QAction
 
 from bfv.account_menu import AccountControlMenu
@@ -38,11 +38,12 @@ from bfv.config import AppConfig, load_config, parse_schedule_seconds
 from bfv.detector import DetectionStabilizer, FruitDetector
 from bfv.diagnostics import HealthMonitor
 from bfv.logic_auditor import LogicAuditor
+from bfv.market_feed_learner import LiveMarketFeedLearner
 from bfv.models import DetectedFruit, FrameAnalysis, format_value, select_live_trade_offer
 from bfv.overlay import LiveOverlayWindow, OverlayState
 from bfv.overlay_recorder import OverlayRecorder
 from bfv.scraper import PriceCatalog
-from bfv.search_helper import TradeFillQueue, copy_to_clipboard, stock_excluding_offer
+from bfv.search_helper import PickerSearchAI, TradeFillQueue, copy_to_clipboard, stock_excluding_offer
 from bfv.smart_audio import SmartAudioCue
 from bfv.trade_awareness import AwarenessSnapshot, TradeAwarenessEngine
 from bfv.trade_hunter import AITradeHunter
@@ -172,8 +173,13 @@ class LiveOverlayApp:
         self.inventory = InventoryTracker(self.base_dir / "cache" / "my_inventory.json")
         self.web_sync = WebSyncClient(self.base_dir / "cache")
         self._last_web_sync_ts: float = 0.0
+        self.market_learner = LiveMarketFeedLearner(self.base_dir / "cache")
         self.behavior_ai = TradeBehaviorAI(self.base_dir / "cache" / "trade_behavior_ai.json")
-        self.trade_hunter = AITradeHunter(self.base_dir / "cache" / "ai_hunter_weights.json")
+        self.behavior_ai.market_learner = self.market_learner
+        self.trade_hunter = AITradeHunter(
+            self.base_dir / "cache" / "ai_hunter_weights.json",
+            market_learner=self.market_learner,
+        )
         self.awareness = TradeAwarenessEngine()
         self.advisor = TradeAdvisor(
             catalog=self.catalog,
@@ -197,7 +203,8 @@ class LiveOverlayApp:
             self.base_dir, enabled=cfg.record_trade_dataset
         )
         self.audio = SmartAudioCue(enabled=cfg.smart_audio_enabled)
-        self.fill_queue = TradeFillQueue()
+        self.picker_ai = PickerSearchAI(self.base_dir / "cache" / "picker_search_ai.json")
+        self.fill_queue = TradeFillQueue(picker_ai=self.picker_ai)
         self.ledger = TradeLedger(
             self.base_dir / "cache" / "trade_history.jsonl",
             max_trades_8h=cfg.max_trades_8h,
@@ -297,10 +304,32 @@ class LiveOverlayApp:
         if cfg.open_menu_on_start and self.account_menu_enabled:
             QTimer.singleShot(250, self._open_account_menu)
         self._apply_active_account_economy()
+        threading.Thread(target=self._startup_train_logic_ai, daemon=True).start()
         self.tracer.log(
             f"TRADE_COMPLETED_HUNTER_SYNC",
             console=False,
         )
+
+    def _startup_train_logic_ai(self) -> None:
+        """Train TradeLogicModel silently in background from recorded episodes once catalog is ready."""
+        try:
+            deadline = time.monotonic() + 5.0
+            while not self._stop_event.is_set() and len(self.catalog.all_items()) == 0:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.15)
+            if self._stop_event.is_set():
+                return
+            ep_path = self.base_dir / "cache" / "trade_dataset" / "episodes.jsonl"
+            res = self.behavior_ai.train_from_episodes(ep_path, self.catalog)
+            if res.get("labeled_samples", 0) > 0:
+                self.tracer.log(
+                    f"LOGIC_AI_STARTUP_TRAINED samples={res.get('labeled_samples', 0)} "
+                    f"acc={int(round(float(res.get('train_accuracy', 0.0)) * 100))}%",
+                    console=False,
+                )
+        except Exception:
+            pass
 
     def _record_hunter_trade_outcome(
         self, your_offer: list[DetectedFruit], their_offer: list[DetectedFruit]
@@ -327,15 +356,81 @@ class LiveOverlayApp:
         last = self._last_analysis
 #         return last is not None and (len(last.detections) > 0 or last.active_tab == "trade")
 
-    def _export_roadmap(self, *args, **kwargs):
-        try:
-            if hasattr(self, "_log"):
-                self._log("Export roadmap triggered.")
-        except Exception:
-            pass
-
     def _is_overlay_busy(self, *args, **kwargs):
         return False
+
+    def _open_ai_hunter_from_tray(self) -> None:
+        """Open Control Menu directly onto the AI Trade Hunter tab."""
+        self._open_account_menu()
+        win = self._account_menu_win
+        if win is not None:
+            tw = win.findChild(QTabWidget)
+            if tw is not None and tw.count() > 0:
+                tw.setCurrentIndex(tw.count() - 1)
+
+    def _build_tray_menu(self) -> QMenu:
+        menu = QMenu()
+        status_act = QAction("🎒 Bag: 0 types / 0 fruits", menu)
+        status_act.setEnabled(False)
+        menu.addAction(status_act)
+        menu.addSeparator()
+
+        menu_act = QAction("🎛️ Open Control Menu (Alt+A)", menu)
+        menu_act.triggered.connect(self._open_account_menu)
+        menu.addAction(menu_act)
+
+        hunter_act = QAction("🏹 Open AI Trade Hunter (Live /trades)", menu)
+        hunter_act.triggered.connect(self._open_ai_hunter_from_tray)
+        menu.addAction(hunter_act)
+
+        menu.addSeparator()
+
+        show_act = QAction("👁️ Overlay: ON (F8)", menu)
+        show_act.triggered.connect(self._toggle_visible)
+        menu.addAction(show_act)
+
+        mode_act = QAction("💎 Price Mode: Physical (F10)", menu)
+        mode_act.triggered.connect(self._toggle_mode)
+        menu.addAction(mode_act)
+
+        src_act = QAction("🖥️ Capture: Roblox Only (F7)", menu)
+        src_act.triggered.connect(self._toggle_source)
+        menu.addAction(src_act)
+
+        menu.addSeparator()
+
+        refresh_act = QAction("🔄 Refresh Prices (F9)", menu)
+        refresh_act.triggered.connect(self._refresh_prices)
+        menu.addAction(refresh_act)
+
+        scan_act = QAction("🎒 Fresh Scan Bag (F5)", menu)
+        scan_act.triggered.connect(self._reset_inventory)
+        menu.addAction(scan_act)
+
+        sync_act = QAction("🌐 Sync Bag to Web Hub", menu)
+        sync_act.triggered.connect(lambda: self._schedule_web_hub_sync(force=True))
+        menu.addAction(sync_act)
+
+        menu.addSeparator()
+
+        quit_act = QAction("✖ Quit (F12)", menu)
+        quit_act.triggered.connect(self.quit)
+        menu.addAction(quit_act)
+
+        def _sync_labels() -> None:
+            stock = self.inventory.snapshot_stock() if hasattr(self, "inventory") else {}
+            n_types = sum(1 for v in stock.values() if int(v or 0) > 0)
+            n_units = sum(max(0, int(v or 0)) for v in stock.values())
+            status_act.setText(f"🎒 Bag: {n_types} types / {n_units} fruits")
+            show_act.setText(f"👁️ Overlay: {'ON' if getattr(self, 'visible', True) else 'HIDDEN'} (F8)")
+            pm = "Perm" if getattr(self, "price_mode", "physical") == "perm" else "Physical"
+            mode_act.setText(f"💎 Price Mode: {pm} (F10)")
+            src = "Roblox Window" if getattr(self, "roblox_only", True) else "Full Screen"
+            src_act.setText(f"🖥️ Capture: {src} (F7)")
+
+        menu.aboutToShow.connect(_sync_labels)
+        _sync_labels()
+        return menu
 
     def _init_system_tray(self) -> None:
         if self._tray_icon is not None or not QSystemTrayIcon.isSystemTrayAvailable():
@@ -344,24 +439,7 @@ class LiveOverlayApp:
         self._tray_icon.setIcon(QApplication.style().standardIcon(QApplication.style().StandardPixmap.SP_ComputerIcon))
         self._tray_icon.setToolTip("BFV Overlay")
 
-        menu = QMenu()
-        show_act = QAction("Show/Hide Overlay", menu)
-        show_act.triggered.connect(self._toggle_visible)
-        menu.addAction(show_act)
-
-        menu_act = QAction("Open Account Menu", menu)
-        menu_act.triggered.connect(self._open_account_menu)
-        menu.addAction(menu_act)
-
-        export_act = QAction("Export Project Roadmap", menu)
-        export_act.triggered.connect(self._export_roadmap)
-        menu.addAction(export_act)
-
-        menu.addSeparator()
-        quit_act = QAction("Quit", menu)
-        quit_act.triggered.connect(self.quit)
-        menu.addAction(quit_act)
-
+        menu = self._build_tray_menu()
         self._tray_icon.setContextMenu(menu)
         self._tray_icon.activated.connect(
             lambda reason: self._open_account_menu()
@@ -660,6 +738,20 @@ class LiveOverlayApp:
 
     def _trigger_live_ml_train(self) -> None:
         self.tracer.log("HOTKEY live background ML retrain (F4)", console=True)
+        try:
+            ep_path = self.base_dir / "cache" / "trade_dataset" / "episodes.jsonl"
+            res = self.behavior_ai.train_from_episodes(ep_path, self.catalog)
+            n_samp = int(res.get("labeled_samples", 0) or 0)
+            if n_samp > 0:
+                acc_pct = int(round(float(res.get("train_accuracy", 0.0)) * 100.0))
+                self.tracer.log(
+                    f"LOGIC_AI_TRAINED samples={n_samp} acc={acc_pct}% brier={res.get('brier_score', 0.0):.3f}",
+                    console=True,
+                )
+                self._market_alert_text = f"🧠 Logic AI trained on {n_samp} trades ({acc_pct}% acc) • Retraining vision ML..."
+                self._market_alert_until = time.time() + 5.0
+        except Exception:
+            pass
         self.auto_trainer.trigger_retrain_now()
 
     def _on_prices_updated(self, items, status: str) -> None:
@@ -1421,6 +1513,8 @@ class LiveOverlayApp:
                     self._ready_your_offer_candidate_streak = 0
                     your_offer = raw_your_offer
                     self._last_your_offer = raw_your_offer
+                if not analysis.left_picker_open and your_offer:
+                    self.inventory.ensure_at_least_from_trade_offer(your_offer)
 
                 # Ready/countdown can obscure the slots, but an observed live offer always wins.
                 # Otherwise a player can change fruits while Ready is being toggled and the

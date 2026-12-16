@@ -17,7 +17,7 @@ from .models import DetectedFruit, FruitItem, classify_trend_risk, format_value
 from .scraper import PriceCatalog
 
 if TYPE_CHECKING:
-    from .behavior_ai import TradeBehaviorAI
+    from .behavior_ai import RealTimeBehaviorState, TradeBehaviorAI
 
 
 def _is_gamepass_or_robux(item: FruitItem) -> bool:
@@ -92,6 +92,7 @@ class TradePattern:
     beli_limit_pct: float = 40.0
     direction: str = "add_yours"        # "add_yours", "swap_yours", "ask_them", "upgrade_plan"
     target_item: FruitItem | None = None
+    accept_prob: float = 0.0
 
     def items_text(self) -> str:
         parts = []
@@ -339,6 +340,8 @@ class TradeAdvice:
     cross_account_tip: str = ""  # Cross-Account Smart Stock tip when another bag unlocks the trade!
     live_ai_verdict: str = ""    # Tactical live decision line (ACCEPT WIN / TAKE X -> OFFER Y / REMOVE / TRAP)
     take_recommendation: str = ""  # Explicit "what to take / ask from opponent" guidance
+    opponent_intent: str = ""    # Strategic deduction (BUNDLE_UPGRADE / MULTI_DUMP / HIGH_TIER_SINGLE)
+    negotiation_plan: str = ""   # 2-step adaptive counter-play / hold / walk-away plan
     patterns: list[TradePattern] = field(default_factory=list)
 
 
@@ -528,6 +531,33 @@ class InventoryTracker:
         if changed:
             self.save()
         return removed
+
+    def ensure_at_least_from_trade_offer(self, your_offer: list[DetectedFruit]) -> bool:
+        """
+        Self-healing inventory floor: if verified Left-side trade detections prove the user
+        owns at least `qty` of a fruit (e.g. active bag was empty or partial), raise stock floor.
+        Never shrinks existing higher stock counts.
+        """
+        placed: dict[str, int] = {}
+        for d in your_offer:
+            if d.method not in {"hybrid", "ocr"} or d.confidence < 0.80:
+                continue
+            sl = d.item.slug
+            if sl:
+                placed[sl] = placed.get(sl, 0) + max(1, int(d.quantity))
+        if not placed:
+            return False
+        changed = False
+        with self._lock:
+            for sl, qty in placed.items():
+                if qty > self._stock.get(sl, 0):
+                    self._stock[sl] = qty
+                    changed = True
+            if changed:
+                self.updated_at = time.time()
+        if changed:
+            self.save()
+        return changed
 
 
 # Candidate tuple:
@@ -738,10 +768,11 @@ class TradeAdvisor:
         blocked_slugs: set[str] | None = None,
         receiver_capacity: int | None = None,
         max_allowed_per_slug: dict[str, int] | None = None,
+        exclude_slugs: set[str] | None = None,
     ) -> list[tuple[FruitItem, int, int, int]]:
         """Return list of (FruitItem, available_qty, unit_value, unit_beli)."""
         stock = self.inventory.snapshot_stock()
-        blocked = blocked_slugs or set()
+        blocked = set(blocked_slugs or ()) | set(exclude_slugs or ())
         slug_caps = max_allowed_per_slug or {}
         used = Counter()
         if not ignore_offer:
@@ -890,6 +921,9 @@ class TradeAdvisor:
         your_existing_top_unit: int = 0,
         direction: str = "add_yours",
         limit_patterns: int | None = None,
+        their_offer: list[DetectedFruit] | None = None,
+        their_slots: int = 0,
+        mode: str = "physical",
     ) -> list[TradePattern]:
         """Pick diverse upgrade patterns under the 40%/100% Beli limits."""
         if not candidates:
@@ -919,7 +953,15 @@ class TradeAdvisor:
             prof = their_total - (your_total + c[1])
             if ai is None:
                 return float(prof)
-            return ai.combo_conversion_ev(c[0], prof, their_total, target_slug=their_top_slug)
+            return ai.combo_conversion_ev(
+                c[0],
+                prof,
+                their_total,
+                target_slug=their_top_slug,
+                their_offer=their_offer,
+                their_slots=their_slots,
+                mode=mode,
+            )
 
         def to_pattern(tag: str, c: _Cand) -> TradePattern:
             items, add_val, add_beli, _, _, _, _, _ = c
@@ -928,6 +970,18 @@ class TradeAdvisor:
             profit = their_total - res_total
             pct = (profit / float(max(1, their_total))) * 100.0
             b_pct, b_ok, lim = beli_eval(c)
+            p_acc = (
+                ai.predict_offer_accept_prob(
+                    items,
+                    profit,
+                    their_total,
+                    target_slug=their_top_slug,
+                    their_offer=their_offer,
+                    their_slots=their_slots if their_slots > 0 else None,
+                )
+                if (ai is not None and pct > 0.0 and direction in {"add_yours", "swap_yours"})
+                else 0.0
+            )
             return TradePattern(
                 tag=tag,
                 items=items,
@@ -942,6 +996,7 @@ class TradeAdvisor:
                 beli_ok=b_ok,
                 beli_limit_pct=lim,
                 direction=direction,
+                accept_prob=p_acc,
             )
 
         def sig(c: _Cand) -> tuple:
@@ -974,7 +1029,7 @@ class TradeAdvisor:
                 if c[3] >= 2 and max(your_existing_top_unit, c[7]) < their_top_unit
             ]
             if bundle_pool:
-                raw_r = ai.learned_pay_ratio(their_top_slug) if ai is not None else 0.93
+                raw_r = ai.learned_pay_ratio(their_top_slug, mode=mode) if ai is not None else 0.93
                 pay_r = max(0.88, min(0.96, raw_r))
                 bundle_target = int(their_total * pay_r) - your_total
                 bundle_sorted = sorted(
@@ -2081,6 +2136,7 @@ class TradeAdvisor:
         # Rank clean high-value, high-demand items on their side FIRST (push trap/weak items last)
         target_items.sort(key=lambda it: (1 if it.is_weak() else 0, -it.value_for_mode(mode), -it.demand))
 
+        their_slugs = {d.item.slug for d in their_offer if d.item.slug}
         add_pool = (
             self._remaining_pool(
                 your_offer,
@@ -2089,6 +2145,7 @@ class TradeAdvisor:
                 blocked_slugs=blocked,
                 receiver_capacity=receiver_capacity,
                 max_allowed_per_slug=slug_caps,
+                exclude_slugs=their_slugs,
             )
             if slots_left > 0
             else []
@@ -2100,6 +2157,7 @@ class TradeAdvisor:
             blocked_slugs=blocked,
             receiver_capacity=receiver_capacity,
             max_allowed_per_slug=slug_caps,
+            exclude_slugs=their_slugs,
         )
 
         sniped: list[TradePattern] = []
@@ -2110,6 +2168,9 @@ class TradeAdvisor:
             t_val = t_item.value_for_mode(mode)
             t_beli = _trade_beli_price(t_item) if mode == "physical" else 0
             t_spec = _is_special_item(t_item)
+            target_det_list = [
+                DetectedFruit(item=t_item, bbox=(0, 0, 0, 0), confidence=1.0, method="target")
+            ]
 
             # Check if user's ALREADY placed offer sits right in the sweet-spot WIN zone (82%..98%) for this target!
             if your_total > 0 and int(t_val * 0.82) <= your_total < t_val:
@@ -2142,6 +2203,9 @@ class TradeAdvisor:
                     your_existing_top_unit=your_top_unit,
                     direction="add_yours",
                     limit_patterns=2,
+                    their_offer=target_det_list,
+                    their_slots=1,
+                    mode=mode,
                 )
                 local_pats.extend([p for p in pats if p.beli_ok])
 
@@ -2168,6 +2232,9 @@ class TradeAdvisor:
                     your_existing_top_unit=0,
                     direction="swap_yours",
                     limit_patterns=2,
+                    their_offer=target_det_list,
+                    their_slots=1,
+                    mode=mode,
                 )
                 local_pats.extend([p for p in spats if p.beli_ok])
 
@@ -2207,6 +2274,7 @@ class TradeAdvisor:
         blocked_slugs: set[str] | None = None,
         receiver_capacity: int | None = None,
         max_allowed_per_slug: dict[str, int] | None = None,
+        exclude_slugs: set[str] | None = None,
     ) -> str:
         """Return a concise 1-line Target Reachability Check for `top_item` against the active bag."""
         t_val = top_item.value_for_mode(mode)
@@ -2215,6 +2283,7 @@ class TradeAdvisor:
         t_beli = _trade_beli_price(top_item) if mode == "physical" else 0
         t_spec = _is_special_item(top_item)
 
+        excl = {top_item.slug} | set(exclude_slugs or ())
         pool = self._remaining_pool(
             your_offer,
             mode,
@@ -2222,6 +2291,7 @@ class TradeAdvisor:
             blocked_slugs=set(blocked_slugs or ()),
             receiver_capacity=receiver_capacity,
             max_allowed_per_slug=dict(max_allowed_per_slug or {}),
+            exclude_slugs=excl,
         )
         # Flatten top `max_slots` units by value
         units: list[tuple[int, int, bool]] = []
@@ -2254,9 +2324,10 @@ class TradeAdvisor:
 
         if bag_top_val < int(t_val * 0.65):
             gap = max(0, t_val - bag_top_val)
+            reason_sfx = snipe_alt or " • Only if unaware"
             return (
                 f"❌ Can't reach {top_item.name} ({format_value(t_val)}) — "
-                f"Bag top-{self.max_slots}: {format_value(bag_top_val)} (Need +{format_value(gap)}){snipe_alt}"
+                f"Bag top-{self.max_slots}: {format_value(bag_top_val)} (Need +{format_value(gap)}){reason_sfx}"
             )
 
         if mode == "physical" and not (bag_has_spec or t_spec):
@@ -2274,6 +2345,106 @@ class TradeAdvisor:
             f"Bag top-{self.max_slots}: {format_value(bag_top_val)}{suffix}{snipe_alt}"
         )
 
+    def _estimate_bag_top4_bfv(
+        self, mode: str, exclude_slugs: set[str] | None = None
+    ) -> int:
+        """Sum BFV values of top `max_slots` fruit units currently in the active bag."""
+        stock = self.inventory.snapshot_stock()
+        if not stock:
+            return 0
+        excl = set(exclude_slugs or ())
+        units: list[int] = []
+        for slug, qty in stock.items():
+            if slug in excl:
+                continue
+            it = self.catalog.get_by_slug(slug)
+            if it is None:
+                continue
+            v = it.value_for_mode(mode)
+            if v <= 0:
+                continue
+            units.extend([v] * min(max(1, int(qty)), self.max_slots))
+        units.sort(reverse=True)
+        return sum(units[: self.max_slots])
+
+    def _deduce_opponent_intent(
+        self,
+        their_offer: list[DetectedFruit],
+        mode: str,
+        bag_top4_excl: int,
+        rt_behavior: RealTimeBehaviorState | None = None,
+    ) -> tuple[str, str]:
+        """Deduce opponent's strategic trading objective from their table composition."""
+        if not their_offer:
+            return "", ""
+        their_total = sum(d.total_value(mode) for d in their_offer)
+        their_slots = sum(max(1, int(d.quantity)) for d in their_offer)
+        if their_total <= 0:
+            return "", ""
+        weak_val = sum(d.total_value(mode) for d in their_offer if d.item.is_weak())
+
+        if their_slots >= 2 and weak_val * 2 >= their_total:
+            return (
+                "MULTI_DUMP",
+                "Opponent dumping weak/low-demand bundle — require high margin",
+            )
+        if their_slots >= 2 and their_total >= 120_000_000:
+            if bag_top4_excl < int(their_total * 0.65):
+                return (
+                    "BUNDLE_UPGRADE",
+                    f"Opponent bundling for ~{format_value(their_total)}+ Upgrade (Bag excl. theirs: {format_value(bag_top4_excl)})",
+                )
+            return (
+                "BUNDLE_UPGRADE",
+                f"Opponent bundling {their_slots} items for a ~{format_value(their_total)}+ Upgrade",
+            )
+        top_t = max(their_offer, key=lambda d: d.unit_value(mode))
+        if their_slots == 1 and their_total >= 100_000_000 and top_t.item.demand >= 7:
+            return (
+                "HIGH_TIER_SINGLE",
+                "High-demand single target — expects fair/consolidation bundle",
+            )
+        return "", ""
+
+    def _detect_downgrade_trap(
+        self,
+        your_offer: list[DetectedFruit],
+        their_offer: list[DetectedFruit],
+        mode: str,
+        diff: int,
+    ) -> str:
+        """Detect illiquid 1->N downgrade traps where raw profit doesn't cover splitting a single high-tier item."""
+        if diff <= 0 or not your_offer or not their_offer:
+            return ""
+        your_slots = sum(max(1, int(d.quantity)) for d in your_offer)
+        their_slots = sum(max(1, int(d.quantity)) for d in their_offer)
+        if your_slots <= 0 or their_slots <= your_slots:
+            return ""
+        top_your = max(your_offer, key=lambda d: d.unit_value(mode))
+        top_their = max(their_offer, key=lambda d: d.unit_value(mode))
+        your_top_u = top_your.unit_value(mode)
+        their_top_u = top_their.unit_value(mode)
+        if your_top_u < int(their_top_u * 1.5):
+            return ""
+
+        their_total = sum(d.total_value(mode) for d in their_offer)
+        if their_total <= 0:
+            return ""
+        win_pct = (float(diff) / float(their_total)) * 100.0
+        y_dems = [d.item.demand for d in your_offer if d.item.demand > 0]
+        t_dems = [d.item.demand for d in their_offer if d.item.demand > 0]
+        y_avg = sum(y_dems) / len(y_dems) if y_dems else 5.0
+        t_avg = sum(t_dems) / len(t_dems) if t_dems else 5.0
+        has_weak_theirs = any(d.item.is_weak() for d in their_offer)
+
+        required_margin = 15.0 if (t_avg < y_avg - 1.0 or has_weak_theirs) else 8.0
+        if win_pct < required_margin:
+            return (
+                f"Downgrade Trap ({your_slots}→{their_slots}): "
+                f"+{win_pct:.0f}% too small for splitting {top_your.item.name} (need ≥{required_margin:.0f}%)"
+            )
+        return ""
+
     def _attach_tactical_ai(
         self,
         advice: TradeAdvice,
@@ -2285,6 +2456,7 @@ class TradeAdvisor:
         blocked_slugs: set[str] | None = None,
         receiver_capacity: int | None = None,
         max_allowed_per_slug: dict[str, int] | None = None,
+        rt_behavior: RealTimeBehaviorState | None = None,
     ) -> TradeAdvice:
         """Populate `live_ai_verdict` & `take_recommendation` on `advice` with strict safety invariants."""
         opp_sig = str(getattr(awareness_snap, "opponent_signal", "") or "")
@@ -2294,6 +2466,7 @@ class TradeAdvisor:
             advice.take_recommendation = "Wait 1-2s for a stable card & Beli read before acting."
             return advice
 
+        rt_arch = rt_behavior.archetype if rt_behavior is not None else ""
         your_t = advice.your_total
         their_t = advice.their_total
         diff = their_t - your_t
@@ -2304,9 +2477,25 @@ class TradeAdvisor:
 
         top_their = max(their_offer, key=lambda d: d.unit_value(mode)) if their_offer else None
         top_your = max(your_offer, key=lambda d: d.unit_value(mode)) if your_offer else None
+        their_slugs = {d.item.slug for d in their_offer if d.item.slug}
+        bag_top4_excl = self._estimate_bag_top4_bfv(mode, exclude_slugs=their_slugs)
+        intent_code, intent_msg = self._deduce_opponent_intent(
+            their_offer, mode, bag_top4_excl, rt_behavior
+        )
+        advice.opponent_intent = intent_msg
+
+        downgrade_trap = self._detect_downgrade_trap(your_offer, their_offer, mode, diff)
+        your_slots = advice.your_slots_used
+        their_slots = advice.their_slots_used
+        opp_ready = bool(self.behavior_ai and self.behavior_ai.is_opponent_ready_on_win())
+        win_pct = (diff / float(max(1, their_t))) * 100.0 if (their_t > 0 and diff > 0) else 0.0
 
         if opp_sig == "BAIT_REMOVE":
             advice.live_ai_verdict = "⛔ BAIT DETECTED — Opponent pulled high-value fruit! Re-check before Ready."
+        elif rt_arch == "BAIT_PRESSURE" and diff <= 0:
+            advice.live_ai_verdict = "🐍 BAIT / PRESSURE TRICK — Do NOT overpay! Pull back or cancel"
+        elif rt_arch == "FLEXER" and diff > 0 and your_t < int(their_t * 0.25):
+            advice.live_ai_verdict = "🎭 FLEX / SHOWCASE — Opponent showing off; don't waste time"
         elif opp_sig == "OVERPAY_TRAP" or (advice.trap_warnings and diff <= 0):
             if diff < 0:
                 advice.live_ai_verdict = f"⛔ LOW-DEMAND OVERPAY -{format_value(abs(diff))}{cash_tag} — Weak liquidity on their side!"
@@ -2314,10 +2503,42 @@ class TradeAdvisor:
                 advice.live_ai_verdict = "⚠ LOW-DEMAND TRAP — Weak liquidity on their side; ask for better!"
         elif not your_offer and not their_offer:
             advice.live_ai_verdict = "⏳ Waiting for opponent offer (or pick an Opener [1..9])"
+        elif downgrade_trap and not (opp_ready and win_pct >= 20.0):
+            nm_split = top_your.item.name if top_your else "high-tier fruit"
+            advice.live_ai_verdict = (
+                f"⚠ DOWNGRADE TRAP ({your_slots}→{their_slots}) — "
+                f"+{format_value(diff)}{cash_tag} too small for splitting {nm_split}!"
+            )
         elif their_t > 0 and diff > 0 and your_t > 0 and advice.beli_ok:
+            pay_ratio_pct = int(round((your_t / float(max(1, their_t))) * 100.0))
+            t_slug = top_their.item.slug if top_their else ""
+            if self.behavior_ai is not None:
+                p_acc = self.behavior_ai.predict_offer_accept_prob(
+                    [(d.item, max(1, d.quantity)) for d in your_offer],
+                    diff,
+                    their_t,
+                    target_slug=t_slug,
+                    their_offer=their_offer,
+                    your_slots=your_slots,
+                    their_slots=their_slots,
+                )
+            else:
+                p_acc = 0.04 if win_pct >= 40.0 else 0.50
             liq_note = "Fast Sell" if (top_their and (top_their.item.is_hot() or top_their.item.demand >= 8)) else "WIN"
-            advice.live_ai_verdict = f"✅ ACCEPT WIN +{format_value(diff)}{cash_tag} ({liq_note})"
-        elif their_t > 0 and diff > 0 and advice.patterns and (
+            conc_sfx = " • 📈 Conceding!" if rt_arch == "CONCEDING" else ""
+            if your_t >= int(their_t * 0.65) or opp_ready:
+                acc_sfx = (
+                    f" • ~{int(round(p_acc * 100))}%"
+                    if (self.behavior_ai is not None and not opp_ready)
+                    else ""
+                )
+                advice.live_ai_verdict = f"✅ ACCEPT WIN +{format_value(diff)}{cash_tag} ({liq_note}{acc_sfx}){conc_sfx}"
+            else:
+                advice.live_ai_verdict = (
+                    f"⚡ HUGE WIN IF ACCEPTED +{format_value(diff)}{cash_tag} "
+                    f"({pay_ratio_pct}% of value • ~{int(round(p_acc * 100))}% accept, only if unaware){conc_sfx}"
+                )
+        elif their_t > 0 and diff > 0 and advice.patterns and advice.patterns[0].tag != "LOWBALL" and (
             advice.patterns[0].target_item is not None
             or advice.patterns[0].resulting_your_total >= int(their_t * 0.62)
         ):
@@ -2342,19 +2563,40 @@ class TradeAdvisor:
                 blocked_slugs=blocked_slugs,
                 receiver_capacity=receiver_capacity,
                 max_allowed_per_slug=max_allowed_per_slug,
+                exclude_slugs=their_slugs,
             )
             advice.live_ai_verdict = reach_msg or advice.status_headline
         else:
             advice.live_ai_verdict = advice.status_headline
 
         # Explicit take_recommendation (respecting chat_enabled=False)
-        if top_their is not None and their_t > 0:
+        if rt_behavior is not None and (
+            (rt_arch == "BAIT_PRESSURE" and diff <= 0)
+            or (rt_arch == "FLEXER" and diff > 0 and your_t < int(their_t * 0.25))
+        ):
+            advice.take_recommendation = rt_behavior.tactic_hint
+        elif downgrade_trap and not (opp_ready and win_pct >= 20.0):
+            advice.take_recommendation = downgrade_trap
+        elif top_their is not None and their_t > 0:
             t_it = top_their.item
             if diff > 0 and your_t > 0 and advice.beli_ok:
-                advice.take_recommendation = (
-                    f"Target: {t_it.name} ({format_value(t_it.value_for_mode(mode))}, D{t_it.demand}/10 {t_it.trend})"
-                    + f" • Net +{format_value(diff)}{cash_tag}"
-                )
+                if your_t >= int(their_t * 0.65) or opp_ready:
+                    advice.take_recommendation = (
+                        f"Target: {t_it.name} ({format_value(t_it.value_for_mode(mode))}, D{t_it.demand}/10 {t_it.trend})"
+                        + f" • Net +{format_value(diff)}{cash_tag}"
+                    )
+                else:
+                    pay_ratio_pct = int(round((your_t / float(max(1, their_t))) * 100.0))
+                    if rt_arch == "UNAWARE_CASUAL" and rt_behavior is not None:
+                        advice.take_recommendation = (
+                            f"Lowball vs {t_it.name} ({format_value(t_it.value_for_mode(mode))}) "
+                            f"• 💡 Opponent looks unaware ({rt_behavior.price_awareness_pct}% calc) — worth testing!"
+                        )
+                    else:
+                        advice.take_recommendation = (
+                            f"Lowball vs {t_it.name} ({format_value(t_it.value_for_mode(mode))}) "
+                            f"• Beli OK ({pay_ratio_pct}% of fair value) — likely declines unless unaware"
+                        )
             elif diff < 0:
                 gap_s = format_value(abs(diff))
                 if self.chat_enabled:
@@ -2374,6 +2616,7 @@ class TradeAdvisor:
                     blocked_slugs=blocked_slugs,
                     receiver_capacity=receiver_capacity,
                     max_allowed_per_slug=max_allowed_per_slug,
+                    exclude_slugs=their_slugs,
                 )
                 advice.take_recommendation = reach_msg or (
                     f"Target: {t_it.name} ({format_value(t_it.value_for_mode(mode))}, D{t_it.demand}/10 {t_it.trend})"
@@ -2382,6 +2625,62 @@ class TradeAdvisor:
             advice.take_recommendation = f"Wait for opponent to match {format_value(your_t)} (+WIN target)"
         else:
             advice.take_recommendation = ""
+
+        # 2-Step Adaptive Negotiation Plan
+        plan_str = ""
+        has_reachable_pat = any(
+            p.beli_ok and (p.target_item is not None or p.resulting_your_total >= int(their_t * 0.62))
+            for p in advice.patterns
+        )
+        if rt_arch == "BAIT_PRESSURE" or opp_sig == "BAIT_REMOVE":
+            plan_str = "Plan: Walk away / re-verify — opponent baiting"
+        elif rt_arch == "FLEXER":
+            plan_str = "Plan: Skip — flex/showcase wastes trade time"
+        elif rt_arch == "CONCEDING" and diff > 0:
+            plan_str = "Plan: HOLD FIRM — opponent conceding, wait 4s for Ready!"
+        elif rt_arch == "CALC_STRICT" and len(advice.patterns) >= 2:
+            base_y = advice.patterns[0].resulting_your_total
+            p_bump = next(
+                (
+                    pp
+                    for pp in advice.patterns[1:]
+                    if pp.beli_ok and pp.resulting_your_total > base_y and pp.profit > 0
+                ),
+                None,
+            )
+            if p_bump is not None:
+                plan_str = (
+                    f"Plan: Hold 5s → if no Ready, bump to {p_bump.compact_items_text()} "
+                    f"(~{int(round(p_bump.accept_prob * 100))}%)"
+                )
+        elif rt_arch == "UNAWARE_CASUAL" and diff > 0:
+            plan_str = "Plan: Test low anchor first — low price awareness"
+        elif intent_code == "BUNDLE_UPGRADE" and not has_reachable_pat and intent_msg:
+            plan_str = f"Plan: {intent_msg}"
+        elif (
+            your_slots > their_slots > 0
+            and diff > 0
+            and top_their is not None
+            and top_your is not None
+            and top_their.unit_value(mode) > top_your.unit_value(mode)
+        ):
+            plan_str = f"Plan: ⬆ Consolidation Bonus ({your_slots}→{their_slots} slot upgrade!)"
+
+        advice.negotiation_plan = plan_str
+        if plan_str:
+            if intent_code == "BUNDLE_UPGRADE" and not has_reachable_pat and intent_msg:
+                if intent_msg not in advice.take_recommendation:
+                    advice.take_recommendation = (
+                        f"{advice.take_recommendation} • {intent_msg}"
+                        if advice.take_recommendation
+                        else intent_msg
+                    )
+            elif plan_str not in advice.take_recommendation:
+                advice.take_recommendation = (
+                    f"{advice.take_recommendation} • {plan_str}"
+                    if advice.take_recommendation
+                    else plan_str
+                )
         return advice
 
     def advise(
@@ -2407,6 +2706,16 @@ class TradeAdvisor:
             server_dumping_slugs=server_dumping_slugs,
             cross_account_tip=cross_account_tip,
         )
+        their_slugs = {d.item.slug for d in their_offer if d.item.slug}
+        rt_beh = (
+            self.behavior_ai.infer_realtime_behavior(
+                max_bag_top4_bfv=self._estimate_bag_top4_bfv(mode, exclude_slugs=their_slugs)
+            )
+            if self.behavior_ai is not None
+            else None
+        )
+        if rt_beh is not None and rt_beh.badge and not adv.opponent_mood:
+            adv.opponent_mood = rt_beh.badge
         return self._attach_tactical_ai(
             adv,
             your_offer,
@@ -2417,6 +2726,7 @@ class TradeAdvisor:
             blocked_slugs=blocked_slugs,
             receiver_capacity=receiver_capacity,
             max_allowed_per_slug=max_allowed_per_slug,
+            rt_behavior=rt_beh,
         )
 
     def _advise_core(
@@ -2467,8 +2777,9 @@ class TradeAdvisor:
         slots_left = max(0, self.max_slots - your_slots)
         inv_count = self.inventory.count_distinct()
 
-        # Detect TRAP / Low-Demand / Underpaid + Server Meta Radar Oversupplied fruits on THEIR side!
+        # Detect TRAP / Low-Demand / Underpaid + Server Meta Radar Oversupplied + Mirror/Downgrade Traps!
         dump_set = server_dumping_slugs or set()
+        their_slugs = {d.item.slug for d in their_offer if d.item.slug}
         trap_warnings: list[str] = []
         seen_traps: set[str] = set()
         for d in their_offer:
@@ -2481,11 +2792,34 @@ class TradeAdvisor:
             elif d.item.slug in dump_set:
                 seen_traps.add(d.item.slug)
                 trap_warnings.append(f"{d.item.name} (📉 High Server Supply)")
+            elif (
+                self.behavior_ai is not None
+                and getattr(self.behavior_ai, "market_learner", None) is not None
+                and self.behavior_ai.market_learner.is_live_oversupplied(
+                    d.item.slug, is_perm=(mode == "perm")
+                )
+            ):
+                seen_traps.add(d.item.slug)
+                trap_warnings.append(f"{d.item.name} (🌐 Live Market Oversupply)")
 
-        # Live Opponent Body-Language tag from BehaviorAI
+        mirror_slugs = sorted({d.item.slug for d in your_offer if d.item.slug} & their_slugs)
+        if mirror_slugs:
+            m_names: list[str] = []
+            for ms in mirror_slugs:
+                it_m = self.catalog.get_by_slug(ms)
+                m_names.append(it_m.name if it_m is not None else ms)
+            trap_warnings.append(f"Mirror: {', '.join(m_names)} on both sides (cancels out!)")
+
+        downgrade_trap_core = self._detect_downgrade_trap(your_offer, their_offer, mode, their_total - your_total)
+        if downgrade_trap_core:
+            trap_warnings.append(downgrade_trap_core)
+
+        # Live Opponent Body-Language tag from BehaviorAI (active in Case 0 & live trades)
         opp_mood = ""
-        if self.behavior_ai is not None and their_total > 0:
-            opp_mood, _ = self.behavior_ai.live_opponent_profile()
+        if self.behavior_ai is not None:
+            opp_mood, _ = self.behavior_ai.live_opponent_profile(
+                max_bag_top4_bfv=self._estimate_bag_top4_bfv(mode, exclude_slugs=their_slugs)
+            )
 
         # Case 0: Nothing on their side yet
         if their_total <= 0:
@@ -2536,6 +2870,7 @@ class TradeAdvisor:
                     trap_warnings=[],
                     blocked_fruits=blocked_names,
                     receiver_capacity=receiver_capacity,
+                    opponent_mood=opp_mood,
                     patterns=openers,
                 )
 
@@ -2559,6 +2894,7 @@ class TradeAdvisor:
                     inventory_count=inv_count,
                     status_headline=headline,
                     trap_warnings=[],
+                    opponent_mood=opp_mood,
                     patterns=ask_upgr,
                 )
 
@@ -2584,6 +2920,7 @@ class TradeAdvisor:
                     )
                 ),
                 trap_warnings=[],
+                opponent_mood=opp_mood,
                 patterns=plans,
             )
 
@@ -2626,6 +2963,7 @@ class TradeAdvisor:
                     blocked_slugs=blocked,
                     receiver_capacity=receiver_capacity,
                     max_allowed_per_slug=slug_caps,
+                    exclude_slugs=their_slugs,
                 )
                 cands = self._find_best_win_candidates(
                     pool=pool,
@@ -2647,6 +2985,9 @@ class TradeAdvisor:
                     their_top_slug=their_top_slug,
                     your_existing_top_unit=your_top_unit,
                     direction="add_yours",
+                    their_offer=their_offer,
+                    their_slots=their_slots,
+                    mode=mode,
                 )
 
             # B) Full-Swap Upgrade Rescue: if you already put items on Left and either
@@ -2661,6 +3002,7 @@ class TradeAdvisor:
                     blocked_slugs=blocked,
                     receiver_capacity=receiver_capacity,
                     max_allowed_per_slug=slug_caps,
+                    exclude_slugs=their_slugs,
                 )
                 swap_cands = self._find_best_win_candidates(
                     pool=full_pool,
@@ -2684,6 +3026,9 @@ class TradeAdvisor:
                     your_existing_top_unit=0,
                     direction="swap_yours",
                     limit_patterns=swap_limit,
+                    their_offer=their_offer,
+                    their_slots=their_slots,
+                    mode=mode,
                 )
                 # STRICT: Only return Beli-valid (Accept-ready) adds & swaps — NEVER suggest locked combos!
                 good_adds = [p for p in patterns if p.beli_ok]
@@ -2711,6 +3056,13 @@ class TradeAdvisor:
                     snipe_headline = snipe_hdr
                 if snipe_pats:
                     patterns = snipe_pats
+                elif patterns:
+                    lowball_pats: list[TradePattern] = []
+                    for p in patterns:
+                        if p.beli_ok:
+                            p.tag = "LOWBALL"
+                            lowball_pats.append(p)
+                    patterns = lowball_pats[:2]
 
             bfv_hdr = (
                 f"BFV +{format_value(diff)}"
@@ -2722,6 +3074,8 @@ class TradeAdvisor:
                 headline = snipe_headline
             elif slots_left <= 0 and b_ok and not any(p.direction == "swap_yours" for p in patterns):
                 headline = f"BIG WIN +{format_value(diff)} BFV! All {self.max_slots} slots full"
+            elif patterns and all(p.tag == "LOWBALL" for p in patterns) and your_total < int(their_total * 0.65):
+                headline = f"❌ Bag < fair value ({format_value(their_total)}) — Lowball only if unaware:"
             elif patterns:
                 if slots_left <= 0:
                     headline = f"FULL — Swap to WIN vs {format_value(their_total)} BFV:"
@@ -2807,6 +3161,7 @@ class TradeAdvisor:
                 ignore_offer=True,
                 blocked_slugs=blocked,
                 receiver_capacity=receiver_capacity,
+                exclude_slugs=their_slugs,
             )
             swap_cands = self._find_best_win_candidates(
                 pool=full_pool,
@@ -2829,6 +3184,9 @@ class TradeAdvisor:
                 your_existing_top_unit=0,
                 direction="swap_yours",
                 limit_patterns=swap_cap,
+                their_offer=their_offer,
+                their_slots=their_slots,
+                mode=mode,
             )
             rescue_patterns.extend([p for p in swap_pats if p.beli_ok][:swap_cap])
 

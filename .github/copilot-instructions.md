@@ -1,13 +1,19 @@
 # BFV Project Instructions
 
-- **Project Context**: Windows desktop application (Python/PySide6) for Blox Fruits Overlay.
+- **Read First**: Read [AGENTS.md](../AGENTS.md), [docs/AGENT_HANDOFF.md](../docs/AGENT_HANDOFF.md), [docs/project-guide.md](../docs/project-guide.md), and [docs/security-architecture.md](../docs/security-architecture.md) (mandatory before any `web/`, Supabase, Edge Function, or auth change).
+- **Project Architecture**:
+  - **Desktop App (Windows, Python 3.10+ / PySide6)**: Entry [main.py](../main.py) (run via `.venv/Scripts/python.exe`; `live_runner.py` auto-restarts the running overlay when `main.py` or `bfv/*.py` is saved). Core modules include capture/vision (`bfv/capture.py`, `bfv/detector.py`, `bfv/ml_model.py`), trade advisor & AI (`bfv/advisor.py`, `bfv/behavior_ai.py`, `bfv/trade_hunter.py`, `bfv/market_feed_learner.py`, `bfv/trade_awareness.py`, `bfv/logic_auditor.py`, `bfv/search_helper.py`), economy/accounts (`bfv/accounts.py`, `bfv/economy.py`, `bfv/account_menu.py`, `bfv/web_sync.py`), and local Ollama helper (`127.0.0.1:11434`, `qwen2.5-coder:7b` JSON ads/chat/Arabic ad parser fallback).
+  - **Web SPA (`web/`)**: React + TypeScript + Vite + Supabase (`#value-list`, `#/stock`, `#/calculator`, `#/trades`, bags, chat, safety, admin), obfuscated via `node scripts/obfuscate.mjs` (`npm run build` in `web/`), deployed to `gh-pages`. GitHub Actions workflow `.github/workflows/sync-bfv.yml` syncs stock and catalog history.
 - **Core Constraints**:
-  - No Git repository; `live_runner.py` restarts the overlay on `main.py` or `bfv/*.py` saves.
-  - Preserve `bfv/models.py` data contracts and separation of capture, logic, and UI.
-  - **Privacy**: Never read, modify, or mention `cache/`, `logs/`, `debug_frames/`, `screenshots/`, `.venv/`, or any credentials/account identifiers.
-- **Workflow**:
-  - Always check `docs/AGENT_HANDOFF.md` (top section) for active P0 bugs and current status.
-  - Use `docs/project-guide.md` for architecture.
-  - Do not run `doctor.py` or modify code without explicit user request.
-  - Keep changes surgical and focused.
-- **Patch 4 Focus**: Implement per-account economy (`bfv/economy.py`, `cache/accounts/economy_<uid>.json`) without manual price invention.
+  - Preserve shared contracts in `bfv/models.py` and separation between capture/vision, trade logic, and UI.
+  - **Safety Boundary**: NEVER automate mouse clicks, mouse moves, or trade `Accept` inside Roblox (`bfv/search_helper.py` uses read-only cursor checks + clipboard/`F1` search typing only).
+  - **Privacy**: NEVER read, summarize, modify, or expose `cache/`, `logs/`, `debug_frames/`, `screenshots/`, `.venv/`, API keys, tokens, cookies, or account identifiers. (Trade-bug exception: `cache/trade_dataset/latest_diagnostics.md` only when debugging a trade/detection bug).
+  - **Checks & Builds**:
+  - Do NOT build `.exe` or push to Git unless the user explicitly asks.
+  - Whenever you modify code (`*.py` or `web/`), verify your edit before finishing using the loop below.
+- **Mandatory Search & Verify-Until-Right Loop**:
+  1. **Search First & Check Imports (Zero Guessing)**: Locate and inspect the exact target files, call sites, and top-of-file imports (lines 1–60) before editing. Never use an unimported symbol, never import GUI (`PySide6`) inside headless/sync modules (`bfv/scraper.py`, `scripts/*.py`), and use the `fetch` MCP tool to check external library/API docs (Supabase, PySide6, Vite, Roblox).
+  2. **Minimal, Focused Edits (No Stubs or Dead Code)**: Work in small focused steps on multi-file tasks. Never invent fields/APIs, leave unused local variables, or write comments describing unimplemented behavior. Respect all privacy/safety boundaries above.
+  3. **Verify & Self-Correct Until Green (Execute Changed Paths)**: Every code fix or new feature MUST include/update a `unittest` test that actually calls the modified functions/branches (so `NameError` or swallowed `try/except` bugs cannot hide behind `py_compile`). After editing Python files, run `.\.venv\Scripts\python.exe -m py_compile <changed_files>` and `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. After editing `web/`, run `npm run build` inside `web/` (`tsc`, `vite build`, `scripts/obfuscate.mjs`). If ANY check fails, diagnose the root cause and fix it (up to 3 attempts, never relaxing assertions).
+  4. **Mandatory Self-Diff Audit & Honest Report**: Before replying "Done", run `git diff` on your modified files and check each item of the user's request against your actual diff (confirming zero dead variables, zero unimplemented comments, and all new tests ran after your final edit). State only directly observed paths, symbols, behavior, and check results.
+- **Handoff**: Record completed work, changed files, and exact checks run at the top of [docs/AGENT_HANDOFF.md](../docs/AGENT_HANDOFF.md).

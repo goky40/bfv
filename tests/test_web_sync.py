@@ -68,6 +68,64 @@ class TestWebSync(unittest.TestCase):
             self.assertFalse(ok_b)
             self.assertIn("Scam confirmed", msg_b)
 
+    def test_publish_listing_submit_offer_and_fetch_hub_listings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            client = WebSyncClient(Path(tmp) / "cache")
+            client.save_token("bfv_sync_valid_demo")
+
+            mock_pub = MagicMock()
+            mock_pub.status_code = 200
+            mock_pub.headers = {"content-type": "application/json"}
+            mock_pub.json.return_value = {"ok": True, "listing_id": 77, "bag_verified": True}
+
+            with patch("bfv.web_sync.httpx.Client") as m_cli:
+                post_fn = m_cli.return_value.__enter__.return_value.post
+                post_fn.return_value = mock_pub
+                ok_p, data_p, msg_p = client.publish_listing(
+                    offering=[{"slug": "kitsune", "qty": 1, "mode": "physical"}],
+                    wanting=[{"slug": "dough", "qty": 1, "mode": "physical"}],
+                    notes="Fast trade",
+                )
+                sent_pub = post_fn.call_args.kwargs["json"]
+            self.assertTrue(ok_p)
+            self.assertEqual(data_p["listing_id"], 77)
+            self.assertIn("#77", msg_p)
+            self.assertEqual(sent_pub["action"], "publish_hub_listing")
+
+            mock_offer = MagicMock()
+            mock_offer.status_code = 200
+            mock_offer.headers = {"content-type": "application/json"}
+            mock_offer.json.return_value = {"ok": True, "offer_id": 19, "dm_room_key": "dm:a:b"}
+
+            with patch("bfv.web_sync.httpx.Client") as m_cli:
+                post_fn = m_cli.return_value.__enter__.return_value.post
+                post_fn.return_value = mock_offer
+                ok_o, data_o, msg_o = client.submit_offer(
+                    77,
+                    offered=[{"slug": "dough", "qty": 1, "mode": "physical"}],
+                    note="Can join now",
+                )
+                sent_off = post_fn.call_args.kwargs["json"]
+            self.assertTrue(ok_o)
+            self.assertEqual(data_o["offer_id"], 19)
+            self.assertIn("#19", msg_o)
+            self.assertEqual(sent_off["action"], "submit_hub_offer")
+
+            mock_list = MagicMock()
+            mock_list.status_code = 200
+            mock_list.headers = {"content-type": "application/json"}
+            mock_list.json.return_value = {
+                "ok": True,
+                "listings": [{"id": 77, "offering_json": [{"slug": "kitsune", "qty": 1}], "wanting_json": []}],
+            }
+
+            with patch("bfv.web_sync.httpx.Client") as m_cli:
+                m_cli.return_value.__enter__.return_value.post.return_value = mock_list
+                ok_l, rows_l, _ = client.fetch_hub_listings(limit=10)
+            self.assertTrue(ok_l)
+            self.assertEqual(len(rows_l), 1)
+            self.assertEqual(rows_l[0]["id"], 77)
+
 
 if __name__ == "__main__":
     unittest.main()

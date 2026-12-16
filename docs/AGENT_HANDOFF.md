@@ -1,5 +1,367 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Web — Full Catalog CPanel Price Editor, Price-Mod Approval Queue & RSPS Rank Badges/Glow — Done, 2026-12-16 19:48 Africa/Cairo (+02:00)
+
+- **الهدف:** بناء جدول تعديل أسعار الموقع بالكامل في CPanel، وتفعيل نظام طلبات تعديل الأسعار للمشرفين (`price_mod` / `mod`) بموافقة وإشعار الأدمن مع إظهار هوية المرسل، وإضافة أيقونات وألوان وتوهج الأسماء بنظام رتب RSPS في الموقع كله.
+- **التعديلات المنفذة:**
+  - **Supabase (Migration `bfv_cpanel_price_requests_and_rsps_ranks` + `hub-api` `version: 6`):**
+    - إضافة أعمدة `rank_badge`, `name_color`, `name_glow`, `rank_title` على `public.profiles` مع قصر تعديلها عبر `private_security.guard_profile_sensitive_columns()` ومنح `SELECT` للأعمدة العامة فقط (`anon`, `authenticated`).
+    - ترقية `bfv_srv_admin_set_role()` لدعم دور `price_mod` بجانب `mod` و`member`، وإضافة `bfv_srv_admin_set_rank()` وتحديث `bfv_srv_admin_list_members()`.
+    - إنشاء جدول `public.price_change_requests` مع RLS ودوال `bfv_srv_submit_price_request()` (تُرسل إشعاراً للأدمن فوراً مع اسم المقترِح)، و`bfv_srv_list_price_requests()`، و`bfv_srv_review_price_request()` (يطبق السعر على `catalog_items` عند الموافقة ويُشعر المشرف).
+    - نشر `supabase/functions/hub-api/index.ts` (`version: 6`) بأكشنات `admin_update_catalog` (دعم التعديل الجماعي)، `admin_set_rank`، `submit_price_change_request`، `admin_list_price_requests`، و`admin_review_price_request`.
+  - **الواجهة الأمامية (`web/`):**
+    - `web/src/lib/ranks.ts`: تعريف 15 رتبة RSPS (`owner`, `co_owner`, `developer`, `web_dev`, `graphic_designer`, `admin`, `mod`, `forum_mod`, `price_mod`, `support`, `donor_1..4`, `chalice`) مع الألوان والتوهج.
+    - `web/src/components/FruitIcon.tsx`: رسم أيقونات RSPS بكسل-آرت SVG (`RspsPixelBadge`) ومكوّن `StyledUserName` (الأيقونة + الاسم الملون المتوهج + اللقب) وترقية `RoleCrown`.
+    - `web/src/components/AdminPriceAndRanksPanel.tsx`: إضافة `FullCatalogPriceEditorPanel` (جدول أسعار كل عناصر الموقع مع بحث وتعديل جماعي + طابور موافقات الأدمن مع تفاصيل المرسل) و`MemberRankEditorControls` (اختيار الرتبة واللون والتوهج واللقب ومعاينة فورية).
+    - `web/src/App.tsx`، `web/src/lib/types.ts`، `web/src/components/TradeListingCard.tsx`، `web/src/pages/TradesPage.tsx`، `web/src/pages/ValueListPage.tsx`: ربط `PUBLIC_PROFILE_COLS` و`StyledUserName` وتبويب الأسعار للمشرفين (`price_mod`/`mod`) ولوحة الأدمن.
+    - `docs/modules.md`: توثيق `ranks.ts` و`AdminPriceAndRanksPanel.tsx` و`StyledUserName`.
+- **الفحوصات المنفذة بعد آخر تعديل:**
+  - `supabase_mcp:get_advisors (security)`: 0 تنبيهات جديدة على الجدول والدوال المضافة.
+  - `npm run build` داخل `web/` (`tsc && vite build && node scripts/obfuscate.mjs`): نجاح (`Obfuscated index-CnVddTj5.js (2879 KB)`, Exit code 0) + التحقق من وجود `Content-Security-Policy` بدون `'unsafe-eval'` في `web/dist/index.html`.
+- **خطوة النشر للمستخدم فقط عند الطلب:** البنية والـ Edge Function حية على Supabase بالفعل، ولم يُشغَّل `git push` / نشر `gh-pages` تلقائياً التزاماً بقواعد المشروع (`AGENTS.md`).
+
+## BFV Desktop + BFV Hub — In-App Trades/Chat Browser, 1-Click Hub Post/Offer & Hardened Agent Diff-Audit Rules — Done, 2026-12-16 06:30 Africa/Cairo (+02:00)
+
+- **الهدف:** تمكين المستخدم من فتح `bloxfruitsvalues.com/trades` و`BFV Hub` والدردشة والرد على العروض من داخل التطبيق مع حفظ جلسته محلياً، وتمكين النشر المباشر وتقديم العروض على `BFV Hub` بضغطة واحدة من شنطته الموثّقة، مع ترقية قواعد Copilot وCline لسد فجوات المراجعة الذاتية.
+- **التعديلات المنفذة:**
+  - **قواعد الوكلاء:**
+    - `.github/copilot-instructions.md` و`.clinerules/02-verify-until-right.md`: إلزام فحص الاستيرادات أعلى الملف، حظر استيراد `PySide6` داخل وحدات headless، إلزام إضافة/تحديث اختبار `unittest` يشغّل المسار المعدّل فعلياً، وإلزام مراجعة `git diff` قبل التسليم لمنع المتغيرات الميتة أو التعليقات غير المنفّذة.
+  - **خادم BFV Hub (`Supabase` + `hub-api`):**
+    - Migration `bfv_srv_publish_listing_and_submit_offer`: إضافة `public.bfv_srv_publish_listing` و`public.bfv_srv_submit_offer` (`SECURITY DEFINER`, `SET search_path TO ''`, قصر `EXECUTE` على `service_role` فقط، إعادة حساب `bag_verified` وفحص الروابط الخطر ومنع الحظر عبر `bfv_srv_check_session`).
+    - `supabase/functions/hub-api/index.ts` (deployed live `version: 5`): إضافة `list_hub_trades` و`publish_hub_listing` و`submit_hub_offer` مع إعادة حساب الأسعار وشرط `40% Beli` على السيرفر من `catalog_items`.
+  - **عميل سطح المكتب:**
+    - `bfv/web_sync.py`: استخراج `_post_hub_api()` وإضافة `publish_listing()` و`submit_offer()` و`fetch_hub_listings()`.
+    - `bfv/trades_browser.py`: إضافة `TradesBrowserWindow` (`QtWebEngine` بملف تعريف دائم تحت `cache/web_profiles/trades_browser` + دعم نوافذ OAuth المنبثقة وزر `📋 Copy Best Offer` دون قراءة أو لمس أي كوكيز برمجياً).
+    - `bfv/account_menu.py`: إضافة أزرار `🏠 Scan BFV Hub` و`📤 Post to BFV Hub` (`_open_post_hub_dialog`) و`💬 Trade Browser (/trades & Chat)` وزر `⚡` لتقديم عرض مباشر على عروض Hub المتطابقة مع الشنطة، وتوجيه زر `🌐 Open` إلى المتصفح المدمج.
+    - `docs/modules.md`: توثيق `trades_browser.py` في جدول حزمة `bfv/`.
+  - **الاختبارات:**
+    - `tests/test_web_sync.py`: إضافة `test_publish_listing_submit_offer_and_fetch_hub_listings`.
+    - `tests/test_trade_hunter.py`: إضافة `test_hub_listings_integration_and_in_app_trade_browser_routing`.
+- **الفحوصات المنفذة بعد آخر تعديل:**
+  - `supabase_mcp:get_advisors (security)`: لا توجد أي تنبيهات جديدة على الدوال المضافة (محصورة على `service_role`).
+  - اختبار حيّ على دالة `hub-api` المنشورة (`list_hub_trades`): `STATUS: 200`, `KEYS: ['ok', 'listings']`.
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/web_sync.py bfv/trades_browser.py bfv/account_menu.py tests/test_web_sync.py tests/test_trade_hunter.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: **`Ran 104 tests in 12.905s — OK`**.
+
+## BFV Desktop — Local-First Icon Fix (Reject `256x64` Site Banner), 1-Time Cache Backfill & Clear `Need ...` Status — Done, 2026-12-16 06:10 Africa/Cairo (+02:00)
+
+- **السبب الجذري (بعد فحص تعديل Copilot الناقص):**
+  - استخراج أيقونات السكنات/العناصر من الـ Sitemap في `_parse_single_item_page` كان يلتقط بانر شعار الموقع (`a1/a1653fee76848028980835519727c777.webp`, `256x64`) لعناصر مثل `Celestial Pain`؛ والمحاولة السابقة من Copilot استخدمت `QPixmap` (غير مستورد) داخل `bfv/scraper.py` وتركت مساراً مكرراً `/media//media/...` وتجاهلت `slot.icon_url` بمتغير ميت في `bfv/account_menu.py`.
+  - زر `🌐 كل السوق (All)` عند تفعيله كان يظهر `[NORM] MISSING_ITEMS` بشكل غير مقروء مع خلط ملصق `×2` باسم الفاكهة التالية في نفس السطر الضيق.
+- **التعديلات المنفذة:**
+  - `bfv/scraper.py`:
+    - إضافة `_KNOWN_SITE_BANNER_IMAGE` و`_is_banner_dimensions(w, h)` (بنفس `PIL.Image` دون `QPixmap`).
+    - تحديث `_parse_single_item_page()` لتفضيل `"imageKey"` في `rsc` وJSON-LD و`data-testid="item-image"` (مع تجاهل البانر المعروف وإصلاح شريط `/media/`).
+    - تحديث `ensure_icon()` لاكتشاف الأيقونات البانر (`w >= 2*h`) على القرص وإعادة تنزيل الأيقونة الصحيحة مرة واحدة فقط وحفظها، مع رفض حفظ أي بانر مستقبلاً.
+  - `bfv/account_menu.py`:
+    - تحديث `_load_slot_pixmap()` ليبحث **محلياً أولاً** بالـ `slug` وتطبيع الاسم (`normalize_name`) في `cache/icons/` بدون أي طلبات شبكة عند توفر الأيقونة، مع رفض أي ملف بانر فاسد.
+    - إضافة `_fetch_and_cache_icon_bg()` وإشارة `_icon_cached` لملء الكاش المحلي (`cache/icons/{slug}.png`) **مرة واحدة فقط في الخلفية** عند نقص أيقونة أو تلفها عبر `slot.icon_url` / `item.image_url`.
+    - تحديث `_build_trade_side_widget()` بصفين نظيفين (`setRowHeight=48`): صف علوي للشرائح (`icon + ×qty/P` ملتصق بكل أيقونة أو شارة أحرف أولى مؤقتة) وصف سفلي كامل العرض لاسم العرض والقيمة.
+    - استبدال نص `MISSING_ITEMS` الظاهر للمستخدم بـ `Need <items>` مع تلميح يوضح العودة إلى `✅ WIN Only` لإخفاء الصفقات غير المتوفرة في الشنطة.
+  - `tests/test_trade_hunter.py`: إضافة `test_scraper_single_item_prefers_image_key_over_banner_and_ui_rejects_banner` وإضافة `-> None` على `test_market_key_and_parse_market_key_roundtrip_and_normalization`.
+- **الفحوصات المنفذة بعد آخر تعديل:**
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/scraper.py bfv/account_menu.py tests/test_trade_hunter.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: **`Ran 102 tests in 12.590s — OK`**.
+- **تنبيه عملي:** عند تشغيل البرنامج، اضغط `F9` (Refresh Prices) مرة واحدة لإعادة تحميل الأيقونات التي كانت محفوظة كبانر سابقاً (مثل `Celestial Pain`) إلى `cache/icons/`، أو ستتصحح تلقائياً لمرة واحدة عند ظهورها في `Live Trace`.
+
+## Completed Full Map in `docs/modules.md` (`web/`, `market_feed_learner.py`, `nl_commands.py`, `sync-bfv.yml`) — Done, 2026-12-16 05:45 Africa/Cairo (+02:00)
+
+- **الهدف:** استكمال خريطة الوحدات والملفات في `docs/modules.md` لتغطية جميع ملفات `bfv/` الفعلية ومكدس الويب والمزامنة بالكامل.
+- **التعديلات المنفذة:**
+  - `docs/modules.md`:
+    - إضافة `market_feed_learner.py` و`nl_commands.py` في جدول حزمة `bfv/`.
+    - إضافة قسم `موقع الويب والمزامنة (web/ + Supabase + GitHub Actions)` شاملاً `web/src/{pages,hooks,lib,components}/` و`supabase/functions/hub-api/index.ts` و`scripts/sync_market_to_supabase.py` و`.github/workflows/sync-bfv.yml` مع التذكير بقراءة `docs/security-architecture.md` أولاً.
+    - تحديث قسم `أين تبدأ حسب نوع التغيير؟` بروابط `trade_hunter.py` و`market_feed_learner.py` و`nl_commands.py` و`web/` والمزامنة.
+- **الفحوصات:** توثيق فقط (مراجعة بنية الملفات الموجودة فعلياً في `bfv/`, `web/src/`, `scripts/`, `supabase/`, `.github/workflows/`؛ لم تُعدّل أي ملفات برمجية أو تُشغّل اختبارات لعدم المساس بالكود).
+
+## Added Mandatory Search & Verify-Until-Right Loop for Copilot & Cline — Done, 2026-12-16 05:40 Africa/Cairo (+02:00)
+
+- **الهدف:** إلزام وكلاء VS Code (`Copilot` و`Cline`) بالبحث في الكود والمستندات قبل التعديل، والتحقق الذاتي وإعادة الإصلاح حتى تنجح جميع الاختبارات دون تخمين أو تساهل.
+- **التعديلات المنفذة:**
+  - `.github/copilot-instructions.md`: إضافة قسم `Mandatory Search & Verify-Until-Right Loop` (البحث أولاً + استخدام `fetch` MCP للمستندات + تشغيل `py_compile` و`unittest` أو `npm run build` وإصلاح أي فشل حتى 3 محاولات دون إضعاف أي اختبار).
+  - `.clinerules/02-verify-until-right.md`: إضافة نفس بروتوكول التحقق الذاتي لـ Cline ومواءمة `.clinerules/01-project-context.md` معه دون تعارض.
+- **ملاحظة:** تعديلات قواعد/توثيق فقط (لم تُعدّل ملفات الكود البرمجي).
+
+## Enabled Official `fetch` MCP Server (`mcp-server-fetch`) for VS Code Copilot & Cline — Done, 2026-12-16 05:36 Africa/Cairo (+02:00)
+
+- **ما تم تنفيذه:**
+  - تثبيت الحزمة الرسمية `mcp-server-fetch` (`2026.12.11`) في بيئة Python 3.12 العامة (`--user`) دون المساس بـ `.venv`.
+  - إضافة خادم `fetch` في `C:\Users\Joker\.copilot\mcp-config.json` (مع الإبقاء على `rea`) وكذلك في `C:\Users\Joker\.cline\data\settings\cline_mcp_settings.json`.
+  - **التحقق المنفّذ:** اختبار مصافحة stdio JSON-RPC (`initialize` + `tools/list`) مع `mcp_server_fetch` ← أعاد `INIT_OK: {'name': 'mcp-fetch', 'version': '2026.12.11'}` والأداة `['fetch']`.
+
+## Synced `.github/copilot-instructions.md` & `.clinerules/01-project-context.md` + Research Audit — Done, 2026-12-16 05:29 Africa/Cairo (+02:00)
+
+- **السبب:** كان ملف `.github/copilot-instructions.md` قديماً ويذكر `"No Git repository"` و`"Patch 4 Focus"`، مما ظهر في لقطة شاشة VS Code Copilot عند بدء المحادثة.
+- **التعديلات المنفذة:**
+  - تحديث `.github/copilot-instructions.md` و`.clinerules/01-project-context.md` لتعكس البنية الحالية بدقة: Desktop (`main.py`, `bfv/*.py`, Ollama `qwen2.5-coder:7b`) + `web/` (React/TS/Vite/Supabase + `obfuscate.mjs` + `gh-pages` + `.github/workflows/sync-bfv.yml`) + حدود الأمان (`bfv/search_helper.py` بدون نقرات Roblox تلقائية) + قيود الخصوصية والاختبارات.
+- **فحص أدوات البحث المحلية:**
+  - `gemini` CLI `0.68.0` مثبّت على PATH لكن بدون ملف `oauth_creds.json` (يتطلب تسجيل دخول تفاعلي)، وتطبيق `Alt+Space` Gemini لا يوفر API/MCP لوكلاء VS Code. البدائل الفورية المتاحة بالفعل هي محركات البحث في FreeLLMAPI (`Firecrawl`, `Parallel`, `Keenable`) أو إضافة Web Fetch/Search MCP أو تسجيل الدخول في `gemini` CLI مرة واحدة.
+- **ملاحظة:** لم يتم تعديل `main.py` أو `bfv/*.py` (لم تُشغّل اختبارات لعدم المساس بالكود البرمجي).
+
+## Local Coding Fallback (`FreeLLMAPI` + `qwen2.5-coder:7b` + `VS Code`) — Done, 2026-12-16 05:00 Africa/Cairo (+02:00)
+
+- **الهدف:** تجهيز مسار احتياطي محلي/مجاني جاهز عند نفاد كوته Antigravity بدون المساس بأي مفاتيح أو أسرار.
+- **ما تم تنفيذه محلياً:**
+  - استبدال `gemma4:e4b` على Ollama بـ `qwen2.5-coder:7b` (`4.7 GB` متوافق مع GTX 1070 8 GB VRAM).
+  - إعادة ترتيب `FreeLLMAPI` (`freeapi.db` بعد أخذ نسخة احتياطية `freeapi.db.bak_pre_order_*` والتحقق من `PRAGMA integrity_check: ok`): وضع `qwen2.5-coder:7b` في أولوية `135` (مباشرةً بعد Google وOpenRouter وقبل مئات نماذج `aihorde`) مع إنشاء بروفايل مستقل `Local Coder` (أولوية `1`).
+  - تشغيل `FreeLLMAPI.exe` (`http://127.0.0.1:31415/health` أعاد `200`).
+  - إضافة `qwen2.5-coder:7b` بجانب `auto` في `oaicopilot.models` داخل إعدادات VS Code (`tool_calling=true`, `vision=false`) والتحقق من وجود `.clineignore` (يحجب `cache/`, `logs/`, `*.db`, `.env`).
+- **خطوة يدوية متبقية للمستخدم فقط (بسبب حظر استخراج/نقل المفاتيح في `AGENTS.md`):**
+  - في نافذة `FreeLLMAPI Desktop` المفتوحة (`Keys -> Agents -> Cline`) الضغط على `Connect` أو إدخال `Unified API key` محلياً في إعدادات إضافة `Cline` داخل VS Code (حيث إن محادثة Antigravity المدمجة نفسها لا تستخدم `127.0.0.1:31415`).
+
+## BFV Desktop — Specialized Local Ollama (`qwen2.5-coder:7b`) for Trade Ads, Chat Replies & Arabic/Franco Ad Parser — Done, 2026-12-16 04:37 Africa/Cairo (+02:00)
+
+- **السبب والتحول المعماري:**
+  - تم استبدال `gemma4:e4b` محلياً بـ `qwen2.5-coder:7b` (`4.7 GB`) ليناسب `GTX 1070 8 GB VRAM`.
+  - كان الدور السابق لـ Ollama يعيد صياغة خطة `Built-In` ويهلوس بعكس تحذيرات `No-Space`/`Never lowball`؛ وعند تجربة الحوار الحر بالعربي كان يترجم أسماء الفواكه حرفياً (مثل `Dough` -> دقيق).
+  - الحل: استخدام وضع **`format: "json"`** في Ollama للتركيز فقط على نقاط قوته (توليد إعلانات Discord/BFV Hub، ردود شات Roblox، وتحويل إعلانات العربي/الفرانكو الفوضوية إلى JSON مفلتر بـ `PriceCatalog`)، مع توليد النصيحة العربية الحتمية (`_build_arabic_tactical_tip()`) من القياسات الدقيقة لمنع أي هلوسة.
+- **التعديلات المنفذة:**
+  - `bfv/trade_hunter.py`:
+    - إضافة `_ollama_first_model()` (يعطي أولوية لـ `coder`) و`_build_arabic_tactical_tip()`.
+    - ترقية `build_sanitized_coach_prompt()` و`ask_local_ai_coach_ollama()` لوضع `format: "json"` (`discord_ads`, `chat_replies`, `focus_note`) مع قواعد صارمة تمنع عكس قواعد `No-Space` و`Lowball` ومنع تسريب أي نسب داخل الإعلانات أو أي `PII`.
+    - فصل `_parse_pasted_trade_ads_regex()` وإضافة `parse_pasted_trade_ads_with_ollama()` لتحويل إعلانات العربي/الفرانكو في صندوق اللصق عبر JSON وربطها بالـ `PriceCatalog`.
+  - `bfv/account_menu.py`: تحديث نص زر المدرب (`🧠 Generate AI Coach & Chat Ads`) وربط `_on_match_pasted_ads()` بإشارة `_hunter_paste_done` و`_on_hunter_paste_finished()` لتشغيل محلل Ollama غير المتزامن كخيار احتياطي عندما لا يطابق Regex.
+  - `tests/test_trade_hunter.py`: تحديث `test_sanitized_coach_prompt_has_no_account_ids_or_paths` وإضافة `test_ollama_messy_ad_parser_arabic_franco_fallback_and_offline_safety`.
+- **الفحوصات المنفذة بعد آخر تعديل:**
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/trade_hunter.py bfv/account_menu.py tests/test_trade_hunter.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: **`Ran 100 tests in 12.024s — OK`**.
+  - اختبار حي مباشر مع `qwen2.5-coder:7b`:
+    - `ask_local_ai_coach_ollama`: `COACH_OK: True` مع إعلانات Discord وردود Roblox ونصيحة عربية دقيقة بدون هلوسة.
+    - `parse_pasted_trade_ads_with_ollama("معايا دوج وتريكس عايز جاز")`: أعاد `ollama:qwen2.5-coder:7b [('dough + t-rex', '->', 'gas')]`.
+
+## BFV Desktop — Replace Dead `Export Project Roadmap` Tray Item with Live Daily Shortcuts — Done, 2026-12-16 03:21 Africa/Cairo (+02:00)
+
+- **السبب:** وجود عنصر اختباري قديم فارغ باسم `Export Project Roadmap` في قائمة System Tray (`main.py`) يربك المستخدم دون فائدة (كان يطبع رسالة سجل فقط ولا يصدر أي كود أو ملفات).
+- **التعديلات المنفذة:**
+  - `main.py`: حذف `_export_roadmap` وعنصر `Export Project Roadmap` بالكامل، وبناء `_build_tray_menu()` و`_open_ai_hunter_from_tray()` مع تحديث حيّ عند فتح القائمة (`aboutToShow`):
+    - حالة الشنطة الحالية (`🎒 Bag: X types / Y fruits` بدون أي أسماء حسابات أو بيانات خاصة).
+    - `🎛️ Open Control Menu (Alt+A)` و`🏹 Open AI Trade Hunter (Live /trades)`.
+    - تبديل `👁️ Overlay` (`F8`) و`💎 Price Mode: Physical/Perm` (`F10`) و`🖥️ Capture: Roblox Window/Full Screen` (`F7`).
+    - `🔄 Refresh Prices (F9)` و`🎒 Fresh Scan Bag (F5)` و`🌐 Sync Bag to Web Hub` و`✖ Quit (F12)`.
+  - `tests/test_runtime_warning_fixes.py`: إضافة اختبار `test_tray_menu_has_no_export_roadmap_and_includes_useful_shortcuts`.
+- **الفحوصات المنفذة:**
+  - `.\.venv\Scripts\python.exe -m py_compile main.py tests/test_runtime_warning_fixes.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: **`Ran 99 tests in 16.666s — OK`**.
+
+## BFV Desktop — Smart AI Picker Optimizer (`TOP_OF_BAG`, `SAME_TILE`, `SHARED_QUERY` & `PickerSearchAI`) — Done, 2026-12-16 03:14 Africa/Cairo (+02:00)
+
+- **طلب المستخدم والتحليل:**
+  1. سأل المستخدم هل تم تطوير نظام البحث عند وضع الفواكه من الاقتراح (`Ctrl+V`)، وهل البرنامج يقوم بعمل `Scroll` تلقائي، وهل توجد خوارزمية ذكية أسرع وأذكى من تكرار `Ctrl+V`.
+  2. **حد الأمان المعتمد في المشروع (`docs/project-guide.md`):** البرنامج لا يحرّك الماوس ولا ينقر ولا يعمل `Scroll` تلقائياً داخل Roblox، وكشف `picker_scrolling` في `bfv/detector.py` هو كشف بصري سلبي لإيقاف تحذيرات `STUCK / No Space` الكاذبة أثناء تمرير المستخدم.
+- **الخوارزميات المضافة في `bfv/search_helper.py` + `bfv/overlay.py` + `main.py`:**
+  - `estimate_bag_grid_ranks()`: يحسب الترتيب المتوقع لكل فاكهة في شنطتك داخل قائمة `+ Search` (Limiteds/Skins/Gamepasses أولاً ثم تنازلياً حسب `Beli` ثم `BFV Value`) لتحديد الفواكه الظاهرة في أول صفوف الصفحة الأولى (`rank <= 6`).
+  - `optimize_fill_steps()` + `_find_shared_queries()`:
+    - يضع فواكه **قمة الشنطة (`TOP_OF_BAG`)** أولاً قبل لمس خانة البحث لتضغطها مباشرةً **بدون `Ctrl+V` وبدون `Scroll`**.
+    - يدمج النسخ المتكررة (`SAME_TILE`) لتنقر نفس البطاقة مجدداً دون إعادة نسخ/مسح.
+    - يكتشف الاستعلامات المشتركة الآمنة (`SHARED_QUERY` مثل `light` لـ `Lightning + Light` أو `dragon` لـ `West + East Dragon`) لعرض فاكهتين ببحث واحد فقط.
+    - يحسب `searches_needed`، `naive_searches`، و`searches_saved` في `FillQueueSnapshot`.
+  - `PickerSearchAI` (`cache/picker_search_ai.json`): يتعلّم تلقائياً من زمن وضع كل فاكهة وحدوث `picker_scrolling` أثناء البحث، ويرقّي الاستعلام المختصر تلقائياً إلى الاسم الكامل عند رصد احتكاك/سكرول.
+  - `bfv/overlay.py` و`main.py`: ربط `PickerSearchAI` بـ `TradeFillQueue`، وتحديث شريط المتابعة وجانب `+ Search` بعناوين واضحة (`⚡ AI PICKER — NO Ctrl+V` / `👆 TOP #N` / `👆 Click again` / `⚡ Shared` أو `[F1]` الذي يمسح ويكتب بالنيابة عن `Ctrl+V` حتى لو الكيبورد عربي).
+- **التعديلات والتحقق:**
+  - الملفات المعدّلة: `bfv/search_helper.py`، `bfv/overlay.py`، `main.py`، `tests/test_live_trade_ai_and_picker.py`.
+  - `.\.venv\Scripts\python.exe -m py_compile main.py bfv/search_helper.py bfv/overlay.py tests/test_live_trade_ai_and_picker.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: **`Ran 98 tests in 15.231s — OK`** (شاملة اختباري `test_smart_picker_grid_rank_top_of_bag_and_duplicate_skip` و`test_smart_picker_shared_query_and_self_learning_scroll_ai`).
+
+## BFV Desktop — Clear `WIN Only` / `WIN or Fair` Filter Buttons, Bag Selector & Readable Icon Columns — Done, 2026-12-16 02:31 Africa/Cairo (+02:00)
+
+- **السبب الجذري (من فحص لقطة المستخدم `media_1797380498278_c8d6ee4b.jpg` والبيئة المحلية):**
+  1. الشنطة النشطة وقت اللقطة كانت لمتصفح/نافذة حساب فرعي يحتوي `6 types / 19 fruits` فقط بينما توجد شنطة محفوظة أخرى تحتوي `35 types / 374 fruits`؛ ولم يكن هناك محدّد واضح لاختيار أي شنطة تُطابق بها الصفقات (`Active Window` مقابل حساب محفوظ معيّن مقابل `All Saved Bags Combined`).
+  2. أزرار التصفية الصغيرة (`chk_lst_can_do` و`chk_lst_win`) لم تفصل بصرياً بين وضع **"أنفذه بمكسب فقط (WIN)"** ووضع **"أنفذه بمكسب أو مساوي (WIN/Fair ±5%)"**، ولم تكن `match_listings_to_bag()` / `_solve_bag_offer_for_target()` تدعم صفقات `Fair` عند تفعيل ذلك.
+  3. أعمدة `They Offer` و`They Want` كانت تنضغط إلى ~45px (`hey Off` / `hey Wa`) لأن نصوص الأرباح و`Beli / Trend` كانت تستخدم `ResizeToContents` بعرض مفرط.
+- **التعديلات المنفذة:**
+  - `bfv/trade_hunter.py`:
+    - إضافة `allow_fair: bool = False` إلى `_solve_bag_offer_for_target()` (يسمح بـ `hi_v = int(target_bfv * 1.04)` بدل `0.96`) و`match_listings_to_bag()` (يقبل الصفقات المتكافئة ضمن `max(1_500_000, int(they_offer_bfv * 0.05))` عندما `allow_fair=True` مع إبقاء الصفقات الرابحة في أعلى الترتيب).
+  - `bfv/account_menu.py`:
+    - إضافة شريط أزرار وضع حصري (`QButtonGroup`, `_lst_mode_group`) يضم 3 أزرار واضحة: `✅ أنفذه: مكسب فقط (WIN)` (الافتراضي)، `⚖️ أنفذه: مكسب أو مساوي (WIN/Fair)`، و`🌐 كل السوق (All)` مع ربطها وتزامنها مع `chk_lst_can_do` و`chk_lst_win`.
+    - إضافة قائمة `🎒 Bag` (`combo_hunter_bag`) وعناصر `_list_hunter_bag_accounts()` / `_refresh_hunter_bag_combo()` / `_get_hunter_selected_stock()` لقراءة الحساب النشط أو أي شنطة محفوظة (`launcher_settings.json`, `profiles.json`, `inv_*.json`) أو دمج كل الشنط معاً (`All Saved Bags Combined`) وتطبيق ذلك على جدولي `Win Deals to Hunt` و`Live Listings & Ad Scanner`.
+    - ضبط عروض أعمدة `tbl_listings` (`Status = 128px Interactive`, `They Offer` و`They Want` بوضع `Stretch` مع `minimumSectionSize(85)`, اختصار نص الربح والـ `Trend` مع `ToolTip` كامل، و`Action = 110px Fixed`).
+    - الحفاظ على صيغ `Bag verified`, `CAN_DO_NOW`, و`AUTO BAG ✓` و`FAIR ✓` / `AUTO BAG FAIR` في عمود الحالة.
+  - `tests/test_trade_hunter.py`: إضافة `test_win_or_fair_mode_includes_fair_trades_and_hides_missing` و`test_account_menu_win_fair_all_buttons_and_bag_selector`.
+- **الفحوصات المنفذة بعد آخر تعديل:**
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/trade_hunter.py bfv/account_menu.py tests/test_trade_hunter.py`: نجاح (0 أخطاء).
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 96 tests in 3.798s — OK`.
+  - فحص أبعاد جدول `tbl_listings` على Qt offscreen بنافذة `960x820`: `COLS_LIVE [128, 193, 193, 94, 172, 110]` (`TBL_W 892`) — عمودا الأيقونات أصبحا `193px` لكل منهما.
+- **ملاحظات والخطوة التالية:** لم يتم تعديل `bfv/models.py`، ولم تُعدّل الحزم المنشورة (`git push` / بناء `.exe` جديد إلا عند طلب المستخدم).
+
+## BFV Desktop — Automatic Bag Counter-Offers (`AUTO_OFFER`), Collapsible Paste & Instant Coach / Ollama Fix — Done, 2026-12-16 01:28 Africa/Cairo (+02:00)
+
+- **السبب الجذري والمشاكل المعالجة (من لقطتي المستخدم):**
+  1. مربع اللصق اليدوي `Quick Paste Ads` كان ظاهراً بشكل دائم ويوحي بالعمل اليدوي رغم أن `Live Trace` يطابق تلقائياً، كما كان `match_listings_to_bag()` يتجاهل عروض `Looking for Offers / Upgrade / Adds` (نحو 32% من إعلانات `/trades`) بدل اقتراح عرض مضاد رابح من شنطة المستخدم تلقائياً.
+  2. دالة `ask_local_ai_coach_ollama()` كانت تنتهي بـ `ReadTimeout` لأن مهلة `12.0s` مع نموذج `gemma4:e4b` (مع التفكير الافتراضي) غير كافية وقت التحميل الأولي، كما لم يكن هناك خطة مدمجة فورية دون انتظار Ollama.
+- **التعديلات المنفذة:**
+  - `bfv/trade_hunter.py`:
+    - إضافة `suggested_offer_slots` إلى `TradeListingMatch`، وبناء `_solve_bag_offer_for_target()` لحل عروض `Offers`/`Upgrade`/`Adds` المفتوحة تلقائياً من الشنطة النشطة (`status = "AUTO_OFFER"`, ربح مضمون + التزام `40%/100% Beli` + منع الفواكه المرآتية).
+    - إضافة `generate_built_in_coach_plan()` لخطة تداول ذكية فورية 0ms من بيانات الشنطة والسوق الحيّ، وتحديث `ask_local_ai_coach_ollama()` بمهلة `45.0s` وخيارات `"think": False, "options": {"num_predict": 240, "temperature": 0.4}` مع بقاء الخطة المدمجة كـ fallback عند أي تعطل.
+  - `bfv/account_menu.py`:
+    - إخفاء `self.paste_card` افتراضياً خلف زر تبديل اختياري `📋 Paste Ad`، وتفعيل الجلب التلقائي مرة واحدة عند فتح تبويب `🏹 AI Hunter` (`_on_main_tab_changed`)، وتمرير `catalog=cat` لعرض صفقات `AUTO BAG ✓` بأيقونات فواكه شنطتك الحقيقية وزر `🌐 Open`.
+    - إضافة أيقونة الفاكهة المستهدفة في عمود `Target` بجدول `Win Deals to Hunt`، وإظهار الخطة المدمجة فوراً عند ضغط `🧠 Generate AI Coach Plan` مع تعزيزها لاحقاً برد Ollama إن وُجد.
+  - `tests/test_trade_hunter.py`: إضافة 3 اختبارات (`test_open_offers_wildcard_auto_solves_from_bag`, `test_built_in_coach_plan_and_ollama_fallback_without_timeout`, `test_account_menu_auto_paste_hidden_and_auto_offer_widget`).
+- **الفحوصات المنفذة:**
+  - `py_compile`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 94 tests in 3.554s — OK`.
+  - اختبار حيّ مع الشنطة الفعلية و`/trades`: استخرج `3` صفقات `AUTO_OFFER` رابحة من أصل `20` إعلاناً (`Green Lightning +50M`, `Hellfire Gas + Gas +40M`, `Venom +20M`).
+  - اختبار Ollama الحيّ (`gemma4:e4b`): `OLLAMA_OK: True`, استجابة كاملة بطول `1374` حرفاً بدون `ReadTimeout`.
+
+## BFV Desktop — Bag-Verified Live Deals (Icons, Direct Links, No `MISSING`) & Crowd Behavior AI — Done, 2026-12-16 01:21 Africa/Cairo (+02:00)
+
+- **السبب الجذري والمشاكل المعالجة (من لقطة المستخدم):**
+  1. وجود بادئات شارات مثل `R Regular Kitsune` و`Pumped Dough` بدون قراءة سمة `data-item="..."` تسبب في عدم مطابقة بعض الفواكه الحقيقية وظهورها كعناصر غير مسعرة (`Open / Offers` مع `NEAR (-1x R Regular Kitsune)`).
+  2. افتراضية إلغاء `Only What I Own` أظهرت صفقات `MISSING_ITEMS` و`NEAR` بدل الاقتصار على صفقات الفوز المتوفرة فعلاً في شنطة المستخدم، مع استبدال الكاش كل 22 ثانية بدل تجميع الصفقات المتتبعة.
+  3. غياب أيقونات الفواكه (`QPixmap`) وغياب زر فتح رابط الصفقة المباشر (`https://bloxfruitsvalues.com/trades/<id>`) في جدول العروض الحية.
+  4. حاجة الذكاء الاصطناعي إلى تدريب سلوكي فعلي على تدفق `/trades` (تحليل الترقية/التجزئة/العروض المفتوحة/متوسط زيادة البائعين في Normal مقابل Perm).
+- **التعديلات المنفذة:**
+  - `bfv/trade_hunter.py`:
+    - تحديث `_parse_slot_tile()` لقراءة `data-item="..."` أولاً، واستخراج `<img src="...">` إلى `TradeSlotItem.icon_url`, وتنظيف شارات `R Regular`, `P Permanent`, و`Pumped`, مع ضمان بقاء `R Regular` في وضع `physical` (`is_perm=False`).
+    - تشديد `match_listings_to_bag()` لاستبعاد العروض غير المسعرة (`they_want_bfv <= 0` / بدون `want_slots`) عندما يكون `win_only=True`.
+    - إضافة `_format_live_market_summary()` لتضمين ملخص السلوك الجماعي في `SelfLearningReport`.
+  - `bfv/market_feed_learner.py` و`bfv/behavior_ai.py`:
+    - إضافة `crowd_insights` ودالة `analyze_crowd_behavior()` في `LiveMarketFeedLearner` لتحليل سجل `live_trades_trace.jsonl` بالكامل وحساب نسب `Upgrades%`, `Downgrades%`, `Open Offers%`, ومتوسط طلب البائعين المنفصل بين `Normal` و`Perm`.
+    - حفظ `market_behavior_summary` وتحديث `train_from_live_market()` في `TradeBehaviorAI`.
+  - `bfv/account_menu.py`:
+    - تفعيل فلاتر `Only What I Own (Can Do Now)` و`WIN Only` و`Beli 40% OK` افتراضياً لإخفاء `MISSING_ITEMS` و`NEAR` وعرض الصفقات الموثقة المتوفرة في الشنطة فقط، مع تجميع الصفقات الفريدة في `_traced_listings_map` (حتى 150 صفقة بالجلسة).
+    - إضافة `_load_slot_pixmap()` و`_build_trade_side_widget()` لعرض أيقونات الفواكه الحقيقية (`24×24`) وشارة `P` للدائم و`×qty` في عمودي `They Offer` و`They Want`.
+    - إضافة زري `🌐 Open` (يفتح رابط الصفقة الفعلي بالمتصفح) و`🔗` (ينسخ الرابط والرسالة) في عمود `Action`، وشريط `lbl_crowd_behavior` الحيّ، وعرض عدد فواكه الشنطة المتحققة.
+  - `tests/test_trade_hunter.py`: تحديث اختبار `Live Trace` وإضافة 3 اختبارات جديدة (`test_parse_live_html_data_item_r_regular_and_pumped_badges`, `test_crowd_behavior_analyzer_learns_upgrades_markups_and_perm_spread`, `test_account_menu_can_do_only_hides_missing_renders_icons_and_has_trade_link`).
+- **الفحوصات المنفذة:**
+  - `py_compile` على الملفات المعدّلة: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 91 tests in 2.836s — OK`.
+  - تدريب فعلي على سجل `/trades` الحي: `652` صفقة متتبعة، `UNPARSED_BADGE_HITS: []`, `Upgrades 26% • Downgrades 18% • Open Offers 32% • Seller Ask: Normal +10.7% (274 samples) | Perm +11.2% (50 samples)`.
+
+## BFV Desktop — Fix Missing `import threading` in `account_menu.py` — Done, 2026-12-15 23:00 Africa/Cairo (+02:00)
+
+- **السبب الجذري الحقيقي:** عند اختبار الضغط الفعلي على `Live Trace` داخل واجهة Qt، اتضح أن ملف `bfv/account_menu.py` لم يكن يحتوي على `import threading` في أعلى الملف (كان يوجد فقط استيراد محلي `_threading` داخل دالة أخرى)، فكان يحدث `NameError: name 'threading' is not defined` بصمت داخل `_on_hunt_live_trades()` و`_on_live_trace_tick()` و`_on_ask_local_coach()` مما يمنع تشغيل خيط الجلب نهائياً!
+- **التعديلات المنفذة:**
+  - `bfv/account_menu.py`: إضافة `import threading` في استيرادات أعلى الملف.
+  - `tests/test_trade_hunter.py`: إضافة اختبار Qt headless `test_account_menu_live_trace_populates_listings_table_without_nameerror` للتحقق من مسار النقر الكامل وتعبئة `tbl_listings` بدون أي أخطاء.
+- **الفحوصات المنفذة:**
+  - `py_compile` على `bfv/account_menu.py` و`tests/test_trade_hunter.py`: نجاح.
+  - اختبار Qt حيّ حقيقي (`QT_QPA_PLATFORM=offscreen` + تفعيل `btn_live_trace`): سحب فعلياً `20` صفقة وعرضها في الجدول فوراً (`QT_LIVE_ROWS: 20`, `QT_LIVE_STATUS: Loaded 20 live trade(s) (+20 new • 40 traced)`).
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 88 tests in 0.912s — OK`.
+
+## BFV Desktop — Fix Live Trace Table Visibility & Filter UX (`account_menu.py`) — Done, 2026-12-15 22:57 Africa/Cairo (+02:00)
+
+- **السبب الجذري (من لقطة المستخدم):**
+  1. الضغط على `🔍 Match Against My Bag` ومربع اللصق فارغ كان يمسح `self._hunter_listings_cache` ويُظهر `⚠ Could not parse any fruit listings`.
+  2. خيارا `WIN Only` و`Beli 40% OK` كانا مفعلين افتراضياً، مما يخفي معظم إعلانات السوق الحيّ لأن أغلبها يطلب أرباحاً أو `Offers`/`Adds` بدون رسالة تشرح وجود صفقات مخفية بالفلتر.
+  3. زر `Live Trace (ON)` لم يكن يطبع رسالة تحميل فورية، ومهلة السحب `8.0s` كانت ضيقة لصفحة HTML بحجم ~1.5 MB.
+- **التعديلات المنفذة:**
+  - `bfv/trade_hunter.py`: رفع مهلة `fetch_live_trade_listings` الافتراضية إلى `timeout_sec = 15.0`.
+  - `bfv/account_menu.py`:
+    - جعل `WIN Only` و`Beli 40% OK` غير مفعّلين افتراضياً حتى تظهر كل الصفقات الحية فوراً (`[NORM]` / `[PERM]` / `[MIXED]`)، مع بقاء الفلاتر اختيارية في أي وقت.
+    - إظهار `⏳ Live Trace ON — fetching live /trades...` فور تفعيل الزر، وتمرير `timeout_sec=15.0` و`force=True`.
+    - حماية `_on_match_pasted_ads()` من مسح الكاش عند فراغ مربع النص (تعيد مطابقة الصفقات الحية الموجودة مع الحقيبة الحالية).
+    - عرض شارة النوع `[PERM]`/`[MIXED]`/`[NORM]`، وعرض `Open / Offers` بدل نسبة مضللة للعروض المفتوحة، ورسالة واضحة عند تصفية كل الصفقات (`Fetched X trade(s) — 0 match active filters`).
+- **الفحوصات المنفذة:**
+  - `py_compile` على `bfv/trade_hunter.py` و`bfv/account_menu.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 87 tests in 0.676s — OK`.
+
+## BFV Desktop — Live `/trades` Tracer & Perm/Physical Market Brain — Done, 2026-12-15 22:50 Africa/Cairo (+02:00)
+
+- **الهدف:** تتبّع تدفق الإعلانات الحيّ (`Offering` / `Looking For`) من `https://bloxfruitsvalues.com/trades` (مكافئ لزر `Live` في الموقع) لتعلّم ضغط العرض والطلب ونِسَب تسعير البائعين (`ask_ratio`) لحظياً، مع فصل صارم ومستقل تماماً بين الفواكه الدائمة (`Perm`) والعادية (`Normal / Physical`) على مستوى كل خانة وبحفظ بيانات مُعقّمة 100% (بدون أي أسماء مستخدمين).
+- **التعديلات المنفذة:**
+  - `bfv/market_feed_learner.py` (جديد):
+    - إنشاء `LiveMarketFeedLearner` + `market_key(slug, is_perm)` + `parse_market_key(key)` بفصل مفاتيح `slug:perm` و`slug:physical`.
+    - إزالة التكرار عبر معرف الإعلان UUID (`seen_ids` بحد 2000)، وحفظ سجل تتبّع مُعقّم `cache/live_trades_trace.jsonl` (بحد 1500 سطر بدون أي PII/أسماء حسابات) وملخص السوق `cache/live_market_intel.json`.
+    - حساب ضغط الطلب `demand_pressure()`, ومعامل السيولة `market_liquidity_multiplier()`, وفائض العرض المباشر `is_live_oversupplied()`, ونسب طلب البائعين `expected_seller_ask_ratio()`.
+  - `bfv/trade_hunter.py`:
+    - إضافة `TradeSlotItem` مع `is_perm` و`value_hint` و`unit_value()` المستقل (`perm_value` vs `physical_value`)، وتوسيع `ParsedTradeListing` بحقول `offer_slots`, `want_slots`, `wildcards`, `listing_id`, `has_perm` مع توافق عكسي كامل.
+    - ترقية `parse_live_trades_payload()` لمحلّل HTML مزدوج الطور: الطور 1 يقرأ كروت `<article data-card="listing">` الحية ويميز شارة `P` / `Permanent` في كل خانة ويستخرج الكمية (`×N` / `Count N`) والقيمة والـ wildcards (`Offers`/`Adds`/`Upgrade`/`Downgrade`/`Overpay`) مع الحفاظ على محلّل RSC في الطور 2.
+    - ترقية `match_listings_to_bag()` لمطابقة كل خانة حسب نوعها الحقيقي (`perm:slug` مقابل `slug` العادي) وتطبيق حد Beli `100%` عند وجود أي عنصر دائم (`has_perm=True`).
+    - إضافة `live_market_summary` في `SelfLearningReport`.
+  - `bfv/behavior_ai.py`, `bfv/advisor.py`, `main.py`, `bfv/account_menu.py`:
+    - إضافة `train_from_live_market()` و`market_ask_ratios` في `TradeBehaviorAI`، وتحديث `learned_pay_ratio(..., mode)` و`combo_conversion_ev(..., mode)` للاستفادة من ضغط السوق الحي بدون تلويث إحصائيات صفقات المستخدم الشخصية.
+    - تنبيه `🌐 Live Market Oversupply` في `TradeAdvisor._advise_core()` عند رصد فائض عرض حي لنفس الوضع (`physical` أو `perm`).
+    - إضافة زر `🔴 Live Trace (OFF)` / `🟢 Live Trace (ON)` ومؤقت `QTimer(22000ms)` في تبويب **AI Hunter -> Live Listings & Ad Scanner** مع ربط `LiveMarketFeedLearner` في `main.py` و`account_menu.py` وتنظيفه في `closeEvent`.
+  - `tests/test_trade_hunter.py`: إضافة 4 اختبارات وحدة جديدة (`test_parse_live_html_separates_perm_and_physical_and_wildcards`, `test_perm_listing_never_matches_physical_bag_and_uses_perm_value`, `test_live_market_learner_dedup_perm_isolation_and_advisor_oversupply`, `test_behavior_ai_trains_from_live_market_without_polluting_personal_stats`).
+- **الفحوصات المنفذة:**
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/market_feed_learner.py bfv/trade_hunter.py bfv/behavior_ai.py bfv/advisor.py bfv/account_menu.py main.py tests/test_trade_hunter.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 87 tests in 0.769s — OK`.
+  - اختبار جلب حي مزدوج اللقطة على `https://bloxfruitsvalues.com/trades` (قراءة فقط): `20 unique (14 Normal • 0 Perm • 6 Mixed)`, `Hot Normal: Werewolf (2W/0O), Dough (4W/1O)`, `Hot Perm: Perm Kitsune (2W/0O)`, `Oversupplied: Fiend Yeti (6O/0W), Arcsteel Magnet (4O/0W)`.
+- **غير منفذ / الخطوة التالية:**
+  - الميزات تعمل محلياً عبر `run.bat` / `main.py`؛ لم يُنفّذ `git commit`/`git push` أو إعادة بناء `BFV-Overlay.exe` حتى يطلب المستخدم ذلك.
+
+## BFV Desktop — Superhuman Trade-Logic & Self-Training AI Engine — Done, 2026-12-15 22:38 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):**
+  1. **مغالطة الفاكهة المتطابقة (Mirror-Fruit Fallacy):** دوال `_remaining_pool()` و`_snipe_affordable_targets()` و`_compute_target_reachability()` في `bfv/advisor.py` لم تكن تستبعد فواكه `their_offer` — مما جعل النظام يحسب فواكه يملكها المستخدم من نفس نوع عرض الخصم ضمن القوة الشرائية أو يقترح إرجاع نفس الفاكهة للخصم (مثل احتساب `Venom` في سيناريو `Magnet + 3× Venom` مقابل حقيبة فيها `Venom`).
+  2. **غياب محرك تدريب فعلي على سجل التريدات والمنطق التفاوضي:** الاعتماد فقط على قواعد/شرائح ثابتة بدون تعلم أوزان نموذج منطقي (`8-feature logistic model`) من تاريخ الجلسات، وبدون كشف فخ التجزئة (`1→4 Downgrade Trap`)، أو استنتاج نية الخصم الاستراتيجية (`BUNDLE_UPGRADE` / `MULTI_DUMP`), أو خطة تفاوض من خطوتين، أو حماية الحقيبة ذاتياً عند بدء حساب فارغ/ناقص.
+- **التعديلات المنفذة:**
+  - `bfv/behavior_ai.py`:
+    - إضافة `LOGIC_FEATURE_NAMES` ونموذج `TradeLogicModel` (انحدار لوجستي من 8 ميزات بتنظيم MAP L2 نحو أوليات نظرية الألعاب `PRIOR_WEIGHTS`/`PRIOR_BIAS` وقيود رتابة صارمة لـ `win_margin` و`lowball_excess` و`mirror_overlap`).
+    - إضافة `_extract_offer_features()` و`predict_offer_accept_prob()` (دمج التوزيع التجريبي بالشرائح مع احتمال `TradeLogicModel` حسب عدد العينات المتدربة).
+    - ترقية `combo_conversion_ev()` بعقوبة صريحة للتطابق المرآتي (`mirror_mult=0.05`) ومعامل ضغط/تجزئة الخانات (`slot_mult`: مكافأة للدمج `4→1` وعقوبة للتجزئة `1→4`).
+    - إضافة `train_from_episodes(episodes_path, catalog)` بتدريب آمن بدون أي بيانات شخصية/أسماء حسابات ومعرفات جلسات غير مكررة (`trained_episode_ids` بحد 600، متوافق عكسياً في `load()`/`save()`).
+  - `bfv/advisor.py`:
+    - إضافة `opponent_intent` و`negotiation_plan` إلى `TradeAdvice`.
+    - إضافة `InventoryTracker.ensure_at_least_from_trade_offer()` لرفع حد المخزون الموثق تلقائياً من كروت اليسار أثناء التريد بدون تقليص أي كميات أكبر محفوظة.
+    - استبعاد `their_slugs` عبر `exclude_slugs` في `_remaining_pool()` و`_snipe_affordable_targets()` و`_compute_target_reachability()` و`_estimate_bag_top4_bfv()`، وإبراز تحذير `Mirror: ... on both sides (cancels out!)`.
+    - إضافة `_deduce_opponent_intent()` (`BUNDLE_UPGRADE`, `MULTI_DUMP`, `HIGH_TIER_SINGLE`) و`_detect_downgrade_trap()` (تحذير `⚠ DOWNGRADE TRAP` بدل `✅ ACCEPT WIN` عند تجزئة فاكهة قوية لـ `1→N` بربح هزيل أقل من 8% أو 15% عند ضعف الطلب).
+    - إضافة خطة تفاوض ثنائية الخطوات (`negotiation_plan`: الثبات مع `CONCEDING`, التصعيد المحسوب مع `CALC_STRICT`, الانسحاب مع `BAIT_PRESSURE`/`FLEXER`, مكافأة الدمج).
+  - `bfv/accounts.py`, `main.py`, `bfv/trade_hunter.py`, `bfv/account_menu.py`, `bfv/overlay.py`:
+    - تنبيه `⚠ Active bag has 0 fruits` في `check_cross_account_rescue()` عند امتلاك حساب آخر لمخزون وحصول الحساب النشط على 0.
+    - ربط `_startup_train_logic_ai()` بالخلفية عند التشغيل + تدريب `train_from_episodes()` عند ضغط `F4 / Train AI` + استدعاء `ensure_at_least_from_trade_offer(your_offer)` أثناء التريد في `main.py`.
+    - إظهار `Logic AI Model` في تقرير التعلّم الذاتي (`SelfLearningReport` و`lbl_learning_report`) وتضمين `opponent_intent`/`negotiation_plan` في `_build_render_signature`.
+  - `tests/test_live_trade_ai_and_picker.py`: إضافة 5 اختبارات جديدة (`test_mirror_fruit_excluded_from_pool_and_reachability`, `test_downgrade_trap_flags_small_profit_1_to_4_split`, `test_offline_episode_replay_trainer_learns_and_is_idempotent`, `test_two_step_negotiation_plan_for_calc_strict_and_conceding`, `test_self_healing_inventory_floor_from_trade_offer`).
+- **الفحوصات المنفذة:**
+  - `.\.venv\Scripts\python.exe -m py_compile bfv/behavior_ai.py bfv/advisor.py bfv/accounts.py bfv/trade_hunter.py bfv/account_menu.py bfv/overlay.py main.py tests/test_live_trade_ai_and_picker.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 83 tests in 0.561s — OK`.
+  - تدريب محلي مُعقّم على سجل الجلسات (`cache/trade_dataset/episodes.jsonl`): `ok=true`, `episodes_scanned=165`, `labeled_samples=85`, `train_accuracy=0.5059`, `brier_score=0.3153`, `summary="ML Logic: 51% acc (85 trades) • Priors + Live History"`.
+- **غير منفذ / الخطوة التالية:**
+  - التغييرات محلية وتعمل فوراً مع `run.bat` / `main.py`؛ لم يُنفّذ `git commit`/`git push` أو إعادة بناء `BFV-Overlay.exe` حتى يطلب المستخدم ذلك.
+
+## BFV Desktop — Chat-Safe `TREASURE TRADE` Detection (`Pass C1/C2`) — Done, 2026-12-15 22:16 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):** فتح صندوق شات Roblox في أعلى يسار الشاشة يغطي الركن العلوي الأيسر من نافذة `TREASURE TRADE` ويغمّق ضلعيها العلوي والأيسر فيفشل فحص `Pass A` (`edges[0] >= 0.60, edges[1] >= 0.80`) و`Pass B` (شريط العنوان الأسود يلتصق بخلفية الشات)، كما قد يسبب تفعيل `left_picker_open` بالخطأ أو رفض كروت الصف العلوي الأيسر تحت التعتيم الشفاف.
+- **التعديلات المنفذة:**
+  - `bfv/detector.py`:
+    - تحديث `detect_trade_window(frame_bgr, prev_box=None)` بإضافة `dim_gmask` و`_validate_box_chat_safe` وممرّي `Pass C1` (إعادة تحقق سريع من `prev_box` بالاعتماد على الضلعين السفلي والأيمن والنصف الأيمن من شريط العنوان) و`Pass C2` (اكتشاف النافذة حتى لو كان الشات مفتوحاً مسبقاً سواء بشفافية أو باللون الأسود الكامل).
+    - حفظ `_last_detected_trade_box` في `FruitDetector` وتمريره في `analyze_frame`.
+    - إضافة `allow_dimmed=False` إلى `_prepare_trade_slot()`، ورصد `chat_top_left_occluded` داخل `_analyze_trade_window()` لمنع تفعيل `left_picker_open` خطأً ما لم يظهر خط البحث الأصفر `has_yline`، مع السماح باستعادة إضاءة خانات الصف العلوي الأيسر تحت شفافية الشات.
+  - `tests/test_live_trade_ai_and_picker.py`: إضافة اختبار `test_trade_window_detection_survives_roblox_chat_overlay` (شات شفاف، شات معتم أسود 100%، استعادة كرت صف علوي أيسر معتم، وحالة سلبية لمنع الإنذار الكاذب).
+- **الفحوصات المنفذة:**
+  - `py_compile` على `bfv/detector.py` و`tests/test_live_trade_ai_and_picker.py`: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 78 tests in 0.547s — OK`.
+
+## BFV Desktop — Real-Time Opponent Behavior Inference Algorithm (`infer_realtime_behavior`) — Done, 2026-12-15 22:08 Africa/Cairo (+02:00)
+
+- **الهدف:** إضافة خوارزمية استنتاج سلوكي لحظي (< 0.05ms/tick) تقرأ حركات الخصم الدقيقة ثانية بثانية (سحب القيمة/الطُعم، ضغط Ready على خسارة، التوقف لحساب القيمة، التنازل والإضافة، الإضافات العشوائية غير العارفة بالسعر، الاستعراض) وتحوّلها فوراً إلى تصنيف سلوكي + نسبة وعي بالسعر (0–100%) + توجيه مضاد ومعدل هامش ربح ديناميكي.
+- **التعديلات المنفذة:**
+  - `bfv/behavior_ai.py`: إضافة `RealTimeBehaviorState`، وتوسيع `ActiveSessionState` بإشارات حية (`ready_toggle_count`, `ready_spam_under_val`, `bait_drop_count`, `concession_count`, `calc_pause_count`, `value_blind_swaps`, `fast_win_ready`, `last_top_their_slug`)، وبناء `infer_realtime_behavior()` (تحسب `price_awareness_pct` و`win_push_delta` وتصنّف 10 أنماط أولها `BAIT_PRESSURE`, `RETURNING_DECLINED`, `FLEXER`, `CONCEDING`, `UNAWARE_CASUAL`, `CALC_STRICT`)، وحفظ عداد `archetype_counts` في `trade_behavior_ai.json`.
+  - `bfv/advisor.py`: إضافة `_estimate_bag_top4_bfv()`، وتمرير `RealTimeBehaviorState` إلى `_attach_tactical_ai()` لتفعيل تنبيهات فورية لـ `BAIT_PRESSURE` (`🐍 BAIT / PRESSURE TRICK`) و`FLEXER` (`🎭 FLEX / SHOWCASE`) و`CONCEDING` (`📈 Conceding!`) و`UNAWARE_CASUAL` (`💡 Opponent looks unaware`).
+  - `bfv/trade_hunter.py` و`bfv/account_menu.py`: إضافة ملخص `Opponent Archetypes Seen` لتقرير التعلّم الذاتي.
+  - `tests/test_live_trade_ai_and_picker.py`: إضافة اختبار `test_realtime_behavior_algorithm_archetypes_and_tactics` للأنماط الأربعة الأساسية (`BAIT_PRESSURE`, `CONCEDING`, `CALC_STRICT`, `UNAWARE_CASUAL`).
+- **الفحوصات المنفذة:**
+  - `py_compile`: نجاح على جميع الملفات المعدّلة.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 77 tests in 0.475s — OK`.
+
+## BFV Desktop — AI Quick Chair-Bounce, Repeat-Visitor Detection & Discovery Audit — Done, 2026-12-15 21:57 Africa/Cairo (+02:00)
+
+- **الهدف والسبب:** تدريب `TradeBehaviorAI` على التفرقة بين الرفض اللحظي عند عودة نفس العرض/الشخص بعد رفض سابق (`repeat_skip`) وبين الجلوس والقيام السريع من الكرسي (`seat_bounce`) لطلب لاعب مجاور أو رؤية الافتتاحية مسبقاً، وإبراز ذلك حياً في التوصية وعلى شارة المزاج في Case 0 والتريد الجاري.
+- **التعديلات المنفذة:**
+  - `bfv/behavior_ai.py`: إضافة عدادات `seat_bounces` و`repeat_skips` (مخزنة في `trade_behavior_ai.json`) وذاكرة لقاءات مؤقتة بالذاكرة فقط (`_recent_encounters` لمدة 10 دقائق بدون أي أسماء حسابات/PII)، واكتشاف `seat_bounce` عند قيام الخصم الفارغ في `0.2–2.5s` و`repeat_skip` عند نطّ العرض المتكرر حتى في `< 1.5s` بدون تلويث `fruit_appeal`، وتحديث `live_opponent_profile()` و`status_summary()` لإظهار `🔁 Returning Offer` و`🪑 Quick Chair Bounces`.
+  - `bfv/advisor.py`: تمرير `opponent_mood` في حالات الانتظار على الكرسي (`Case 0`) وليس أثناء وضع الفواكه فقط.
+  - `bfv/trade_hunter.py` و`bfv/account_menu.py`: ترحيل `greedy_25_plus` داخل `AIHunterWeightsStore.load()` وإظهار `Quick Chair Bounces / Repeat Skips` في تقرير التعلّم الذاتي.
+  - `tests/test_live_trade_ai_and_picker.py`: إضافة اختبار `test_behavior_ai_repeat_visitor_fast_jump_and_seat_bounce` لتأكيد رصد النطّة المتكررة (`0.6s`)، وارتدادات الكرسي السريعة، وعدم تلوّث `fruit_appeal`، وترحيل `AIHunterWeightsStore`.
+- **الفحوصات المنفذة:**
+  - `py_compile`: نجاح على `behavior_ai.py`, `advisor.py`, `trade_hunter.py`, `account_menu.py`, `test_live_trade_ai_and_picker.py`.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 76 tests in 0.555s — OK`.
+
+## BFV Desktop — Behavioral AI & Lowball vs Fair-Reach Distinction — Done, 2026-12-15 21:53 Africa/Cairo (+02:00)
+
+- **السبب الجذري (Root Cause):**
+  - شريحة `greedy_25_plus` (`25%–99%`) في `bfv/behavior_ai.py` كانت تخلط بين العروض الجريئة الممكنة وعروض الـ Lowball البعيدة جداً عن السعر العادل، وتُعاقب سمعة فواكهك في `fruit_appeal` عند رفضها، كما تتجاهل الخروج السريع أقل من `2.8s`.
+  - `bfv/advisor.py` كان يحجب تحذير `❌ Can't reach` بتركيبات Stage 3/4 أو يطبع `✅ ACCEPT WIN` فور فتح شرط الـ 40% Beli حتى عندما يكون عرضك `< 65%` من قيمة فاكهة الخصم والخصم لم يضغط `Ready!` بعد.
+- **التعديلات المنفذة:**
+  - `bfv/behavior_ai.py`: تقسيم الشريحة الرابعة إلى `greedy_25_40` (`25%–40%`) و`lowball_40_plus` (`40%–99%`, `prior=0.04`, `min_floor=0.02`) مع ترحيل تلقائي آمن عند `load()`، إضافة حماية منع تلوّث `fruit_appeal` عند رفض `>= 40%`, خفض حد احتساب الرفض عند الإلغاء/الخروج إلى `1.5s`, وإضافة `is_opponent_ready_on_win()` و`strict_value_targets()`.
+  - `bfv/advisor.py`: إضافة `accept_prob` إلى `TradePattern`, وسم اقتراحات Stage 3/4 الضعيفة بـ `LOWBALL` (بحد أقصى 2) مع عنوان `❌ Bag < fair value ... — Lowball only if unaware`, إضافة `• Only if unaware` في `_compute_target_reachability`, وتفريق `_attach_tactical_ai()` بين `✅ ACCEPT WIN` (عند `>= 65%` أو ضغط الخصم `Ready!`) و`⚡ HUGE WIN IF ACCEPTED` مع نسبة العرض واحتمال القبول عندما يكون `< 65%`.
+  - `bfv/overlay.py`: إدراج `live_ai_verdict`/`take_recommendation`/`accept_prob` في توقيع الرسم، إضافة لون شارة `LOWBALL`، وعرض نسبة القبول `~X%` على بطاقات الاقتراحات.
+  - `bfv/trade_hunter.py` و`bfv/account_menu.py`: استثناء `lowball_40_plus` من `best_win_bucket` وعرض `Price-Aware Targets (Lowball Rejected)` في تقرير التعلّم الذاتي.
+  - `tests/test_live_trade_ai_and_picker.py`: إضافة اختبارين لسيناريو `Yeti (70M)` ضد حقيبة صغيرة وحماية عدم تلوّث `fruit_appeal` وترحيل `greedy_25_plus`.
+- **الفحوصات المنفذة:**
+  - `py_compile` على الملفات الستة المعدّلة: نجاح.
+  - `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: `Ran 75 tests in 0.586s — OK`.
+  - ملاحظة: تعديلات محلية جاهزة للتشغيل الفوري عبر `run.bat` أو `main.py`؛ لم يُبنَ ملف `BFV-Overlay.exe` أو يُرفع `git push` بعد.
+
 ## BFV Hub — Autonomous 24/7 Live Stock Sync (`pg_cron` + `pg_net`) & `#/stock` UI — Done, 2026-12-15 20:52 Africa/Cairo (+02:00)
 
 - **السبب الجذري (Root Cause):** مؤقّت GitHub Actions (`*/15 * * * *`) في خطة التشغيل المجانية تعرّض للإسقاط/التأخير لأكثر من 4 ساعات متواصلة، بينما استمر العداد الأمامي في `#/stock` بالدوران للدورة التالية مع عرض بيانات قديمة من `14:19 UTC`.

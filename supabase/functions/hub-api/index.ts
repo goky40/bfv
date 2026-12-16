@@ -202,6 +202,189 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  async function resolveHubTradeSlots(
+    rawEntries: unknown,
+    defaultMode: "physical" | "perm" = "physical"
+  ): Promise<{
+    slots: Array<Record<string, unknown>>;
+    totalBfv: number;
+    totalBeli: number;
+    hasPerm: boolean;
+    hasPhys: boolean;
+  }> {
+    const arr = Array.isArray(rawEntries) ? rawEntries.slice(0, 4) : [];
+    const { data: catRows, error: catErr } = await admin
+      .from("catalog_items")
+      .select("slug, name, category, physical_value, perm_value, beli_price, demand, trend");
+    if (catErr) throw new Error(catErr.message);
+
+    const catMap = new Map<string, Record<string, unknown>>();
+    for (const r of catRows ?? []) {
+      catMap.set(String(r.slug).toLowerCase(), r as Record<string, unknown>);
+    }
+
+    const slots: Array<Record<string, unknown>> = [];
+    let totalBfv = 0;
+    let totalBeli = 0;
+    let hasPerm = false;
+    let hasPhys = false;
+
+    for (const entry of arr) {
+      if (!entry || typeof entry !== "object") continue;
+      const obj = entry as Record<string, unknown>;
+      const slug = String(obj.slug ?? "").trim().toLowerCase();
+      const qty = Math.max(1, Math.min(10, Math.floor(Number(obj.qty ?? 1) || 1)));
+      const cat = catMap.get(slug);
+      if (!cat) continue;
+      const itemMode = String(obj.mode ?? defaultMode).toLowerCase() === "perm" ? "perm" : "physical";
+      const unitBfv = itemMode === "perm" ? Number(cat.perm_value ?? 0) || 0 : Number(cat.physical_value ?? 0) || 0;
+      const unitBeli = itemMode === "perm" ? 0 : Number(cat.beli_price ?? 0) || 0;
+      if (itemMode === "perm") hasPerm = true;
+      else hasPhys = true;
+      totalBfv += unitBfv * qty;
+      totalBeli += unitBeli * qty;
+      slots.push({
+        slug,
+        name: String(cat.name ?? slug),
+        category: String(cat.category ?? "Fruits"),
+        qty,
+        unit_bfv: unitBfv,
+        demand: Number(cat.demand ?? 5),
+        trend: String(cat.trend ?? "Stable"),
+        mode: itemMode,
+      });
+    }
+    return { slots, totalBfv, totalBeli, hasPerm, hasPhys };
+  }
+
+  if (action === "list_hub_trades") {
+    if (!checkRateLimit(`hub_list:${clientIp}`, 60, 60_000)) {
+      return jsonResp(req, { ok: false, error: "Rate limit exceeded" }, 429);
+    }
+    const lim = Math.max(1, Math.min(50, Math.floor(Number(payload.limit ?? 30) || 30)));
+    const { data: rows, error: listErr } = await admin
+      .from("market_listings")
+      .select(
+        "id, seller_id, listing_type, mode, offering_json, wanting_json, offering_bfv, wanting_bfv, beli_ok, notes, open_to_offers, bag_verified, offers_count, created_at"
+      )
+      .eq("status", "active")
+      .order("created_at", { ascending: false })
+      .limit(lim);
+    if (listErr) return jsonResp(req, { ok: false, error: listErr.message }, 500);
+
+    const sellerIds = Array.from(new Set((rows ?? []).map((r) => String(r.seller_id)).filter(Boolean)));
+    const profMap = new Map<string, Record<string, unknown>>();
+    if (sellerIds.length > 0) {
+      const { data: profRows } = await admin
+        .from("profiles")
+        .select("id, display_name, roblox_username, seller_tier")
+        .in("id", sellerIds);
+      for (const p of profRows ?? []) {
+        profMap.set(String(p.id), p as Record<string, unknown>);
+      }
+    }
+    const enriched = (rows ?? []).map((r) => ({
+      ...r,
+      seller: profMap.get(String(r.seller_id)) ?? null,
+    }));
+    return jsonResp(req, { ok: true, listings: enriched });
+  }
+
+  if (action === "publish_hub_listing") {
+    const syncToken = (req.headers.get("x-bfv-sync-token") ?? "").trim();
+    if (!syncToken.startsWith("bfv_sync_")) {
+      return jsonResp(req, { ok: false, error: "Missing or invalid x-bfv-sync-token" }, 401);
+    }
+    const tokenHash = await sha256Hex(syncToken);
+    if (!checkRateLimit(`pub:${tokenHash.slice(0, 16)}`, 10, 60_000)) {
+      return jsonResp(req, { ok: false, error: "Too many publish requests. Wait a moment." }, 429);
+    }
+
+    const rawMode = String(payload.mode ?? "physical").toLowerCase() === "perm" ? "perm" : "physical";
+    const [offRes, wantRes] = await Promise.all([
+      resolveHubTradeSlots(payload.offering, rawMode),
+      resolveHubTradeSlots(payload.wanting, rawMode),
+    ]);
+    if (offRes.slots.length === 0) {
+      return jsonResp(req, { ok: false, error: "Select at least one valid catalog item to offer." }, 400);
+    }
+    const beliOk =
+      wantRes.slots.length === 0 ||
+      offRes.totalBeli <= 0 ||
+      wantRes.totalBeli <= 0 ||
+      Math.abs(offRes.totalBeli - wantRes.totalBeli) <= Math.max(offRes.totalBeli, wantRes.totalBeli) * 0.400001;
+    const modeResolved =
+      (offRes.hasPerm || wantRes.hasPerm) && (offRes.hasPhys || wantRes.hasPhys)
+        ? "mixed"
+        : offRes.hasPerm || wantRes.hasPerm
+        ? "perm"
+        : "physical";
+
+    const { data, error } = await admin.rpc("bfv_srv_publish_listing", {
+      p_token_hash: tokenHash,
+      p_listing_type: String(payload.listing_type ?? "trade").trim().toLowerCase(),
+      p_mode: modeResolved,
+      p_offering_json: offRes.slots,
+      p_wanting_json: wantRes.slots,
+      p_offering_bfv: Math.round(offRes.totalBfv),
+      p_wanting_bfv: Math.round(wantRes.totalBfv),
+      p_beli_ok: beliOk,
+      p_notes: String(payload.notes ?? "").trim().slice(0, 240),
+      p_open_to_offers: Boolean(payload.open_to_offers ?? (wantRes.slots.length === 0)),
+      p_machine_sig: String(payload.desktop_machine_sig ?? "").trim(),
+      p_device_label: String(payload.device_label ?? "BFV Windows App").trim().slice(0, 60),
+    });
+    if (error) return jsonResp(req, { ok: false, error: error.message }, 400);
+    const out = (data ?? {}) as Record<string, unknown>;
+    if (out.banned) {
+      return jsonResp(req, { ok: false, banned: true, reason: out.ban_reason }, 403);
+    }
+    if (!out.ok) {
+      return jsonResp(req, { ok: false, error: String(out.error ?? "Publish failed") }, 400);
+    }
+    return jsonResp(req, out);
+  }
+
+  if (action === "submit_hub_offer") {
+    const syncToken = (req.headers.get("x-bfv-sync-token") ?? "").trim();
+    if (!syncToken.startsWith("bfv_sync_")) {
+      return jsonResp(req, { ok: false, error: "Missing or invalid x-bfv-sync-token" }, 401);
+    }
+    const tokenHash = await sha256Hex(syncToken);
+    if (!checkRateLimit(`offer:${tokenHash.slice(0, 16)}`, 15, 60_000)) {
+      return jsonResp(req, { ok: false, error: "Too many offer requests. Wait a moment." }, 429);
+    }
+
+    const listingId = Math.floor(Number(payload.listing_id ?? 0) || 0);
+    if (listingId <= 0) {
+      return jsonResp(req, { ok: false, error: "Invalid listing_id" }, 400);
+    }
+    const rawMode = String(payload.mode ?? "physical").toLowerCase() === "perm" ? "perm" : "physical";
+    const offRes = await resolveHubTradeSlots(payload.offered, rawMode);
+    if (offRes.slots.length === 0) {
+      return jsonResp(req, { ok: false, error: "Offer must include at least one valid catalog item." }, 400);
+    }
+
+    const { data, error } = await admin.rpc("bfv_srv_submit_offer", {
+      p_token_hash: tokenHash,
+      p_listing_id: listingId,
+      p_offered_json: offRes.slots,
+      p_offered_bfv: Math.round(offRes.totalBfv),
+      p_note: String(payload.note ?? "").trim().slice(0, 240),
+      p_machine_sig: String(payload.desktop_machine_sig ?? "").trim(),
+      p_device_label: String(payload.device_label ?? "BFV Windows App").trim().slice(0, 60),
+    });
+    if (error) return jsonResp(req, { ok: false, error: error.message }, 400);
+    const out = (data ?? {}) as Record<string, unknown>;
+    if (out.banned) {
+      return jsonResp(req, { ok: false, banned: true, reason: out.ban_reason }, 403);
+    }
+    if (!out.ok) {
+      return jsonResp(req, { ok: false, error: String(out.error ?? "Submit offer failed") }, 400);
+    }
+    return jsonResp(req, out);
+  }
+
   const authHdr = req.headers.get("authorization") ?? "";
   const jwt = authHdr.startsWith("Bearer ") ? authHdr.slice(7).trim() : "";
   if (!jwt) {
@@ -409,6 +592,27 @@ Deno.serve(async (req: Request) => {
   if (action === "admin_update_catalog") {
     const deny = await verifyAdminAndDevice();
     if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
+    const bulkItems = Array.isArray(payload.items) ? payload.items : null;
+    if (bulkItems && bulkItems.length > 0) {
+      const updatedSlugs: string[] = [];
+      for (const rawEntry of bulkItems.slice(0, 120)) {
+        if (!rawEntry || typeof rawEntry !== "object") continue;
+        const entry = rawEntry as Record<string, unknown>;
+        const slug = String(entry.slug ?? "").trim().toLowerCase();
+        if (!slug) continue;
+        const { error } = await admin.rpc("bfv_srv_admin_update_catalog", {
+          p_slug: slug,
+          p_physical_value: Number(entry.physical_value ?? 0) || 0,
+          p_perm_value: Number(entry.perm_value ?? 0) || 0,
+          p_demand: Number(entry.demand ?? 5) || 5,
+          p_trend: String(entry.trend ?? "Stable").trim(),
+          p_icon_url: entry.icon_url !== undefined ? String(entry.icon_url ?? "") : null,
+        });
+        if (error) return jsonResp(req, { ok: false, error: `${slug}: ${error.message}` }, 500);
+        updatedSlugs.push(slug);
+      }
+      return jsonResp(req, { ok: true, updated_count: updatedSlugs.length, slugs: updatedSlugs });
+    }
     const slug = String(payload.slug ?? "").trim().toLowerCase();
     const phys = Number(payload.physical_value ?? 0) || 0;
     const perm = Number(payload.perm_value ?? 0) || 0;
@@ -426,6 +630,98 @@ Deno.serve(async (req: Request) => {
     });
     if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
     return jsonResp(req, data ?? { ok: true });
+  }
+
+  if (action === "admin_set_rank") {
+    const deny = await verifyAdminAndDevice();
+    if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
+    const targetUserId = String(payload.target_user_id ?? "").trim();
+    if (!targetUserId) return jsonResp(req, { ok: false, error: "target_user_id required" }, 400);
+    const { data, error } = await admin.rpc("bfv_srv_admin_set_rank", {
+      p_target_user_id: targetUserId,
+      p_rank_badge: String(payload.rank_badge ?? "").trim().toLowerCase(),
+      p_name_color: String(payload.name_color ?? "").trim(),
+      p_name_glow: Boolean(payload.name_glow ?? true),
+      p_rank_title: String(payload.rank_title ?? "").trim().slice(0, 40),
+    });
+    if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
+    return jsonResp(req, data ?? { ok: true });
+  }
+
+  if (action === "submit_price_change_request") {
+    if (!checkRateLimit(`price_req:${user.id}`, 30, 60_000)) {
+      return jsonResp(req, { ok: false, error: "Too many price requests. Please wait a moment." }, 429);
+    }
+    const rawItems = Array.isArray(payload.items)
+      ? payload.items
+      : [
+          {
+            slug: payload.slug,
+            physical_value: payload.physical_value,
+            perm_value: payload.perm_value,
+            demand: payload.demand,
+            trend: payload.trend,
+            icon_url: payload.icon_url,
+            reason: payload.reason,
+          },
+        ];
+    const reqIds: number[] = [];
+    for (const rawEntry of rawItems.slice(0, 40)) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const slug = String(entry.slug ?? "").trim().toLowerCase();
+      if (!slug) continue;
+      const { data, error } = await admin.rpc("bfv_srv_submit_price_request", {
+        p_requester_id: user.id,
+        p_slug: slug,
+        p_new_physical: Number(entry.physical_value ?? 0) || 0,
+        p_new_perm: Number(entry.perm_value ?? 0) || 0,
+        p_new_demand: Number(entry.demand ?? 5) || 5,
+        p_new_trend: String(entry.trend ?? "Stable").trim(),
+        p_new_icon_url: entry.icon_url !== undefined ? String(entry.icon_url ?? "") : null,
+        p_reason: String(entry.reason ?? payload.reason ?? "").trim().slice(0, 200),
+      });
+      if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
+      const out = (data ?? {}) as Record<string, unknown>;
+      if (!out.ok) {
+        return jsonResp(req, { ok: false, error: String(out.error ?? "Failed to submit price request") }, 403);
+      }
+      if (out.request_id) reqIds.push(Number(out.request_id));
+    }
+    if (reqIds.length === 0) {
+      return jsonResp(req, { ok: false, error: "No valid catalog items provided" }, 400);
+    }
+    return jsonResp(req, { ok: true, count: reqIds.length, request_ids: reqIds });
+  }
+
+  if (action === "admin_list_price_requests") {
+    const deny = await verifyAdminAndDevice();
+    if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
+    const { data, error } = await admin.rpc("bfv_srv_list_price_requests", {
+      p_status: String(payload.status ?? "all").trim(),
+    });
+    if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
+    return jsonResp(req, { ok: true, requests: data ?? [] });
+  }
+
+  if (action === "admin_review_price_request") {
+    const deny = await verifyAdminAndDevice();
+    if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
+    const reqId = Math.floor(Number(payload.request_id ?? 0) || 0);
+    const decision = String(payload.decision ?? "").trim().toLowerCase();
+    if (reqId <= 0 || !["approved", "rejected"].includes(decision)) {
+      return jsonResp(req, { ok: false, error: "Valid request_id and decision required" }, 400);
+    }
+    const { data, error } = await admin.rpc("bfv_srv_review_price_request", {
+      p_admin_id: user.id,
+      p_request_id: reqId,
+      p_decision: decision,
+      p_review_note: String(payload.review_note ?? "").trim().slice(0, 200),
+    });
+    if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
+    const out = (data ?? {}) as Record<string, unknown>;
+    if (!out.ok) return jsonResp(req, { ok: false, error: String(out.error ?? "Review failed") }, 400);
+    return jsonResp(req, out);
   }
 
   if (action === "admin_ban") {

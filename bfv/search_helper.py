@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import ctypes
+import json
+import re
 import threading
 import time
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .advisor import TradePattern
 from .models import DetectedFruit, FruitItem
@@ -504,6 +507,9 @@ class FillStep:
     slot_num: int         # 1-based index in the queue
     placed: bool = False  # True once verified on Left side of TREASURE TRADE!
     collision_hint: str = ""  # Shown when an owned skin shares the base fruit's full name!
+    skip_search: bool = False   # True when NO Ctrl+V/typing is needed (Top of bag / Same tile / Shared screen)
+    skip_reason: str = ""       # "TOP_OF_BAG" | "SAME_TILE" | "SHARED_QUERY" | ""
+    grid_rank: int = 0          # Predicted 1-based position inside '+ Search' bag grid
 
 
 @dataclass
@@ -523,6 +529,325 @@ class FillQueueSnapshot:
     status_sub: str = ""
     rejected_fruits: list[str] = field(default_factory=list)
     receiver_cap: int | None = None
+    searches_needed: int = 0
+    naive_searches: int = 0
+    searches_saved: int = 0
+
+
+def estimate_bag_grid_ranks(
+    catalog_items: list[FruitItem] | None,
+    owned_stock: dict[str, int] | None,
+) -> dict[str, tuple[int, int]]:
+    """
+    Predict each owned item's 1-based rank `(rank, total_bag_types)` in Blox Fruits'
+    in-trade '+ Search' menu (sorted Special/Limited/Gamepass first, then Beli desc, BFV desc).
+    """
+    if not catalog_items or not owned_stock:
+        return {}
+    owned_items: list[FruitItem] = []
+    seen: set[str] = set()
+    for it in catalog_items:
+        if it.slug in seen:
+            continue
+        if int(owned_stock.get(it.slug, 0) or 0) > 0:
+            seen.add(it.slug)
+            owned_items.append(it)
+    if not owned_items:
+        return {}
+    owned_items.sort(
+        key=lambda x: (
+            0
+            if (x.category in {"Limiteds", "Skins", "Gamepasses"} or x.rarity in {"Limited", "Gamepass"})
+            else 1,
+            -int(x.beli_price or 0),
+            -int(x.physical_value or 0),
+            x.name.lower(),
+        )
+    )
+    tot = len(owned_items)
+    return {it.slug: (idx + 1, tot) for idx, it in enumerate(owned_items)}
+
+
+class PickerSearchAI:
+    """
+    Lightweight self-learning picker speed & scroll-friction memory.
+    Learns from live placement duration & `picker_scrolling` events whether a fruit's
+    abbreviated `smart_key` causes extra scrolling/confusion, and upgrades it to full name.
+    """
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = Path(path) if path is not None else None
+        self._lock = threading.RLock()
+        self._stats: dict[str, dict] = {}
+        if self.path is not None:
+            self._load()
+
+    def _load(self) -> None:
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("stats"), dict):
+                with self._lock:
+                    for k, v in raw["stats"].items():
+                        if isinstance(v, dict):
+                            self._stats[str(k)] = {
+                                "hits": max(0, int(v.get("hits", 0) or 0)),
+                                "scrolls": max(0, int(v.get("scrolls", 0) or 0)),
+                                "total_sec": max(0.0, float(v.get("total_sec", 0.0) or 0.0)),
+                                "avoid_short": bool(v.get("avoid_short", False)),
+                            }
+        except Exception:
+            pass
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        with self._lock:
+            payload = {"version": 1, "stats": dict(sorted(self._stats.items()))}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
+        except Exception:
+            pass
+
+    def should_avoid_short(self, slug: str) -> bool:
+        with self._lock:
+            rec = self._stats.get(slug)
+            return bool(rec and rec.get("avoid_short", False))
+
+    def record_step_outcome(
+        self,
+        slug: str,
+        elapsed_sec: float,
+        saw_scroll: bool,
+        was_short_key: bool,
+    ) -> None:
+        if not slug:
+            return
+        clamped = max(0.05, min(20.0, float(elapsed_sec)))
+        with self._lock:
+            rec = self._stats.setdefault(
+                slug,
+                {"hits": 0, "scrolls": 0, "total_sec": 0.0, "avoid_short": False},
+            )
+            rec["hits"] += 1
+            if saw_scroll:
+                rec["scrolls"] += 1
+            rec["total_sec"] += clamped
+            avg = rec["total_sec"] / max(1, rec["hits"])
+            if was_short_key and (saw_scroll or (rec["hits"] >= 2 and avg >= 4.0)):
+                rec["avoid_short"] = True
+            elif not saw_scroll and rec["scrolls"] == 0 and rec["hits"] >= 4 and avg < 2.2:
+                rec["avoid_short"] = False
+        self._save()
+
+    def summary_metrics(self) -> dict[str, object]:
+        with self._lock:
+            n_fruits = len(self._stats)
+            tot_hits = sum(int(v.get("hits", 0)) for v in self._stats.values())
+            tot_scrolls = sum(int(v.get("scrolls", 0)) for v in self._stats.values())
+            tot_sec = sum(float(v.get("total_sec", 0.0)) for v in self._stats.values())
+            forced = sorted(k for k, v in self._stats.items() if v.get("avoid_short"))
+            return {
+                "learned_fruits": n_fruits,
+                "total_placements": tot_hits,
+                "scroll_incidents": tot_scrolls,
+                "avg_place_sec": round(tot_sec / max(1, tot_hits), 2) if tot_hits else 0.0,
+                "forced_full_slugs": forced,
+            }
+
+
+def _find_shared_queries(
+    items: list[FruitItem],
+    catalog_items: list[FruitItem],
+    owned_stock: dict[str, int] | None,
+) -> dict[str, str]:
+    """
+    Set-cover grouping: discover single search tokens (e.g. 'light' for Light + Lightning,
+    'dragon' for West Dragon + East Dragon, 'gas' for Gas + Hellfire Gas) that surface >=2
+    distinct queued fruits on one '+ Search' screen with minimal clutter.
+    """
+    if len(items) < 2:
+        return {}
+    distinct: dict[str, FruitItem] = {}
+    for it in items:
+        distinct.setdefault(it.slug, it)
+    if len(distinct) < 2:
+        return {}
+
+    owned_map = {k: int(v or 0) for k, v in (owned_stock or {}).items() if int(v or 0) > 0}
+    has_bag = bool(owned_map)
+    pool_other = [
+        o for o in catalog_items
+        if o.slug not in distinct and (not has_bag or owned_map.get(o.slug, 0) > 0)
+    ]
+
+    candidate_tokens: set[str] = set()
+    for it in distinct.values():
+        fq = _ingame_picker_name(it).lower()
+        for w in re.findall(r"[a-z]{3,}", fq):
+            if w not in {"the", "for", "and", "perm"}:
+                candidate_tokens.add(w)
+
+    ranked_clusters: list[tuple[int, int, int, str, list[str]]] = []
+    for tok in sorted(candidate_tokens):
+        matched_slugs = [
+            sl for sl, it in distinct.items()
+            if tok in _ingame_picker_name(it).lower()
+        ]
+        if len(matched_slugs) < 2:
+            continue
+        matched_items = [distinct[sl] for sl in matched_slugs]
+        above_distractors = 0
+        any_distractors = 0
+        for o in pool_other:
+            if tok in _ingame_picker_name(o).lower():
+                any_distractors += 1
+                if any(_ranks_above_in_picker(o, mi) for mi in matched_items):
+                    above_distractors += 1
+        # Keep only ultra-clean shared searches (<= 1 unwanted item above them)
+        if above_distractors <= 1 and any_distractors <= 2:
+            ranked_clusters.append((-len(matched_slugs), above_distractors, len(tok), tok, matched_slugs))
+
+    ranked_clusters.sort()
+    assigned: dict[str, str] = {}
+    for _, _, _, tok, slugs in ranked_clusters:
+        free = [sl for sl in slugs if sl not in assigned]
+        if len(free) >= 2:
+            for sl in free:
+                assigned[sl] = tok
+    return assigned
+
+
+def optimize_fill_steps(
+    pattern_items: list[tuple[FruitItem, int]],
+    *,
+    catalog_items: list[FruitItem] | None = None,
+    owned_stock: dict[str, int] | None = None,
+    smart_key: bool = True,
+    top_visible_limit: int = 6,
+    picker_ai: PickerSearchAI | None = None,
+) -> tuple[list[FillStep], int, int]:
+    """
+    AI Minimum-Effort Queue Optimizer:
+      1) Places Top-of-Bag visible items (rank <= 6 in your bag) FIRST -> 0 Ctrl+V, 0 scrolling.
+      2) Groups Shared-Screen pairs under 1 search token ('light' -> Light + Lightning).
+      3) Keeps duplicate copies together ('SAME_TILE' -> click again without re-pasting).
+      4) Uses self-learned shortest collision-free keys for deep-bag items.
+    Returns `(steps, searches_needed, naive_searches)`.
+    """
+    if not pattern_items:
+        return [], 0, 0
+
+    cat_list = list(catalog_items) if catalog_items else []
+    ranks = estimate_bag_grid_ranks(cat_list, owned_stock)
+    expanded: list[tuple[FruitItem, int]] = [
+        (it, max(1, int(cnt))) for it, cnt in pattern_items
+    ]
+    naive_total = sum(cnt for _, cnt in expanded)
+
+    top_entries: list[tuple[int, FruitItem, int]] = []
+    search_entries: list[tuple[int, int, FruitItem, int]] = []
+    for orig_idx, (it, cnt) in enumerate(expanded):
+        rank_num = ranks.get(it.slug, (999, 0))[0]
+        if ranks and 1 <= rank_num <= top_visible_limit:
+            top_entries.append((rank_num, it, cnt))
+        else:
+            search_entries.append((orig_idx, rank_num if rank_num < 999 else 0, it, cnt))
+
+    top_entries.sort(key=lambda t: (t[0], -int(t[1].physical_value or 0), t[1].name))
+    shared_map = _find_shared_queries(
+        [it for _, _, it, _ in search_entries], cat_list, owned_stock
+    ) if cat_list else {}
+
+    per_slug_query: dict[str, tuple[str, str]] = {}
+    for it, _ in expanded:
+        if it.slug in per_slug_query:
+            continue
+        if it.slug in shared_map:
+            sq = shared_map[it.slug]
+            partners = [
+                o_it.name for _, _, o_it, _ in search_entries
+                if o_it.slug != it.slug and shared_map.get(o_it.slug) == sq
+            ]
+            p_txt = " & ".join(partners[:2])
+            hint = f"⚡ AI Shared Search '{sq}' — click {it.name} + {p_txt} (1 search!)" if partners else ""
+            per_slug_query[it.slug] = (sq, hint)
+        else:
+            use_sk = smart_key and not (picker_ai is not None and picker_ai.should_avoid_short(it.slug))
+            q, ch = compute_search_plan(
+                it,
+                catalog_items=catalog_items,
+                owned_stock=owned_stock,
+                smart_key=use_sk,
+            )
+            per_slug_query[it.slug] = (q, ch)
+
+    # Order Tier-2 entries preserving input order while clustering shared-query siblings adjacent
+    first_idx_by_q: dict[str, int] = {}
+    for orig_idx, _, it, _ in search_entries:
+        q_k = per_slug_query[it.slug][0]
+        if q_k not in first_idx_by_q:
+            first_idx_by_q[q_k] = orig_idx
+    search_entries.sort(key=lambda t: (first_idx_by_q[per_slug_query[t[2].slug][0]], t[0]))
+
+    steps: list[FillStep] = []
+    slot_num = 1
+
+    # Tier 1: Top-of-bag items placed BEFORE typing in Search
+    for rank_num, it, cnt in top_entries:
+        q, ch = per_slug_query[it.slug]
+        for copy_i in range(cnt):
+            reason = "TOP_OF_BAG" if copy_i == 0 else "SAME_TILE"
+            steps.append(
+                FillStep(
+                    item=it,
+                    search_text=q,
+                    slot_num=slot_num,
+                    placed=False,
+                    collision_hint=ch,
+                    skip_search=True,
+                    skip_reason=reason,
+                    grid_rank=rank_num,
+                )
+            )
+            slot_num += 1
+
+    # Tier 2: Grouped searched items
+    active_query = ""
+    for _, rank_num, it, cnt in search_entries:
+        q, ch = per_slug_query[it.slug]
+        eff_rank = rank_num
+        for copy_i in range(cnt):
+            if copy_i > 0:
+                skip = True
+                reason = "SAME_TILE"
+            elif q == active_query and active_query:
+                skip = True
+                reason = "SHARED_QUERY"
+            else:
+                skip = False
+                reason = ""
+                active_query = q
+            steps.append(
+                FillStep(
+                    item=it,
+                    search_text=q,
+                    slot_num=slot_num,
+                    placed=False,
+                    collision_hint=ch,
+                    skip_search=skip,
+                    skip_reason=reason,
+                    grid_rank=eff_rank,
+                )
+            )
+            slot_num += 1
+
+    searches_needed = sum(1 for s in steps if not s.skip_search)
+    return steps, searches_needed, naive_total
 
 
 class TradeFillQueue:
@@ -533,14 +858,19 @@ class TradeFillQueue:
       - Tracks live click verification & opponent no-space rejections with instant UI status!
     """
 
-    def __init__(self) -> None:
+    def __init__(self, picker_ai: PickerSearchAI | None = None) -> None:
         self._lock = threading.RLock()
+        self._picker_ai: PickerSearchAI | None = picker_ai
         self._active: bool = False
         self._pattern_index: int = -1
         self._pattern_tag: str = ""
         self._direction: str = "add_yours"
         self._target_name: str = ""
         self._steps: list[FillStep] = []
+        self._searches_needed: int = 0
+        self._naive_searches: int = 0
+        self._step_started_ts: float = 0.0
+        self._saw_scroll_on_step: bool = False
         self._base_counts: Counter = Counter()         # Pre-existing Left fruits for "add_yours"
         self._initial_offer_counts: Counter = Counter()  # Snapshot at activate() so swap_yours never loops!
         self._base_beli: int = 0
@@ -588,6 +918,10 @@ class TradeFillQueue:
             self._direction = "add_yours"
             self._target_name = ""
             self._steps = []
+            self._searches_needed = 0
+            self._naive_searches = 0
+            self._step_started_ts = 0.0
+            self._saw_scroll_on_step = False
             self._base_counts = Counter()
             self._initial_offer_counts = Counter()
             self._base_beli = 0
@@ -613,28 +947,15 @@ class TradeFillQueue:
         live_your_beli: int | None = None,
         smart_key: bool = True,
     ) -> str:
-        """Select a suggestion [1..4] and immediately prepare step 1 in the clipboard."""
+        """Select a suggestion [1..4], optimize step order to cut Ctrl+V/scrolls, and prep step 1."""
         with self._lock:
-            steps: list[FillStep] = []
-            slot_num = 1
-            for it, cnt in pattern.items:
-                q, c_hint = compute_search_plan(
-                    it,
-                    catalog_items=catalog_items,
-                    owned_stock=owned_stock,
-                    smart_key=smart_key,
-                )
-                for _ in range(max(1, cnt)):
-                    steps.append(
-                        FillStep(
-                            item=it,
-                            search_text=q,
-                            slot_num=slot_num,
-                            placed=False,
-                            collision_hint=c_hint,
-                        )
-                    )
-                    slot_num += 1
+            steps, searches_needed, naive_total = optimize_fill_steps(
+                list(pattern.items),
+                catalog_items=catalog_items,
+                owned_stock=owned_stock,
+                smart_key=smart_key,
+                picker_ai=self._picker_ai,
+            )
 
             init_counts = Counter()
             for d in current_your_offer:
@@ -657,6 +978,10 @@ class TradeFillQueue:
             self._direction = pattern.direction
             self._target_name = pattern.target_item.name if pattern.target_item else ""
             self._steps = steps
+            self._searches_needed = searches_needed
+            self._naive_searches = naive_total
+            self._step_started_ts = time.monotonic()
+            self._saw_scroll_on_step = False
             self._base_counts = base
             self._initial_offer_counts = init_counts
             self._base_beli = base_beli
@@ -681,9 +1006,16 @@ class TradeFillQueue:
                 copy_to_clipboard(nxt.search_text)
                 self._last_copied_idx = nxt.slot_num
                 self._last_copied_ts = time.monotonic()
+                saved = max(0, naive_total - searches_needed)
+                saved_s = f" (Saved {saved} Ctrl+V)" if saved > 0 else ""
+                if nxt.skip_reason == "TOP_OF_BAG":
+                    return (
+                        f"TOP #{nxt.grid_rank} IN BAG #{pattern_index + 1}: "
+                        f"Click '{nxt.item.name}' directly — NO Ctrl+V!{saved_s}"
+                    )
                 return (
-                    f"COPIED #{pattern_index + 1}: '{nxt.search_text}' → {nxt.item.name} "
-                    f"• Paste Ctrl+V or [F1] in Search!"
+                    f"COPIED #{pattern_index + 1}: '{nxt.search_text}' → {nxt.item.name}"
+                    f"{saved_s} • Paste Ctrl+V or [F1] in Search!"
                 )
             return f"QUEUE #{pattern_index + 1} — All fruits already placed ✓"
 
@@ -881,6 +1213,7 @@ class TradeFillQueue:
             if picker_scrolling:
                 self._scroll_grace_until = time.monotonic() + 1.2
                 self._unadded_click_streak = 0
+                self._saw_scroll_on_step = True
 
             if picker_open:
                 # Reconcile any step already visible in current_your_offer beyond _base_counts
@@ -910,7 +1243,7 @@ class TradeFillQueue:
                     _item_trade_beli(s.item) for s in self._steps if s.placed
                 )
                 nxt_beli = _item_trade_beli(nxt.item)
-                advanced_name = ""
+                advanced_step: FillStep | None = None
 
                 if live_your_beli is not None and live_your_beli > expected_beli_now:
                     delta_beli = live_your_beli - expected_beli_now
@@ -919,9 +1252,9 @@ class TradeFillQueue:
                         tol_n = max(25_000, int(nxt_beli * 0.15))
                         if abs(delta_beli - nxt_beli) <= tol_n:
                             nxt.placed = True
-                            advanced_name = nxt.item.name
+                            advanced_step = nxt
                     # 2) Out-of-order match: user placed step #2 or #3 before #1!
-                    if not advanced_name:
+                    if advanced_step is None:
                         for cand_st in self._steps:
                             if cand_st.placed or cand_st.slot_num == nxt.slot_num:
                                 continue
@@ -930,7 +1263,7 @@ class TradeFillQueue:
                                 tol_c = max(25_000, int(cb * 0.15))
                                 if abs(delta_beli - cb) <= tol_c:
                                     cand_st.placed = True
-                                    advanced_name = cand_st.item.name
+                                    advanced_step = cand_st
                                     self.last_out_of_order = True
                                     break
                 elif nxt_beli == 0:
@@ -944,12 +1277,26 @@ class TradeFillQueue:
                         and (now - self._pending_zero_beli_ts) >= 0.42
                     ):
                         nxt.placed = True
-                        advanced_name = nxt.item.name
+                        advanced_step = nxt
                         self._pending_zero_beli_ts = 0.0
                         self._pending_zero_beli_slot = -1
 
-                if not advanced_name:
+                if advanced_step is None:
                     return None
+
+                advanced_name = advanced_step.item.name
+                now_done = time.monotonic()
+                if self._picker_ai is not None and not advanced_step.skip_search:
+                    step_sec = (now_done - self._step_started_ts) if self._step_started_ts > 0.0 else 1.5
+                    was_short = len(advanced_step.search_text) < len(_full_picker_query(advanced_step.item))
+                    self._picker_ai.record_step_outcome(
+                        advanced_step.item.slug,
+                        elapsed_sec=step_sec,
+                        saw_scroll=self._saw_scroll_on_step,
+                        was_short_key=was_short,
+                    )
+                self._step_started_ts = now_done
+                self._saw_scroll_on_step = False
 
                 placed_n = sum(1 for s in self._steps if s.placed)
                 total_n = len(self._steps)
@@ -959,16 +1306,28 @@ class TradeFillQueue:
                 if nxt_after is None:
                     self._was_done = True
                     self._event_state = "ADDED"
-                    self._event_until = time.monotonic() + 3.5
+                    self._event_until = now_done + 3.5
                     self._event_title = f"✅ {advanced_name} ADDED ({total_n}/{total_n})!"
                     self._event_sub = "✓ ALL FRUITS IN TRADE — Close Search & Check W/F/L!"
                     return f"✓ ALL {total_n}/{total_n} FRUITS ADDED!"
-                copy_to_clipboard(nxt_after.search_text)
+
                 self._last_copied_idx = nxt_after.slot_num
-                self._last_copied_ts = time.monotonic()
+                self._last_copied_ts = now_done
                 self._event_state = "ADDED"
-                self._event_until = time.monotonic() + 3.0
+                self._event_until = now_done + 3.0
                 self._event_title = f"✅ {advanced_name} ADDED ({placed_n}/{total_n})!"
+
+                if nxt_after.skip_reason == "SAME_TILE":
+                    self._event_sub = f"👆 Click {nxt_after.item.name} AGAIN (Still on screen — NO Ctrl+V!)"
+                    return f"✓ Added {advanced_name} ({placed_n}/{total_n}) • Click {nxt_after.item.name} again (NO Ctrl+V)!"
+                if nxt_after.skip_reason == "SHARED_QUERY":
+                    self._event_sub = f"👆 Click {nxt_after.item.name} NOW (Shown by '{nxt_after.search_text}'!)"
+                    return f"✓ Added {advanced_name} ({placed_n}/{total_n}) • Click {nxt_after.item.name} now!"
+
+                copy_to_clipboard(nxt_after.search_text)
+                if nxt_after.skip_reason == "TOP_OF_BAG":
+                    self._event_sub = f"👆 TOP #{nxt_after.grid_rank} in Bag: Click {nxt_after.item.name} directly!"
+                    return f"✓ Added {advanced_name} ({placed_n}/{total_n}) • TOP #{nxt_after.grid_rank}: Click {nxt_after.item.name}"
                 self._event_sub = (
                     nxt_after.collision_hint
                     or f"➡ NEXT in Ctrl+V: '{nxt_after.search_text}' → {nxt_after.item.name}"
@@ -1080,12 +1439,18 @@ class TradeFillQueue:
                     slot_num=s.slot_num,
                     placed=s.placed,
                     collision_hint=s.collision_hint,
+                    skip_search=s.skip_search,
+                    skip_reason=s.skip_reason,
+                    grid_rank=s.grid_rank,
                 )
                 for s in self._steps
             ]
             nxt = next((s for s in steps_copy if not s.placed), None)
             placed_n = sum(1 for s in steps_copy if s.placed)
             is_done = len(steps_copy) > 0 and nxt is None
+            naive_n = self._naive_searches or len(steps_copy)
+            need_n = self._searches_needed if self._searches_needed >= 0 else len(steps_copy)
+            saved_n = max(0, naive_n - need_n)
 
             # Compute crystal-clear live action state for the Left Monitor card!
             click_age = (now - self._last_tile_click_ts) if self._last_tile_click_ts > 0.0 else 999.0
@@ -1120,8 +1485,18 @@ class TradeFillQueue:
                 s_sub = "If he's FULL or 0 left → press [Alt+X] to skip & swap!"
             elif nxt is not None:
                 a_state = "READY"
-                s_title = f"📋 Ctrl+V [{placed_n + 1}/{len(steps_copy)}]: '{nxt.search_text}' → {nxt.item.name}"
-                s_sub = nxt.collision_hint or f"Paste (Ctrl+V / F1) in Search; select '{nxt.item.name}' by its label."
+                if nxt.skip_reason == "TOP_OF_BAG":
+                    s_title = f"👆 TOP #{nxt.grid_rank} [{placed_n + 1}/{len(steps_copy)}]: Click '{nxt.item.name}'"
+                    s_sub = nxt.collision_hint or "Visible at top of bag — Zero Ctrl+V & Zero Scroll!"
+                elif nxt.skip_reason == "SAME_TILE":
+                    s_title = f"👆 CLICK '{nxt.item.name}' AGAIN [{placed_n + 1}/{len(steps_copy)}]"
+                    s_sub = "Still open on screen — Click again (NO Ctrl+V!)"
+                elif nxt.skip_reason == "SHARED_QUERY":
+                    s_title = f"⚡ CLICK '{nxt.item.name}' NOW [{placed_n + 1}/{len(steps_copy)}]"
+                    s_sub = f"Already visible under '{nxt.search_text}' — NO extra typing!"
+                else:
+                    s_title = f"📋 Ctrl+V [{placed_n + 1}/{len(steps_copy)}]: '{nxt.search_text}' → {nxt.item.name}"
+                    s_sub = nxt.collision_hint or f"Paste Ctrl+V or press [F1] (auto-clears & types!)"
             else:
                 a_state = "READY"
                 s_title = ""
@@ -1142,4 +1517,7 @@ class TradeFillQueue:
                 status_sub=s_sub,
                 rejected_fruits=rej,
                 receiver_cap=rcap,
+                searches_needed=need_n,
+                naive_searches=naive_n,
+                searches_saved=saved_n,
             )

@@ -1,4 +1,4 @@
-import { FruitIcon, RoleCrown } from "./FruitIcon";
+import { FruitIcon, StyledUserName } from "./FruitIcon";
 import { TabId } from "../hooks/useHashRoute";
 import {
   CalcSlotItem,
@@ -169,9 +169,8 @@ export function TradeListingCard({
           )}
           <div style={{ minWidth: 0 }}>
             <div className="controls-row" style={{ gap: 5, flexWrap: "nowrap" }}>
-              <RoleCrown role={seller?.site_role} lang={lang} />
               <strong className="vl-item-name" style={{ fontSize: "0.94rem" }}>
-                {seller?.display_name || "Trader"}
+                <StyledUserName name={seller?.display_name || "Trader"} profile={seller} lang={lang} />
               </strong>
             </div>
             <div className="muted" style={{ fontSize: "0.74rem" }}>

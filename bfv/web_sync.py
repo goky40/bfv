@@ -135,56 +135,167 @@ class WebSyncClient:
             "device_label": device_label or get_desktop_device_label(),
         }
 
+    def _post_hub_api(
+        self,
+        payload: dict[str, Any],
+        *,
+        require_token: bool = True,
+        timeout_sec: float = 12.0,
+    ) -> tuple[bool, dict[str, Any], str]:
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "apikey": self.publishable_key,
+        }
+        if require_token:
+            token = self.load_token()
+            if not token:
+                return False, {}, "No Web Hub sync token saved yet. Click 'Sign in with Gmail' first."
+            if not token.startswith("bfv_sync_"):
+                return False, {}, "Invalid sync token format (must start with bfv_sync_)."
+            headers["x-bfv-sync-token"] = token
+
+        url = f"{self.hub_url}/functions/v1/hub-api"
+        try:
+            with httpx.Client(timeout=timeout_sec) as client:
+                resp = client.post(url, json=payload, headers=headers)
+            data = (
+                resp.json()
+                if resp.headers.get("content-type", "").startswith("application/json")
+                else {}
+            )
+            if not isinstance(data, dict):
+                data = {}
+            if resp.status_code == 403 or data.get("banned"):
+                reason = str(data.get("reason") or "Account or device banned")
+                return False, data, f"🚫 Rejected by BFV Hub: {reason}"
+            if resp.status_code >= 400 or not data.get("ok"):
+                err = str(data.get("error") or f"HTTP {resp.status_code}")
+                return False, data, f"BFV Hub error: {err}"
+            return True, data, "OK"
+        except Exception as exc:
+            return False, {}, f"Network error contacting BFV Hub: {exc}"
+
     def sync_bag(
         self,
         stock: dict[str, int],
         verified_trades_count: int = 0,
         timeout_sec: float = 12.0,
     ) -> tuple[bool, str]:
-        token = self.load_token()
-        if not token:
-            return False, "No Web Hub sync token saved yet. Click 'Sign in with Gmail' first."
-        if not token.startswith("bfv_sync_"):
-            return False, "Invalid sync token format (must start with bfv_sync_)."
-
         payload = self.build_sanitized_payload(stock, verified_trades_count=verified_trades_count)
-        url = f"{self.hub_url}/functions/v1/hub-api"
-        headers = {
-            "Content-Type": "application/json",
-            "apikey": self.publishable_key,
-            "x-bfv-sync-token": token,
+        ok, data, err_msg = self._post_hub_api(payload, require_token=True, timeout_sec=timeout_sec)
+        if not ok:
+            return False, err_msg.replace("BFV Hub error:", "Sync failed:")
+
+        state = {
+            "email_normalized": str(data.get("email_normalized") or ""),
+            "device_code": str(data.get("device_code") or ""),
+            "wallet_egp": float(data.get("wallet_egp") or 0),
+            "wallet_usdt": float(data.get("wallet_usdt") or 0),
+            "devices_count": len(data.get("devices") or []),
+            "devices": data.get("devices") or [],
+            "latest_release": data.get("latest_release") or {},
         }
-        try:
-            with httpx.Client(timeout=timeout_sec) as client:
-                resp = client.post(url, json=payload, headers=headers)
-            data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
-            if resp.status_code == 403 or data.get("banned"):
-                reason = str(data.get("reason") or "Account or device banned")
-                return False, f"🚫 Sync rejected: {reason}"
-            if resp.status_code >= 400 or not data.get("ok"):
-                err = str(data.get("error") or f"HTTP {resp.status_code}")
-                return False, f"Sync failed: {err}"
+        self.save_state(state)
 
-            state = {
-                "email_normalized": str(data.get("email_normalized") or ""),
-                "device_code": str(data.get("device_code") or ""),
-                "wallet_egp": float(data.get("wallet_egp") or 0),
-                "wallet_usdt": float(data.get("wallet_usdt") or 0),
-                "devices_count": len(data.get("devices") or []),
-                "devices": data.get("devices") or [],
-                "latest_release": data.get("latest_release") or {},
-            }
-            self.save_state(state)
+        cnt = int(data.get("synced_types", len(payload["items"])))
+        dev = state["device_code"] or "DEV-OK"
+        rel = state["latest_release"]
+        upd_note = ""
+        if isinstance(rel, dict) and rel.get("version") and str(rel["version"]) != APP_VERSION:
+            upd_note = f" • ⬆ Update v{rel['version']} available!"
+        return True, f"✓ Synced {cnt} fruit types ({dev}){upd_note}"
 
-            cnt = int(data.get("synced_types", len(payload["items"])))
-            dev = state["device_code"] or "DEV-OK"
-            rel = state["latest_release"]
-            upd_note = ""
-            if isinstance(rel, dict) and rel.get("version") and str(rel["version"]) != APP_VERSION:
-                upd_note = f" • ⬆ Update v{rel['version']} available!"
-            return True, f"✓ Synced {cnt} fruit types ({dev}){upd_note}"
-        except Exception as exc:
-            return False, f"Network error syncing to BFV Hub: {exc}"
+    @staticmethod
+    def _sanitize_trade_slots(slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for entry in (slots or [])[:4]:
+            if not isinstance(entry, dict):
+                continue
+            slug = str(entry.get("slug") or "").strip().lower()
+            qty = max(1, min(10, int(entry.get("qty") or 1)))
+            mode = "perm" if str(entry.get("mode") or "").lower() == "perm" else "physical"
+            if slug:
+                out.append({"slug": slug, "qty": qty, "mode": mode})
+        return out
+
+    def publish_listing(
+        self,
+        offering: list[dict[str, Any]],
+        wanting: list[dict[str, Any]] | None = None,
+        notes: str = "",
+        open_to_offers: bool = True,
+        listing_type: str = "trade",
+        mode: str = "physical",
+        timeout_sec: float = 12.0,
+    ) -> tuple[bool, dict[str, Any], str]:
+        """Publish a verified trade listing directly to BFV Hub via `hub-api`."""
+        off_clean = self._sanitize_trade_slots(offering)
+        want_clean = self._sanitize_trade_slots(wanting or [])
+        if not off_clean:
+            return False, {}, "Select at least one fruit/item to offer."
+        payload = {
+            "action": "publish_hub_listing",
+            "listing_type": listing_type,
+            "mode": "perm" if mode == "perm" else "physical",
+            "offering": off_clean,
+            "wanting": want_clean,
+            "notes": str(notes or "").strip()[:240],
+            "open_to_offers": bool(open_to_offers),
+            "desktop_machine_sig": compute_machine_signature(),
+            "device_label": get_desktop_device_label(),
+        }
+        ok, data, msg = self._post_hub_api(payload, require_token=True, timeout_sec=timeout_sec)
+        if not ok:
+            return False, data, msg
+        lid = data.get("listing_id")
+        ver = "Bag Verified ✓" if data.get("bag_verified") else "Active"
+        return True, data, f"✓ Published deal #{lid} on BFV Hub ({ver})"
+
+    def submit_offer(
+        self,
+        listing_id: int,
+        offered: list[dict[str, Any]],
+        note: str = "",
+        mode: str = "physical",
+        timeout_sec: float = 12.0,
+    ) -> tuple[bool, dict[str, Any], str]:
+        """Submit a trade offer on an active BFV Hub listing directly from desktop."""
+        clean_id = int(listing_id or 0)
+        off_clean = self._sanitize_trade_slots(offered)
+        if clean_id <= 0 or not off_clean:
+            return False, {}, "Invalid listing or empty offer items."
+        payload = {
+            "action": "submit_hub_offer",
+            "listing_id": clean_id,
+            "offered": off_clean,
+            "note": str(note or "").strip()[:240],
+            "mode": "perm" if mode == "perm" else "physical",
+            "desktop_machine_sig": compute_machine_signature(),
+            "device_label": get_desktop_device_label(),
+        }
+        ok, data, msg = self._post_hub_api(payload, require_token=True, timeout_sec=timeout_sec)
+        if not ok:
+            return False, data, msg
+        oid = data.get("offer_id")
+        return True, data, f"✓ Sent offer #{oid} to BFV Hub listing #{clean_id}!"
+
+    def fetch_hub_listings(
+        self,
+        limit: int = 30,
+        timeout_sec: float = 10.0,
+    ) -> tuple[bool, list[dict[str, Any]], str]:
+        """Fetch active BFV Hub listings (public read via `hub-api`)."""
+        ok, data, msg = self._post_hub_api(
+            {"action": "list_hub_trades", "limit": max(1, min(50, int(limit or 30)))},
+            require_token=False,
+            timeout_sec=timeout_sec,
+        )
+        if not ok:
+            return False, [], msg
+        rows = data.get("listings")
+        if not isinstance(rows, list):
+            rows = []
+        return True, rows, f"Loaded {len(rows)} active BFV Hub listing(s)"
 
     def connect_via_gmail_browser(
         self,

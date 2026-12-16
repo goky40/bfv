@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
-import { FruitIcon, RoleCrown } from "../components/FruitIcon";
+import { FruitIcon, StyledUserName } from "../components/FruitIcon";
 import { ItemPickerModal } from "../components/ItemPickerModal";
 import { MakeOfferModal } from "../components/MakeOfferModal";
 import { RateTraderModal } from "../components/RateTraderModal";
@@ -815,8 +815,9 @@ export function TradesPage({
                         <div key={off.id} className="trade-offer-row">
                           <div className="controls-row" style={{ justifyContent: "space-between" }}>
                             <div>
-                              <RoleCrown role={bidder?.site_role} lang={lang} />
-                              <strong>{bidder?.display_name || "Bidder"}</strong>{" "}
+                              <strong>
+                                <StyledUserName name={bidder?.display_name || "Bidder"} profile={bidder} lang={lang} />
+                              </strong>{" "}
                               <span className="muted">→ #{off.listing_id}</span>
                               {parentListing && (
                                 <span className="muted" style={{ fontSize: "0.78rem" }}>
@@ -1116,8 +1117,9 @@ export function TradesPage({
                     )}
                     <div>
                       <div>
-                        <RoleCrown role={profile.site_role} lang={lang} />
-                        <strong>{profile.display_name}</strong>
+                        <strong>
+                          <StyledUserName name={profile.display_name} profile={profile} lang={lang} showTitle />
+                        </strong>
                       </div>
                       <div className="muted" style={{ fontSize: "0.78rem" }}>
                         {profile.roblox_verified ? `@${profile.roblox_username}` : "Web Member"}

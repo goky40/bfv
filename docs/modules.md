@@ -30,9 +30,11 @@
 | `economy.py` | مخزن الاقتصاد المعزول لكل حساب (`economy_<uid>.json`: تجاوزات الإعدادات، أهداف الشراء/البيع، أساس التكلفة، وملخص المقاييس الأربعة). |
 | `i18n.py` | قاموس الترجمة الموحّد (`en` / `ar`) لواجهة التحكم بدون خلط لغات (`tr` / `normalize_lang`). |
 | `logic_auditor.py` | حارس حي ينقّي اقتراحات التداول من مخالفات الربح/السعة/`Beli` ويسجّل الحالات الشاذة للتشخيص. |
+| `market_feed_learner.py` | متتبّع سلوك صفقات `/trades` الحي (`Live /trades Crowd-Behavior Tracer`) وعقل السوق المفصول بين `Perm` و`Physical` (`slug:perm` / `slug:physical`). |
 | `market_intel.py` | لقطات الأسعار المجمّعة (`price_history.json`)، حساب فروق الأسعار، تقديرات رادار السوق الاسترشادية (`Estimate`)، أثر المحفظة، وفاحص الصفقات الافتراضية (`What-If`). |
 | `ml_model.py` | استخراج السمات، توليد/زيادة بيانات التدريب، ومصنفات الفاكهة والكمية والخانات. |
 | `models.py` | نماذج البيانات المشتركة والتحويلات بين القيمة الرقمية والنصية. |
+| `nl_commands.py` | محلل أوامر اللغة الطبيعية (عربي/إنجليزي) وملخّص الأخطاء البشرية من السجلات الآمنة (`summarize_error_logs` / `explain_error_message`). |
 | `overlay.py` | نافذة HUD الشفافة، الرسم، الاختصارات، وعرض الاقتراحات والتنبيهات. |
 | `overlay_recorder.py` | تسجيل أحداث الواجهة ولقطات تصحيح التخطيط. |
 | `sandbox_browser.py` | متصفح `QtWebEngine` داخلي معزول لكل جلسة لاعتراض بروتوكول `roblox-player:` (الوضع الافتراضي لفتح الحسابات من قائمة `account_menu.py`، وليس نقطة تشغيل الـOverlay). |
@@ -41,18 +43,37 @@
 | `smart_audio.py` | إشارات صوتية خفيفة للحالات المحددة في المنطق. |
 | `trade_awareness.py` | محرك الوعي السياقي والإدراك اللحظي (`TradeAwarenessEngine` / `AwarenessSnapshot`) بأربع طبقات (< 1ms/frame محلياً): المرحلة، نية المستخدم، إشارات الخصم، والثقة الذاتية. |
 | `trade_hunter.py` | صائد صفقات الفوز من الشنطة (`AITradeHunter`)، فاحص إعلانات `/trades` واللصق السريع، وحلقة التعلّم الذاتي (`AIHunterWeightsStore`) + مدرب Ollama المحلي المنقّح. |
+| `trades_browser.py` | متصفح تداول ودردشة مدمج داخل التطبيق (`TradesBrowserWindow` عبر `QtWebEngine` بملف تعريف دائم لتسجيل الدخول، العروض، والدردشة على `/trades` و`BFV Hub`). |
 | `trade_flight_recorder.py` | حفظ أحداث جلسة التداول وبعض الإطارات المفتاحية والتقرير المجمع للتعلّم والتحليل. |
 | `trade_ledger.py` | سجل التداول، حد الاستخدام، حارس تبدّل العرض، وتتبع تأكيد إتمام التداول. |
 | `web_sync.py` | جسر المزامنة الاختياري (`WebSyncClient` و`compute_machine_signature`) لرفع لقطة الشنطة المنقّحة وبصمة الجهاز المشفّرة (`SHA-256` -> HMAC) إلى موقع BFV Hub على Supabase. |
+
+## موقع الويب والمزامنة (`web/` + Supabase + GitHub Actions)
+
+> **إلزامي قبل أي تعديل هنا:** اقرأ [docs/security-architecture.md](security-architecture.md) أولاً.
+
+| المسار | الدور |
+|---|---|
+| [web/](../web) | تطبيق الويب (React 19 + TypeScript + Vite + `@supabase/supabase-js`) المنشور على `gh-pages`. البناء عبر `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`). |
+| `web/src/pages/` | الصفحات الرئيسية: `CalculatorPage.tsx`، `StockPage.tsx`، `TradesPage.tsx`، `ValueListPage.tsx`. |
+| `web/src/hooks/` | خطافات الحالة والبيانات: `useHashRoute.ts`، `useStock.ts`، `useTradesHub.ts`. |
+| `web/src/lib/` | المنطق والاتصال: `bfvMath.ts`، `antiScam.ts`، `tradeIntents.ts`، `ranks.ts` (رتب وألوان RSPS)، `supabase.ts`، `i18n.ts`، `geoLang.ts`، `types.ts`. |
+| `web/src/components/` | المكوّنات المشتركة: `CommandSearch.tsx`، `FruitIcon.tsx` (`StyledUserName` + أيقونات RSPS)، `AdminPriceAndRanksPanel.tsx`، `ItemPickerModal.tsx`، `MakeOfferModal.tsx`، `RateTraderModal.tsx`، `TradeListingCard.tsx`. |
+| [supabase/functions/hub-api/index.ts](../supabase/functions/hub-api/index.ts) | دالة Supabase Edge Function المسؤولة عن عمليات الكتابة المحمية وواجهات Hub API. |
+| [scripts/sync_market_to_supabase.py](../scripts/sync_market_to_supabase.py) | سكربت المزامنة (`--mode stock \| catalog \| both`) لرفع الستوك الحي وقيم الكتالوج وتاريخ 7 أيام إلى Supabase. |
+| [.github/workflows/sync-bfv.yml](../.github/workflows/sync-bfv.yml) | جدولة GitHub Actions التلقائية لتشغيل `sync_market_to_supabase.py` (`4,19,34,49 * * * *` للستوك و`7 * * * *` للكتالوج، أو يدوياً عبر `workflow_dispatch`). |
 
 ## أين تبدأ حسب نوع التغيير؟
 
 - تعديل شكل/محتوى الـHUD: `bfv/overlay.py` ثم `OverlayState` وتحديثه في `main.py`.
 - تعديل التعرّف أو استقراره: `bfv/detector.py` و`bfv/ml_model.py`، ثم تنسيق النتائج في `main.py`.
 - تعديل قواعد الربح والاقتراحات: `bfv/advisor.py`؛ راجع قيود Beli والسعة في تقييمات التداول.
-- تعديل إدخال البحث أو قائمة الفاكهة: `bfv/search_helper.py` مع أحداث F1 وAlt في `bfv/overlay.py` و`main.py`.
+- تعديل صائد الصفقات أو تعلّم السوق أو Ollama المحلي: `bfv/trade_hunter.py` و`bfv/market_feed_learner.py`.
+- تعديل إدخال البحث أو خطة ملء الشنطة الذكية: `bfv/search_helper.py` مع أحداث `F1` و`Alt` في `bfv/overlay.py` و`main.py` (بدون أي نقرات تلقائية داخل Roblox).
+- تعديل محلل الأوامر أو ملخص الأخطاء: `bfv/nl_commands.py`.
 - تعديل حفظ سجل/جلسة: `bfv/trade_ledger.py` أو `bfv/trade_flight_recorder.py`، وانتبه لبيانات الحساب والصور.
 - تعديل الإعدادات: `bfv/config.py` و`config.json`، ثم مسار إعادة التحميل في `main.py`.
+- تعديل موقع الويب أو المزامنة أو Supabase: راجع [docs/security-architecture.md](security-architecture.md) أولاً، ثم `web/src/` أو `supabase/functions/hub-api/index.ts` أو `scripts/sync_market_to_supabase.py` و`.github/workflows/sync-bfv.yml`.
 
 
 ## Verified data contracts (Patch 1-2.1)

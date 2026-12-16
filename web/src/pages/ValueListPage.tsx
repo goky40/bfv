@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { FruitIcon, RoleCrown } from "../components/FruitIcon";
+import { FruitIcon, StyledUserName } from "../components/FruitIcon";
 import { TabId } from "../hooks/useHashRoute";
 import {
   computeCashValuation,
@@ -201,8 +201,7 @@ export function ValueListPage({
                 <div key={l.id} className="h-scroll-card" style={{ minWidth: 230 }}>
                   <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 4 }}>
                     <strong>
-                      <RoleCrown role={seller?.site_role} lang={lang} />
-                      {seller?.display_name || "Trader"}
+                      <StyledUserName name={seller?.display_name || "Trader"} profile={seller} lang={lang} />
                     </strong>
                     <span className="badge badge-neutral">{l.listing_type}</span>
                   </div>

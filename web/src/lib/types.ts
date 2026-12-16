@@ -54,7 +54,11 @@ export interface ProfileRow {
   report_count: number;
   wallet_egp: number;
   wallet_usdt: number;
-  site_role?: "member" | "mod" | "admin";
+  site_role?: "member" | "mod" | "price_mod" | "admin";
+  rank_badge?: string;
+  name_color?: string;
+  name_glow?: boolean;
+  rank_title?: string;
   dm_policy?: "everyone" | "friends" | "closed";
   is_banned: boolean;
   ban_reason: string;
@@ -123,7 +127,11 @@ export interface AdminMemberRow {
   id: string;
   display_name: string;
   email_normalized: string;
-  site_role?: "member" | "mod" | "admin";
+  site_role?: "member" | "mod" | "price_mod" | "admin";
+  rank_badge?: string;
+  name_color?: string;
+  name_glow?: boolean;
+  rank_title?: string;
   roblox_user_id: string | null;
   roblox_username: string;
   roblox_verified: boolean;
@@ -148,6 +156,35 @@ export interface BagSnapshotRow {
   source: "desktop_sync" | "manual";
   desktop_verified: boolean;
   synced_at: string;
+}
+
+export interface PriceChangeRequestRow {
+  id: number;
+  slug: string;
+  item_name: string;
+  requester_id: string;
+  requester_name: string;
+  requester_role?: string;
+  requester_rank_badge?: string;
+  requester_name_color?: string;
+  requester_name_glow?: boolean;
+  requester_rank_title?: string;
+  requester_email?: string;
+  requester_roblox?: string;
+  old_physical: number;
+  old_perm: number;
+  old_demand: number;
+  old_trend: string;
+  new_physical: number;
+  new_perm: number;
+  new_demand: number;
+  new_trend: string;
+  new_icon_url?: string | null;
+  reason: string;
+  status: "pending" | "approved" | "rejected";
+  review_note?: string;
+  created_at: string;
+  reviewed_at?: string | null;
 }
 
 export interface MarketListingRow {
