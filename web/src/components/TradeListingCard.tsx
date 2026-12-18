@@ -2,7 +2,7 @@ import { FruitIcon, StyledUserName } from "./FruitIcon";
 import { TabId } from "../hooks/useHashRoute";
 import {
   CalcSlotItem,
-  computeCashValuation,
+  computeBagCashTotals,
   evaluateListingForMyBag,
   evaluateTradeWFL,
   formatValue,
@@ -124,11 +124,13 @@ export function TradeListingCard({
         )
       : null;
 
-  const offerCash = computeCashValuation(
-    listing.offering_bfv || 0,
+  const offerCash = computeBagCashTotals(
+    listing.offering_json ?? [],
+    catalogMap,
     kitsuneBfv,
     anchorEgp,
-    usdtEgp
+    usdtEgp,
+    listing.mode === "perm" ? "perm" : "physical"
   );
 
   const bagMatch =

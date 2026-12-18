@@ -33,25 +33,82 @@ export function computeCashValuation(
   return { fairEgp, fairUsdt, rate100mEgp };
 }
 
-export function computeBfvFromEgp(
-  egpValue: number,
-  kitsuneBfv: number,
-  anchorEgp: number
-): number {
-  if (egpValue <= 0 || kitsuneBfv <= 0 || anchorEgp <= 0) return 0;
-  const units = egpValue / anchorEgp;
-  return units * kitsuneBfv;
+export interface ItemCashValuation {
+  fairEgp: number;
+  fairUsdt: number;
+  rate100mEgp: number;
+  isCustomEgp: boolean;
+  isCustomUsdt: boolean;
+  isCustom: boolean;
 }
 
-export function computeBfvFromUsdt(
-  usdtValue: number,
+export function resolveItemCashValuation(
+  item: CatalogItem,
+  mode: "physical" | "perm",
   kitsuneBfv: number,
   anchorEgp: number,
   usdtToEgp: number
-): number {
-  if (usdtValue <= 0 || kitsuneBfv <= 0 || anchorEgp <= 0 || usdtToEgp <= 0) return 0;
-  const egpValue = usdtValue * usdtToEgp;
-  return computeBfvFromEgp(egpValue, kitsuneBfv, anchorEgp);
+): ItemCashValuation {
+  const bfvVal = itemValueForMode(item, mode);
+  const base = computeCashValuation(bfvVal, kitsuneBfv, anchorEgp, usdtToEgp);
+  const usePerm = mode === "perm" && !isSpecialCatalogItem(item);
+
+  const rawEgp = usePerm ? item.custom_perm_egp : item.custom_egp;
+  const rawUsdt = usePerm ? item.custom_perm_usdt : item.custom_usdt;
+  const customEgp = rawEgp != null && Number.isFinite(Number(rawEgp)) && Number(rawEgp) > 0 ? Number(rawEgp) : null;
+  const customUsdt = rawUsdt != null && Number.isFinite(Number(rawUsdt)) && Number(rawUsdt) > 0 ? Number(rawUsdt) : null;
+
+  let fairEgp = base.fairEgp;
+  let fairUsdt = base.fairUsdt;
+
+  if (customEgp !== null) {
+    fairEgp = customEgp;
+    fairUsdt = customUsdt !== null ? customUsdt : usdtToEgp > 0 ? customEgp / usdtToEgp : base.fairUsdt;
+  } else if (customUsdt !== null) {
+    fairUsdt = customUsdt;
+    fairEgp = usdtToEgp > 0 ? customUsdt * usdtToEgp : base.fairEgp;
+  }
+
+  return {
+    fairEgp,
+    fairUsdt,
+    rate100mEgp: base.rate100mEgp,
+    isCustomEgp: customEgp !== null,
+    isCustomUsdt: customUsdt !== null,
+    isCustom: customEgp !== null || customUsdt !== null,
+  };
+}
+
+export function computeBagCashTotals(
+  entries: BagEntry[],
+  catalogMap: Map<string, CatalogItem>,
+  kitsuneBfv: number,
+  anchorEgp: number,
+  usdtToEgp: number,
+  fallbackMode: "physical" | "perm" = "physical"
+): { fairEgp: number; fairUsdt: number; hasCustomPrice: boolean } {
+  let fairEgp = 0;
+  let fairUsdt = 0;
+  let hasCustomPrice = false;
+
+  for (const e of entries) {
+    if (isIntentSlug(e.slug)) continue;
+    const qty = Math.max(1, Number(e.qty) || 1);
+    const it = catalogMap.get(e.slug);
+    if (it) {
+      const mode: "physical" | "perm" = e.mode === "perm" || fallbackMode === "perm" ? "perm" : "physical";
+      const cv = resolveItemCashValuation(it, mode, kitsuneBfv, anchorEgp, usdtToEgp);
+      fairEgp += cv.fairEgp * qty;
+      fairUsdt += cv.fairUsdt * qty;
+      if (cv.isCustom) hasCustomPrice = true;
+    } else if ((e.unit_bfv ?? 0) > 0) {
+      const cv = computeCashValuation((e.unit_bfv ?? 0) * qty, kitsuneBfv, anchorEgp, usdtToEgp);
+      fairEgp += cv.fairEgp;
+      fairUsdt += cv.fairUsdt;
+    }
+  }
+
+  return { fairEgp, fairUsdt, hasCustomPrice };
 }
 
 export function itemValueForMode(item: CatalogItem, mode: "physical" | "perm"): number {
@@ -217,6 +274,10 @@ export function evaluateTradeWFL(
 ): TradeEvaluation {
   let giveBfv = 0;
   let getBfv = 0;
+  let giveEgp = 0;
+  let getEgp = 0;
+  let giveUsdt = 0;
+  let getUsdt = 0;
   let giveDemandSum = 0;
   let giveUnits = 0;
   let getDemandSum = 0;
@@ -228,6 +289,9 @@ export function evaluateTradeWFL(
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);
     giveBfv += itemValueForMode(it, slot.mode) * qty;
+    const cv = resolveItemCashValuation(it, slot.mode, kitsuneBfv, anchorEgp, usdtToEgp);
+    giveEgp += cv.fairEgp * qty;
+    giveUsdt += cv.fairUsdt * qty;
     const dem = slot.mode === "perm" && (it.perm_demand ?? 0) > 0 ? it.perm_demand! : it.demand;
     giveDemandSum += (dem || 0) * qty;
     giveUnits += qty;
@@ -239,6 +303,9 @@ export function evaluateTradeWFL(
     if (!it) continue;
     const qty = Math.max(1, Number(slot.qty) || 1);
     getBfv += itemValueForMode(it, slot.mode) * qty;
+    const cv = resolveItemCashValuation(it, slot.mode, kitsuneBfv, anchorEgp, usdtToEgp);
+    getEgp += cv.fairEgp * qty;
+    getUsdt += cv.fairUsdt * qty;
     const dem = slot.mode === "perm" && (it.perm_demand ?? 0) > 0 ? it.perm_demand! : it.demand;
     getDemandSum += (dem || 0) * qty;
     getUnits += qty;
@@ -261,9 +328,6 @@ export function evaluateTradeWFL(
   else if (diffPct >= -25) verdict = "LOSS";
   else verdict = "BIG_LOSS";
 
-  const giveCash = computeCashValuation(giveBfv, kitsuneBfv, anchorEgp, usdtToEgp);
-  const getCash = computeCashValuation(getBfv, kitsuneBfv, anchorEgp, usdtToEgp);
-
   return {
     giveBfv,
     getBfv,
@@ -272,12 +336,12 @@ export function evaluateTradeWFL(
     verdict,
     giveDemand: giveUnits > 0 ? giveDemandSum / giveUnits : 0,
     getDemand: getUnits > 0 ? getDemandSum / getUnits : 0,
-    giveEgp: giveCash.fairEgp,
-    getEgp: getCash.fairEgp,
-    diffEgp: getCash.fairEgp - giveCash.fairEgp,
-    giveUsdt: giveCash.fairUsdt,
-    getUsdt: getCash.fairUsdt,
-    diffUsdt: getCash.fairUsdt - giveCash.fairUsdt,
+    giveEgp,
+    getEgp,
+    diffEgp: getEgp - giveEgp,
+    giveUsdt,
+    getUsdt,
+    diffUsdt: getUsdt - giveUsdt,
   };
 }
 

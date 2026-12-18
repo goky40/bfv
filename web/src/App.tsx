@@ -17,8 +17,10 @@ import {
 } from "./lib/types";
 import {
   checkSuspiciousLinks,
+  computeBagCashTotals,
   computeCashValuation,
   formatValue,
+  resolveItemCashValuation,
 } from "./lib/bfvMath";
 import { validateUserTextForScamLinks } from "./lib/antiScam";
 import { t } from "./lib/i18n";
@@ -1782,7 +1784,7 @@ export default function App() {
                       <strong className="green">
                         {t(lang, "myBagItemsTitle")} {(myBag.items_json ?? []).length} types •{" "}
                         {formatValue(myBag.total_bfv)} (
-                        {computeCashValuation(myBag.total_bfv, kitsuneBfv, anchorEgp, usdtEgp).fairEgp.toFixed(1)} EGP)
+                        {computeBagCashTotals(myBag.items_json ?? [], catalogMap, kitsuneBfv, anchorEgp, usdtEgp, "physical").fairEgp.toFixed(1)} EGP)
                       </strong>
                       {myProfile?.roblox_username && (
                         <span className="badge badge-gold">@{myProfile.roblox_username}</span>
@@ -1790,8 +1792,11 @@ export default function App() {
                     </div>
                     <div className="controls-row">
                       {(myBag.items_json ?? []).map((it) => {
-                        const unitV = catalogMap.get(it.slug)?.physical_value ?? it.unit_bfv ?? 0;
-                        const cv = computeCashValuation(unitV * it.qty, kitsuneBfv, anchorEgp, usdtEgp);
+                        const catIt = catalogMap.get(it.slug);
+                        const unitCv = catIt
+                          ? resolveItemCashValuation(catIt, it.mode === "perm" ? "perm" : "physical", kitsuneBfv, anchorEgp, usdtEgp)
+                          : computeCashValuation(it.unit_bfv ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
+                        const cv = { fairEgp: unitCv.fairEgp * it.qty };
                         return (
                           <div
                             key={it.slug}
@@ -1899,7 +1904,7 @@ export default function App() {
             <div className="grid-cards">
               {bags.map((b) => {
                 const prof = profiles[b.user_id];
-                const cv = computeCashValuation(b.total_bfv, kitsuneBfv, anchorEgp, usdtEgp);
+                const cv = computeBagCashTotals(b.items_json ?? [], catalogMap, kitsuneBfv, anchorEgp, usdtEgp, "physical");
                 return (
                   <div key={b.user_id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
                     <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>

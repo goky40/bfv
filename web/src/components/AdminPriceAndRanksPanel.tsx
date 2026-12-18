@@ -1,22 +1,31 @@
 import { useEffect, useMemo, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import { FruitIcon, StyledUserName } from "./FruitIcon";
-import { computeBfvFromEgp, computeBfvFromUsdt, computeCashValuation, formatValue } from "../lib/bfvMath";
+import { computeCashValuation, formatValue, isSpecialCatalogItem } from "../lib/bfvMath";
 import { RSPS_RANK_PRESETS } from "../lib/ranks";
 import { supabase } from "../lib/supabase";
 import { AdminMemberRow, CatalogItem, Lang, PriceChangeRequestRow } from "../lib/types";
 
 type DraftRow = {
-  physical_value: string;
-  physical_value_egp: string;
-  physical_value_usdt: string;
-  perm_value: string;
-  demand: string;
-  trend: string;
-  icon_url: string;
+  custom_egp: string;
+  custom_usdt: string;
+  custom_perm_egp: string;
+  custom_perm_usdt: string;
 };
 
-const TRENDS = ["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable", "Underpaid", "Declining", "Lowering"];
+function normOptPrice(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+function fmtOptNum(val: number | null | undefined, suffix: string, prefix = ""): string {
+  if (val == null || !Number.isFinite(Number(val)) || Number(val) <= 0) return "Auto";
+  return `${prefix}${Number(val).toFixed(suffix === " EGP" ? 1 : 2)}${suffix}`;
+}
 
 export function FullCatalogPriceEditorPanel({
   lang,
@@ -47,6 +56,7 @@ export function FullCatalogPriceEditorPanel({
 }) {
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("ALL");
+  const [autoConvert, setAutoConvert] = useState(true);
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({});
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -89,23 +99,25 @@ export function FullCatalogPriceEditorPanel({
     return catalog.filter((c) => {
       if (catFilter !== "ALL" && c.category !== catFilter) return false;
       if (!q) return true;
-      return c.name.toLowerCase().includes(q) || c.slug.toLowerCase().includes(q);
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.arabic_name || "").toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q)
+      );
     });
   }, [catalog, search, catFilter]);
 
+  function getBaseDraft(c: CatalogItem): DraftRow {
+    return {
+      custom_egp: normOptPrice(c.custom_egp) != null ? String(normOptPrice(c.custom_egp)) : "",
+      custom_usdt: normOptPrice(c.custom_usdt) != null ? String(normOptPrice(c.custom_usdt)) : "",
+      custom_perm_egp: normOptPrice(c.custom_perm_egp) != null ? String(normOptPrice(c.custom_perm_egp)) : "",
+      custom_perm_usdt: normOptPrice(c.custom_perm_usdt) != null ? String(normOptPrice(c.custom_perm_usdt)) : "",
+    };
+  }
+
   function getRowVal(c: CatalogItem): DraftRow {
-    const cv = computeCashValuation(c.physical_value ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
-    return (
-      drafts[c.slug] ?? {
-        physical_value: String(c.physical_value ?? 0),
-        physical_value_egp: String(cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : ""),
-        physical_value_usdt: String(cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : ""),
-        perm_value: String(c.perm_value ?? 0),
-        demand: String(c.demand ?? 5),
-        trend: c.trend || "Stable",
-        icon_url: c.icon_url || "",
-      }
-    );
+    return drafts[c.slug] ?? getBaseDraft(c);
   }
 
   function updateDraft(c: CatalogItem, patch: Partial<DraftRow>) {
@@ -116,47 +128,58 @@ export function FullCatalogPriceEditorPanel({
     }));
   }
 
-  function handlePhysicalBfvChange(c: CatalogItem, rawVal: string) {
-    if (rawVal.trim() === "") {
-      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
-      return;
-    }
-    const bfv = Math.max(0, Number(rawVal) || 0);
-    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
-    updateDraft(c, {
-      physical_value: rawVal,
-      physical_value_egp: cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : "",
-      physical_value_usdt: cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : "",
-    });
+  function isRowDirty(c: CatalogItem, d: DraftRow): boolean {
+    return (
+      normOptPrice(d.custom_egp) !== normOptPrice(c.custom_egp) ||
+      normOptPrice(d.custom_usdt) !== normOptPrice(c.custom_usdt) ||
+      normOptPrice(d.custom_perm_egp) !== normOptPrice(c.custom_perm_egp) ||
+      normOptPrice(d.custom_perm_usdt) !== normOptPrice(c.custom_perm_usdt)
+    );
   }
 
-  function handlePhysicalEgpChange(c: CatalogItem, rawVal: string) {
+  function handleCashChange(
+    c: CatalogItem,
+    scope: "phys" | "perm",
+    currency: "egp" | "usdt",
+    rawVal: string
+  ) {
+    const egpKey: keyof DraftRow = scope === "perm" ? "custom_perm_egp" : "custom_egp";
+    const usdtKey: keyof DraftRow = scope === "perm" ? "custom_perm_usdt" : "custom_usdt";
+
     if (rawVal.trim() === "") {
-      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
+      if (autoConvert) {
+        updateDraft(c, { [egpKey]: "", [usdtKey]: "" });
+      } else {
+        updateDraft(c, { [currency === "egp" ? egpKey : usdtKey]: "" });
+      }
       return;
     }
-    const egp = Math.max(0, Number(rawVal) || 0);
-    const bfv = Math.round(computeBfvFromEgp(egp, kitsuneBfv, anchorEgp));
-    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
-    updateDraft(c, {
-      physical_value: String(bfv),
-      physical_value_egp: rawVal,
-      physical_value_usdt: cv.fairUsdt > 0 ? cv.fairUsdt.toFixed(2) : "",
-    });
+
+    const num = Number(rawVal);
+    if (!autoConvert || !Number.isFinite(num) || num <= 0 || usdtEgp <= 0) {
+      updateDraft(c, { [currency === "egp" ? egpKey : usdtKey]: rawVal });
+      return;
+    }
+
+    if (currency === "egp") {
+      updateDraft(c, {
+        [egpKey]: rawVal,
+        [usdtKey]: (num / usdtEgp).toFixed(2),
+      });
+    } else {
+      updateDraft(c, {
+        [usdtKey]: rawVal,
+        [egpKey]: (num * usdtEgp).toFixed(1),
+      });
+    }
   }
 
-  function handlePhysicalUsdtChange(c: CatalogItem, rawVal: string) {
-    if (rawVal.trim() === "") {
-      updateDraft(c, { physical_value: "", physical_value_egp: "", physical_value_usdt: "" });
-      return;
-    }
-    const usdt = Math.max(0, Number(rawVal) || 0);
-    const bfv = Math.round(computeBfvFromUsdt(usdt, kitsuneBfv, anchorEgp, usdtEgp));
-    const cv = computeCashValuation(bfv, kitsuneBfv, anchorEgp, usdtEgp);
+  function handleResetToAuto(c: CatalogItem) {
     updateDraft(c, {
-      physical_value: String(bfv),
-      physical_value_egp: cv.fairEgp > 0 ? cv.fairEgp.toFixed(1) : "",
-      physical_value_usdt: rawVal,
+      custom_egp: "",
+      custom_usdt: "",
+      custom_perm_egp: "",
+      custom_perm_usdt: "",
     });
   }
 
@@ -165,18 +188,7 @@ export function FullCatalogPriceEditorPanel({
     for (const c of catalog) {
       const d = drafts[c.slug];
       if (!d) continue;
-      const pPhys = Math.max(0, Number(d.physical_value) || 0);
-      const pPhysEgp = Math.max(0, Number(d.physical_value_egp) || 0);
-      const pPhysUsdt = Math.max(0, Number(d.physical_value_usdt) || 0);
-      const pPerm = Math.max(0, Number(d.perm_value) || 0);
-      const pDem = Math.max(0, Math.min(10, Number(d.demand) || 0));
-      const pTrend = d.trend.trim() || "Stable";
-      if (
-        pPhys !== (c.physical_value ?? 0) ||
-        pPerm !== (c.perm_value ?? 0) ||
-        pDem !== (c.demand ?? 5) ||
-        pTrend !== (c.trend || "Stable")
-      ) {
+      if (isRowDirty(c, d)) {
         out.push({ item: c, draft: d });
       }
     }
@@ -189,22 +201,20 @@ export function FullCatalogPriceEditorPanel({
     try {
       const payloadItems = rowsToSend.map(({ item, draft }) => ({
         slug: item.slug,
-        physical_value: Math.max(0, Number(draft.physical_value) || 0),
-        physical_value_egp: Math.max(0, Number(draft.physical_value_egp) || 0),
-        physical_value_usdt: Math.max(0, Number(draft.physical_value_usdt) || 0),
-        perm_value: Math.max(0, Number(draft.perm_value) || 0),
-        demand: Math.max(0, Math.min(10, Number(draft.demand) || 0)),
-        trend: draft.trend.trim() || "Stable",
+        custom_egp: normOptPrice(draft.custom_egp),
+        custom_usdt: normOptPrice(draft.custom_usdt),
+        custom_perm_egp: isSpecialCatalogItem(item) ? null : normOptPrice(draft.custom_perm_egp),
+        custom_perm_usdt: isSpecialCatalogItem(item) ? null : normOptPrice(draft.custom_perm_usdt),
         reason: reason.trim(),
       }));
 
       if (isVerifiedAdmin) {
         const fp = await getBrowserSoftSignal();
-        await callHubApi("admin_update_catalog", { items: payloadItems, web_fp: fp }, session);
+        await callHubApi("admin_update_cash_prices", { items: payloadItems, web_fp: fp }, session);
         onStatusNotice(
           lang === "ar"
-            ? `✓ تم تحديث أسعار ${payloadItems.length} عنصر مباشرةً على الموقع!`
-            : `✓ Updated ${payloadItems.length} catalog item(s) live!`
+            ? `✓ تم تحديث أسعار الجنيه / USDT لعدد ${payloadItems.length} عنصر (بدون تعديل قيمة BFV)!`
+            : `✓ Updated EGP / USDT prices for ${payloadItems.length} item(s) (BFV values untouched)!`
         );
         setDrafts((prev) => {
           const next = { ...prev };
@@ -214,14 +224,14 @@ export function FullCatalogPriceEditorPanel({
         onReloadPublicData();
       } else {
         await callHubApi(
-          "submit_price_change_request",
+          "submit_cash_price_request",
           { items: payloadItems, reason: reason.trim() },
           session
         );
         onStatusNotice(
           lang === "ar"
-            ? `📨 تم إرسال ${payloadItems.length} طلب تعديل سعر إلى الأدمن للموافقة!`
-            : `📨 Sent ${payloadItems.length} price change request(s) to Admin for approval!`
+            ? `📨 تم إرسال ${payloadItems.length} طلب تعديل سعر (جنيه/USDT) إلى الأدمن للموافقة!`
+            : `📨 Sent ${payloadItems.length} EGP/USDT price request(s) to Admin for approval!`
         );
         setDrafts((prev) => {
           const next = { ...prev };
@@ -254,7 +264,7 @@ export function FullCatalogPriceEditorPanel({
       );
       onStatusNotice(
         decision === "approved"
-          ? `✅ Approved ${reqRow.item_name} from ${reqRow.requester_name} — catalog updated!`
+          ? `✅ Approved ${reqRow.item_name} from ${reqRow.requester_name} — price updated!`
           : `❌ Rejected ${reqRow.item_name} request from ${reqRow.requester_name}.`
       );
       setReviewNote("");
@@ -267,6 +277,63 @@ export function FullCatalogPriceEditorPanel({
     }
   }
 
+  function renderRequestDiff(r: PriceChangeRequestRow) {
+    const isCash =
+      r.request_kind === "cash_price" ||
+      r.new_egp != null ||
+      r.new_usdt != null ||
+      r.new_perm_egp != null ||
+      r.new_perm_usdt != null;
+
+    if (isCash) {
+      return (
+        <div className="controls-row" style={{ marginTop: 8, gap: 12, flexWrap: "wrap", fontSize: "0.86rem" }}>
+          <span className="badge badge-hot">💵 EGP / USDT</span>
+          <span>
+            Phys EGP: <span className="muted">{fmtOptNum(r.old_egp, " EGP")}</span> →{" "}
+            <strong className="green">{fmtOptNum(r.new_egp, " EGP")}</strong>
+          </span>
+          <span>
+            Phys $: <span className="muted">{fmtOptNum(r.old_usdt, " USDT", "$")}</span> →{" "}
+            <strong className="gold">{fmtOptNum(r.new_usdt, " USDT", "$")}</strong>
+          </span>
+          {(r.old_perm_egp != null || r.new_perm_egp != null || r.old_perm_usdt != null || r.new_perm_usdt != null) && (
+            <>
+              <span>
+                Perm EGP: <span className="muted">{fmtOptNum(r.old_perm_egp, " EGP")}</span> →{" "}
+                <strong className="green">{fmtOptNum(r.new_perm_egp, " EGP")}</strong>
+              </span>
+              <span>
+                Perm $: <span className="muted">{fmtOptNum(r.old_perm_usdt, " USDT", "$")}</span> →{" "}
+                <strong className="gold">{fmtOptNum(r.new_perm_usdt, " USDT", "$")}</strong>
+              </span>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="controls-row" style={{ marginTop: 8, gap: 12, flexWrap: "wrap", fontSize: "0.86rem" }}>
+        <span className="badge badge-neutral">Legacy BFV</span>
+        <span>
+          Phys: <span className="muted">{formatValue(r.old_physical)}</span> →{" "}
+          <strong className="green">{formatValue(r.new_physical)}</strong>
+        </span>
+        <span>
+          Perm: <span className="muted">{formatValue(r.old_perm)}</span> →{" "}
+          <strong className="gold">{formatValue(r.new_perm)}</strong>
+        </span>
+        <span>
+          Demand: <span className="muted">{r.old_demand}</span> → <strong>{r.new_demand}</strong>
+        </span>
+        <span>
+          Trend: <span className="muted">{r.old_trend}</span> → <strong>{r.new_trend}</strong>
+        </span>
+      </div>
+    );
+  }
+
   const pendingCount = requests.filter((r) => r.status === "pending").length;
 
   return (
@@ -276,8 +343,8 @@ export function FullCatalogPriceEditorPanel({
           <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
             <h3 style={{ margin: 0 }} className="gold">
               {lang === "ar"
-                ? `📬 طلبات تعديل الأسعار من المشرفين (${pendingCount} معلّق)`
-                : `📬 Moderator Price Approval Queue (${pendingCount} Pending)`}
+                ? `📬 طلبات تعديل الأسعار (جنيه / $) من المشرفين (${pendingCount} معلّق)`
+                : `📬 Moderator Cash Price Approval Queue (${pendingCount} Pending)`}
             </h3>
             <div className="controls-row" style={{ gap: 6 }}>
               <button
@@ -357,22 +424,8 @@ export function FullCatalogPriceEditorPanel({
                       </span>
                     </div>
 
-                    <div className="controls-row" style={{ marginTop: 8, gap: 12, flexWrap: "wrap", fontSize: "0.86rem" }}>
-                      <span>
-                        Phys: <span className="muted">{formatValue(r.old_physical)}</span> →{" "}
-                        <strong className="green">{formatValue(r.new_physical)}</strong>
-                      </span>
-                      <span>
-                        Perm: <span className="muted">{formatValue(r.old_perm)}</span> →{" "}
-                        <strong className="gold">{formatValue(r.new_perm)}</strong>
-                      </span>
-                      <span>
-                        Demand: <span className="muted">{r.old_demand}</span> → <strong>{r.new_demand}</strong>
-                      </span>
-                      <span>
-                        Trend: <span className="muted">{r.old_trend}</span> → <strong>{r.new_trend}</strong>
-                      </span>
-                    </div>
+                    {renderRequestDiff(r)}
+
                     {r.reason && (
                       <div className="muted" style={{ marginTop: 4, fontSize: "0.82rem" }}>
                         💬 {r.reason}
@@ -413,32 +466,49 @@ export function FullCatalogPriceEditorPanel({
             {lang === "ar" ? "📋 حالة طلباتك المرسلة للأدمن" : "📋 Your Submitted Price Requests"}
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {ownRequests.slice(0, 10).map((r) => (
-              <div key={r.id} className="controls-row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
-                <span>
-                  #{r.id} <strong>{r.item_name}</strong>: Phys {formatValue(r.old_physical)} → {formatValue(r.new_physical)} | Perm{" "}
-                  {formatValue(r.new_perm)}
-                </span>
-                <span className={`badge ${r.status === "approved" ? "badge-hot" : r.status === "rejected" ? "badge-warn" : "badge-gold"}`}>
-                  {r.status.toUpperCase()}
-                </span>
-              </div>
-            ))}
+            {ownRequests.slice(0, 10).map((r) => {
+              const isCash =
+                r.request_kind === "cash_price" ||
+                r.new_egp != null ||
+                r.new_usdt != null ||
+                r.new_perm_egp != null ||
+                r.new_perm_usdt != null;
+              return (
+                <div key={r.id} className="controls-row" style={{ justifyContent: "space-between", fontSize: "0.85rem" }}>
+                  <span>
+                    #{r.id} <strong>{r.item_name}</strong>:{" "}
+                    {isCash
+                      ? `${fmtOptNum(r.old_egp, " EGP")} → ${fmtOptNum(r.new_egp, " EGP")} | ${fmtOptNum(r.new_usdt, " USDT", "$")}`
+                      : `Phys ${formatValue(r.old_physical)} → ${formatValue(r.new_physical)}`}
+                  </span>
+                  <span className={`badge ${r.status === "approved" ? "badge-hot" : r.status === "rejected" ? "badge-warn" : "badge-gold"}`}>
+                    {r.status.toUpperCase()}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}
 
       <section className="card">
-        <div className="controls-row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
-          <h3 style={{ margin: 0 }} className="gold">
-            {isVerifiedAdmin
-              ? lang === "ar"
-                ? `📊 جدول تعديل أسعار الموقع بالكامل (${catalog.length} عنصر)`
-                : `📊 Full Site Price Editor (${catalog.length} Items)`
-              : lang === "ar"
-              ? `📊 اقتراح تعديل الأسعار (يتطلب موافقة الأدمن)`
-              : `📊 Price Mod Editor (Requires Admin Approval)`}
-          </h3>
+        <div className="controls-row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+          <div>
+            <h3 style={{ margin: 0 }} className="gold">
+              {isVerifiedAdmin
+                ? lang === "ar"
+                  ? `💵 تعديل أسعار الفواكه بالجنيه و $ USDT (${catalog.length} عنصر)`
+                  : `💵 Fruit Cash Prices — EGP & $ USDT (${catalog.length} Items)`
+                : lang === "ar"
+                ? `💵 اقتراح أسعار الفواكه بالجنيه و $ USDT (يتطلب موافقة الأدمن)`
+                : `💵 Price Mod — EGP & $ USDT Editor (Requires Admin Approval)`}
+            </h3>
+            <div className="muted" style={{ fontSize: "0.78rem", marginTop: 2 }}>
+              {lang === "ar"
+                ? "قيمة التريد (BFV Value) للقراءة فقط ولا تتغير عند تعديل الجنيه أو الـ USDT. اترك الخانة فارغة للرجوع للسعر التلقائي."
+                : "BFV trade values are read-only and never modified here. Leave a field empty to revert to the auto rate."}
+            </div>
+          </div>
           {changedItems.length > 0 && (
             <button
               type="button"
@@ -472,6 +542,14 @@ export function FullCatalogPriceEditorPanel({
             <option value="Limiteds">Limiteds</option>
             <option value="Gamepasses">Gamepasses</option>
           </select>
+          <label className="muted" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: "0.82rem" }}>
+            <input
+              type="checkbox"
+              checked={autoConvert}
+              onChange={(e) => setAutoConvert(e.target.checked)}
+            />
+            {lang === "ar" ? `تحويل تلقائي (1$ = ${usdtEgp} ج.م)` : `Auto EGP ↔ USDT (1$ = ${usdtEgp})`}
+          </label>
           {!isVerifiedAdmin && (
             <input
               className="input"
@@ -483,28 +561,31 @@ export function FullCatalogPriceEditorPanel({
           )}
         </div>
 
-        <div style={{ overflowX: "auto", maxHeight: 460 }}>
+        <div style={{ overflowX: "auto", maxHeight: 480 }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.86rem" }}>
             <thead>
               <tr style={{ textAlign: "start", borderBottom: "1px solid #2b3852", color: "#ffd666" }}>
-                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "العنصر" : "Item"}</th>
-                <th style={{ padding: "6px 8px" }}>Physical</th>
-                <th style={{ padding: "6px 8px" }}>EGP</th>
-                <th style={{ padding: "6px 8px" }}>USDT</th>
-                <th style={{ padding: "6px 8px" }}>Perm</th>
-                <th style={{ padding: "6px 8px" }}>Demand</th>
-                <th style={{ padding: "6px 8px" }}>Trend</th>
+                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "العنصر (BFV مرجعي)" : "Item (BFV ref)"}</th>
+                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "سعر عادي (ج.م)" : "Phys EGP"}</th>
+                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "سعر عادي ($ USDT)" : "Phys USDT ($)"}</th>
+                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "سعر دائم (ج.م)" : "Perm EGP"}</th>
+                <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "سعر دائم ($ USDT)" : "Perm USDT ($)"}</th>
                 <th style={{ padding: "6px 8px" }}>{lang === "ar" ? "إجراء" : "Action"}</th>
               </tr>
             </thead>
             <tbody>
               {filteredCatalog.map((c) => {
                 const d = getRowVal(c);
-                const isDirty =
-                  (Number(d.physical_value) || 0) !== (c.physical_value ?? 0) ||
-                  (Number(d.perm_value) || 0) !== (c.perm_value ?? 0) ||
-                  (Number(d.demand) || 0) !== (c.demand ?? 5) ||
-                  d.trend !== (c.trend || "Stable");
+                const isSpecial = isSpecialCatalogItem(c);
+                const autoPhys = computeCashValuation(c.physical_value ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
+                const autoPerm = computeCashValuation(c.perm_value ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
+                const isDirty = isRowDirty(c, d);
+                const hasAnyCustom =
+                  normOptPrice(d.custom_egp) != null ||
+                  normOptPrice(d.custom_usdt) != null ||
+                  normOptPrice(d.custom_perm_egp) != null ||
+                  normOptPrice(d.custom_perm_usdt) != null;
+
                 return (
                   <tr
                     key={c.slug}
@@ -519,7 +600,8 @@ export function FullCatalogPriceEditorPanel({
                         <div>
                           <strong>{c.name}</strong>
                           <div className="muted" style={{ fontSize: "0.72rem" }}>
-                            {c.category} • {formatValue(c.physical_value)}
+                            {c.category} • BFV: {formatValue(c.physical_value)}
+                            {!isSpecial && c.perm_value > 0 ? ` / Perm ${formatValue(c.perm_value)}` : ""}
                           </div>
                         </div>
                       </div>
@@ -528,69 +610,81 @@ export function FullCatalogPriceEditorPanel({
                       <input
                         type="number"
                         className="input"
-                        style={{ width: 112 }}
-                        value={d.physical_value}
-                        onChange={(e) => handlePhysicalBfvChange(c, e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: "4px 6px" }}>
-                      <input
-                        type="number"
-                        className="input"
-                        style={{ width: 100 }}
-                        step="0.1"
-                        value={d.physical_value_egp}
-                        onChange={(e) => handlePhysicalEgpChange(c, e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: "4px 6px" }}>
-                      <input
-                        type="number"
-                        className="input"
-                        style={{ width: 100 }}
-                        step="0.01"
-                        value={d.physical_value_usdt}
-                        onChange={(e) => handlePhysicalUsdtChange(c, e.target.value)}
-                      />
-                    </td>
-                    <td style={{ padding: "4px 6px" }}>
-                      <input
-                        type="number"
-                        className="input"
-                        style={{ width: 112 }}
-                        value={d.perm_value}
-                        onChange={(e) => updateDraft(c, { perm_value: e.target.value })}
-                      />
-                    </td>
-                    <td style={{ padding: "4px 6px" }}>
-                      <input
-                        type="number"
-                        className="input"
-                        style={{ width: 62 }}
+                        style={{ width: 108 }}
                         min={0}
-                        max={10}
-                        value={d.demand}
-                        onChange={(e) => updateDraft(c, { demand: e.target.value })}
+                        step="0.5"
+                        placeholder={autoPhys.fairEgp > 0 ? `Auto ${autoPhys.fairEgp.toFixed(1)}` : "Auto"}
+                        value={d.custom_egp}
+                        onChange={(e) => handleCashChange(c, "phys", "egp", e.target.value)}
                       />
                     </td>
                     <td style={{ padding: "4px 6px" }}>
-                      <select value={d.trend} onChange={(e) => updateDraft(c, { trend: e.target.value })}>
-                        {TRENDS.map((tr) => (
-                          <option key={tr} value={tr}>
-                            {tr}
-                          </option>
-                        ))}
-                      </select>
+                      <input
+                        type="number"
+                        className="input"
+                        style={{ width: 108 }}
+                        min={0}
+                        step="0.01"
+                        placeholder={autoPhys.fairUsdt > 0 ? `Auto $${autoPhys.fairUsdt.toFixed(2)}` : "Auto"}
+                        value={d.custom_usdt}
+                        onChange={(e) => handleCashChange(c, "phys", "usdt", e.target.value)}
+                      />
                     </td>
                     <td style={{ padding: "4px 6px" }}>
-                      <button
-                        type="button"
-                        className={`btn ${isDirty ? "btn-green" : ""}`}
-                        disabled={!isDirty || busy}
-                        onClick={() => submitRows([{ item: c, draft: d }])}
-                      >
-                        {isVerifiedAdmin ? "💾" : "📨"}
-                      </button>
+                      {isSpecial ? (
+                        <span className="muted" style={{ fontSize: "0.78rem" }}>—</span>
+                      ) : (
+                        <input
+                          type="number"
+                          className="input"
+                          style={{ width: 108 }}
+                          min={0}
+                          step="0.5"
+                          placeholder={autoPerm.fairEgp > 0 ? `Auto ${autoPerm.fairEgp.toFixed(1)}` : "Auto"}
+                          value={d.custom_perm_egp}
+                          onChange={(e) => handleCashChange(c, "perm", "egp", e.target.value)}
+                        />
+                      )}
+                    </td>
+                    <td style={{ padding: "4px 6px" }}>
+                      {isSpecial ? (
+                        <span className="muted" style={{ fontSize: "0.78rem" }}>—</span>
+                      ) : (
+                        <input
+                          type="number"
+                          className="input"
+                          style={{ width: 108 }}
+                          min={0}
+                          step="0.01"
+                          placeholder={autoPerm.fairUsdt > 0 ? `Auto $${autoPerm.fairUsdt.toFixed(2)}` : "Auto"}
+                          value={d.custom_perm_usdt}
+                          onChange={(e) => handleCashChange(c, "perm", "usdt", e.target.value)}
+                        />
+                      )}
+                    </td>
+                    <td style={{ padding: "4px 6px", whiteSpace: "nowrap" }}>
+                      <div className="controls-row" style={{ gap: 4 }}>
+                        <button
+                          type="button"
+                          className={`btn ${isDirty ? "btn-green" : ""}`}
+                          disabled={!isDirty || busy}
+                          onClick={() => submitRows([{ item: c, draft: d }])}
+                          title={isVerifiedAdmin ? "Save EGP/USDT" : "Send to Admin"}
+                        >
+                          {isVerifiedAdmin ? "💾" : "📨"}
+                        </button>
+                        {hasAnyCustom && (
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={busy}
+                            onClick={() => handleResetToAuto(c)}
+                            title={lang === "ar" ? "إرجاع للسعر التلقائي" : "Reset to Auto"}
+                          >
+                            ↺
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

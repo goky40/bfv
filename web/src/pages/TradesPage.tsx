@@ -10,7 +10,7 @@ import { useTradesHub, verifyOfferingAgainstBag } from "../hooks/useTradesHub";
 import { validateUserTextForScamLinks } from "../lib/antiScam";
 import {
   CalcSlotItem,
-  computeCashValuation,
+  computeBagCashTotals,
   computeMixedBeliCheckAndFiller,
   evaluateListingForMyBag,
   formatValue,
@@ -368,8 +368,16 @@ export function TradesPage({
   );
 
   const draftFairCash = useMemo(
-    () => computeCashValuation(draftOfferingBfv, kitsuneBfv, anchorEgp, usdtEgp),
-    [draftOfferingBfv, kitsuneBfv, anchorEgp, usdtEgp]
+    () =>
+      computeBagCashTotals(
+        draftOffering,
+        catalogMap,
+        kitsuneBfv,
+        anchorEgp,
+        usdtEgp,
+        "physical"
+      ),
+    [draftOffering, catalogMap, kitsuneBfv, anchorEgp, usdtEgp]
   );
 
   function toggleDraftIntent(key: TradeIntentKey) {

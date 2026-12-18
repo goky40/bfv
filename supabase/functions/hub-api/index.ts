@@ -648,6 +648,77 @@ Deno.serve(async (req: Request) => {
     return jsonResp(req, data ?? { ok: true });
   }
 
+  if (action === "admin_update_cash_prices") {
+    const deny = await verifyAdminAndDevice();
+    if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
+    const parseOptPrice = (v: unknown): number | null => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return Math.round(n * 100) / 100;
+    };
+    const rawItems = Array.isArray(payload.items) ? payload.items : [payload];
+    const updatedSlugs: string[] = [];
+    for (const rawEntry of rawItems.slice(0, 120)) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const slug = String(entry.slug ?? "").trim().toLowerCase();
+      if (!slug) continue;
+      const { data, error } = await admin.rpc("bfv_srv_admin_update_cash_prices", {
+        p_slug: slug,
+        p_custom_egp: parseOptPrice(entry.custom_egp),
+        p_custom_usdt: parseOptPrice(entry.custom_usdt),
+        p_custom_perm_egp: parseOptPrice(entry.custom_perm_egp),
+        p_custom_perm_usdt: parseOptPrice(entry.custom_perm_usdt),
+      });
+      if (error) return jsonResp(req, { ok: false, error: `${slug}: ${error.message}` }, 500);
+      const out = (data ?? {}) as Record<string, unknown>;
+      if (out.ok === false) return jsonResp(req, { ok: false, error: `${slug}: ${String(out.error ?? "Update failed")}` }, 400);
+      updatedSlugs.push(slug);
+    }
+    if (updatedSlugs.length === 0) return jsonResp(req, { ok: false, error: "No valid catalog items provided" }, 400);
+    return jsonResp(req, { ok: true, updated_count: updatedSlugs.length, slugs: updatedSlugs });
+  }
+
+  if (action === "submit_cash_price_request") {
+    if (!checkRateLimit(`price_req:${user.id}`, 30, 60_000)) {
+      return jsonResp(req, { ok: false, error: "Too many price requests. Please wait a moment." }, 429);
+    }
+    const parseOptPrice = (v: unknown): number | null => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return Math.round(n * 100) / 100;
+    };
+    const rawItems = Array.isArray(payload.items) ? payload.items : [payload];
+    const reqIds: number[] = [];
+    for (const rawEntry of rawItems.slice(0, 40)) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      const slug = String(entry.slug ?? "").trim().toLowerCase();
+      if (!slug) continue;
+      const { data, error } = await admin.rpc("bfv_srv_submit_cash_price_request", {
+        p_requester_id: user.id,
+        p_slug: slug,
+        p_new_egp: parseOptPrice(entry.custom_egp),
+        p_new_usdt: parseOptPrice(entry.custom_usdt),
+        p_new_perm_egp: parseOptPrice(entry.custom_perm_egp),
+        p_new_perm_usdt: parseOptPrice(entry.custom_perm_usdt),
+        p_reason: String(entry.reason ?? payload.reason ?? "").trim().slice(0, 200),
+      });
+      if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
+      const out = (data ?? {}) as Record<string, unknown>;
+      if (!out.ok) {
+        return jsonResp(req, { ok: false, error: String(out.error ?? "Failed to submit cash price request") }, 403);
+      }
+      if (out.request_id) reqIds.push(Number(out.request_id));
+    }
+    if (reqIds.length === 0) {
+      return jsonResp(req, { ok: false, error: "No valid catalog items provided" }, 400);
+    }
+    return jsonResp(req, { ok: true, count: reqIds.length, request_ids: reqIds });
+  }
+
   if (action === "submit_price_change_request") {
     if (!checkRateLimit(`price_req:${user.id}`, 30, 60_000)) {
       return jsonResp(req, { ok: false, error: "Too many price requests. Please wait a moment." }, 429);
@@ -697,11 +768,43 @@ Deno.serve(async (req: Request) => {
   if (action === "admin_list_price_requests") {
     const deny = await verifyAdminAndDevice();
     if (deny) return jsonResp(req, { ok: false, error: deny }, 403);
-    const { data, error } = await admin.rpc("bfv_srv_list_price_requests", {
-      p_status: String(payload.status ?? "all").trim(),
+    const statusFilter = String(payload.status ?? "all").trim().toLowerCase();
+    let reqQuery = admin
+      .from("price_change_requests")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (["pending", "approved", "rejected"].includes(statusFilter)) {
+      reqQuery = reqQuery.eq("status", statusFilter);
+    }
+    const { data: reqRows, error: reqErr } = await reqQuery;
+    if (reqErr) return jsonResp(req, { ok: false, error: reqErr.message }, 500);
+    const rows = (reqRows ?? []) as Array<Record<string, unknown>>;
+    const requesterIds = Array.from(new Set(rows.map((r) => String(r.requester_id ?? "")).filter(Boolean)));
+    const profMap = new Map<string, Record<string, unknown>>();
+    if (requesterIds.length > 0) {
+      const { data: profs } = await admin
+        .from("profiles")
+        .select("id,display_name,site_role,rank_badge,name_color,name_glow,rank_title,roblox_username")
+        .in("id", requesterIds);
+      for (const p of (profs ?? []) as Array<Record<string, unknown>>) {
+        profMap.set(String(p.id), p);
+      }
+    }
+    const enriched = rows.map((r) => {
+      const p = profMap.get(String(r.requester_id ?? ""));
+      return {
+        ...r,
+        requester_name: String(p?.display_name ?? r.requester_name ?? "Mod"),
+        requester_role: String(p?.site_role ?? r.requester_role ?? "member"),
+        requester_rank_badge: String(p?.rank_badge ?? ""),
+        requester_name_color: String(p?.name_color ?? ""),
+        requester_name_glow: p?.name_glow !== false,
+        requester_rank_title: String(p?.rank_title ?? ""),
+        requester_roblox: String(p?.roblox_username ?? ""),
+      };
     });
-    if (error) return jsonResp(req, { ok: false, error: error.message }, 500);
-    return jsonResp(req, { ok: true, requests: data ?? [] });
+    return jsonResp(req, { ok: true, requests: enriched });
   }
 
   if (action === "admin_review_price_request") {
@@ -712,7 +815,16 @@ Deno.serve(async (req: Request) => {
     if (reqId <= 0 || !["approved", "rejected"].includes(decision)) {
       return jsonResp(req, { ok: false, error: "Valid request_id and decision required" }, 400);
     }
-    const { data, error } = await admin.rpc("bfv_srv_review_price_request", {
+    const { data: reqMeta } = await admin
+      .from("price_change_requests")
+      .select("request_kind")
+      .eq("id", reqId)
+      .maybeSingle();
+    const rpcName =
+      (reqMeta as { request_kind?: string } | null)?.request_kind === "cash_price"
+        ? "bfv_srv_review_cash_price_request"
+        : "bfv_srv_review_price_request";
+    const { data, error } = await admin.rpc(rpcName, {
       p_admin_id: user.id,
       p_request_id: reqId,
       p_decision: decision,

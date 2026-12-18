@@ -1,5 +1,31 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## BFV Hub Web — Fix Price-Mod Editor to Edit EGP & $ USDT Cash Prices (Never BFV Value) — Migration Live, hub-api Deploy Pending, 2026-12-18 22:07 Africa/Cairo (+02:00)
+
+- **السبب الجذري (تعديل commit `55436c7d` الخاطئ):**
+  - كان التعديل السابق يحوّل قيم `EGP` / `USDT` عكسياً إلى `physical_value` (قيمة BFV) عبر `computeBfvFromEgp` / `computeBfvFromUsdt` ويرسلها إلى `admin_update_catalog` / `submit_price_change_request` بينما كان `hub-api` يتجاهل حقلي `physical_value_egp` / `physical_value_usdt` تماماً، كما أن `changedItems` و`isDirty` لم يتحققا منهما.
+- **مواءمة المخطط الحي على Supabase (`rmwvzgikfcelwdgbvsmg`):**
+  - عند فحص `catalog_items` و`price_change_requests` مباشرة عبر `supabase_mcp` وُجد أن الأعمدة `custom_egp`, `custom_usdt`, `custom_perm_egp`, `custom_perm_usdt` و`old_/new_*egp/*usdt` موجودة مسبقاً من migration `20261216175524` (`bfv_cpanel_custom_egp_usdt_pricing`) وأن `requester_name` عمود `NOT NULL`. تمت مواءمة كل الملفات مع هذه الأعمدة مباشرةً بدون أي أعمدة مكررة.
+- **التعديلات المنفذة:**
+  - **SQL Migration (`bfv_catalog_cash_prices_rpcs` — مُطبَّق حياً ✅):**
+    - ملف محلي: `supabase/migrations/20261218_catalog_cash_prices.sql`.
+    - إضافة `request_kind` (`'cash_price' | 'bfv_value'`) على `public.price_change_requests`.
+    - إضافة 3 دوال `SECURITY DEFINER` (`SET search_path TO ''`, `private_security.is_trusted_server_call()`, `EXECUTE` محصور على `service_role` فقط): `bfv_srv_admin_update_cash_prices`, `bfv_srv_submit_cash_price_request`, و`bfv_srv_review_cash_price_request` (تتعامل مع `custom_egp`/`custom_usdt`/`custom_perm_egp`/`custom_perm_usdt` فقط دون لمس `physical_value`/`perm_value`/`demand`/`trend`).
+  - **Edge Function (`supabase/functions/hub-api/index.ts`):**
+    - إضافة `admin_update_cash_prices` و`submit_cash_price_request`، وتحديث `admin_list_price_requests` و`admin_review_price_request`.
+    - **معلّق:** النشر الحي لـ `hub-api` v7 (`npx supabase functions deploy hub-api --no-verify-jwt --project-ref rmwvzgikfcelwdgbvsmg`) لأن `index.ts` حجمه `40 KB` وتعذّر تمرير نصه الكامل داخل `call_mcp_tool` في هذه الجلسة. (الإصدار الحي الحالي `v6` سليم ولم يتأثر.)
+  - **الواجهة الأمامية (`web/`):**
+    - `web/src/lib/types.ts`: إضافة `custom_egp`/`custom_usdt`/`custom_perm_egp`/`custom_perm_usdt` و`request_kind` و`old_/new_*egp/*usdt`.
+    - `web/src/lib/bfvMath.ts`: حذف `computeBfvFromEgp` / `computeBfvFromUsdt`، وإضافة `resolveItemCashValuation()` و`computeBagCashTotals()` وتحديث `evaluateTradeWFL()`.
+    - `web/src/components/AdminPriceAndRanksPanel.tsx`: تحويل الجدول لتعديل **EGP (ج.م) و `$` USDT** فقط (عادي `Phys` ودائم `Perm` للفواكه، BFV للقراءة فقط، زر `↺` للرجوع للتلقائي، خيار `Auto EGP ↔ USDT`، وتصحيح كشف الصفوف المعدّلة، وعرض diff واضح للـ EGP/USDT في طابور الموافقة).
+    - `web/src/pages/ValueListPage.tsx`, `web/src/pages/TradesPage.tsx`, `web/src/components/TradeListingCard.tsx`, `web/src/App.tsx`: ربط `resolveItemCashValuation` / `computeBagCashTotals`.
+- **الفحوصات المنفذة فعلياً:**
+  - `supabase_mcp:apply_migration (bfv_catalog_cash_prices_rpcs)`: `{"success":true}`.
+  - `supabase_mcp:get_advisors (security)`: 0 تحذيرات جديدة على الدوال الـ 3 الجديدة أو `price_change_requests`.
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`): نجاح.
+- **الخطوة المتبقية:**
+  1. نشر `hub-api` v7 (`npx supabase functions deploy hub-api --no-verify-jwt --project-ref rmwvzgikfcelwdgbvsmg` أو نسخ المحتوى في Dashboard) ثم نشر `web/dist/` إلى `gh-pages`.
+
 ## BFV Hub Web — Full Catalog CPanel Price Editor, Price-Mod Approval Queue & RSPS Rank Badges/Glow — Done, 2026-12-16 19:48 Africa/Cairo (+02:00)
 
 - **الهدف:** بناء جدول تعديل أسعار الموقع بالكامل في CPanel، وتفعيل نظام طلبات تعديل الأسعار للمشرفين (`price_mod` / `mod`) بموافقة وإشعار الأدمن مع إظهار هوية المرسل، وإضافة أيقونات وألوان وتوهج الأسماء بنظام رتب RSPS في الموقع كله.

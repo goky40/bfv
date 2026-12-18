@@ -2,9 +2,9 @@ import { useMemo, useState } from "react";
 import { FruitIcon, StyledUserName } from "../components/FruitIcon";
 import { TabId } from "../hooks/useHashRoute";
 import {
-  computeCashValuation,
   formatValue,
   itemValueForMode,
+  resolveItemCashValuation,
   trendColorClass,
 } from "../lib/bfvMath";
 import { t } from "../lib/i18n";
@@ -129,7 +129,7 @@ export function ValueListPage({
         <div className="marquee-viewport">
           <div className={`marquee-track ${lang === "ar" ? "dir-ar" : ""}`}>
             {(risingStrip.length > 0 ? [...risingStrip, ...risingStrip] : []).map((it, idx) => {
-              const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+              const cv = resolveItemCashValuation(it, "physical", kitsuneBfv, anchorEgp, usdtEgp);
               return (
                 <div
                   key={`r-${it.slug}-${idx}`}
@@ -159,7 +159,7 @@ export function ValueListPage({
         <div className="marquee-viewport">
           <div className={`marquee-track slow ${lang === "ar" ? "dir-ar" : ""}`}>
             {(droppingStrip.length > 0 ? [...droppingStrip, ...droppingStrip] : []).map((it, idx) => {
-              const cv = computeCashValuation(it.physical_value, kitsuneBfv, anchorEgp, usdtEgp);
+              const cv = resolveItemCashValuation(it, "physical", kitsuneBfv, anchorEgp, usdtEgp);
               return (
                 <div
                   key={`d-${it.slug}-${idx}`}
@@ -303,7 +303,7 @@ export function ValueListPage({
         <div className="vl-grid">
           {filteredCatalog.map((it) => {
             const val = itemValueForMode(it, priceMode);
-            const cv = computeCashValuation(val, kitsuneBfv, anchorEgp, usdtEgp);
+            const cv = resolveItemCashValuation(it, priceMode, kitsuneBfv, anchorEgp, usdtEgp);
             const holders = fruitHolderStats.get(it.slug);
             const demandVal =
               priceMode === "perm" && (it.perm_demand ?? 0) > 0
@@ -353,13 +353,13 @@ export function ValueListPage({
                       </div>
                     )}
                   </div>
-                  <div style={{ textAlign: "end" }}>
-                    <div style={{ fontSize: "0.86rem", fontWeight: 700 }}>
+                  <div style={{ textAlign: "end" }} title={cv.isCustom ? (lang === "ar" ? "سعر مخصص محدد بواسطة الإدارة" : "Custom admin/mod cash price") : undefined}>
+                    <div style={{ fontSize: "0.86rem", fontWeight: 700 }} className={cv.isCustomEgp ? "green" : undefined}>
                       {cv.fairEgp > 0
                         ? `${cv.fairEgp.toFixed(1)} EGP`
                         : "—"}
                     </div>
-                    <div className="muted" style={{ fontSize: "0.76rem" }}>
+                    <div className="muted" style={{ fontSize: "0.76rem", color: cv.isCustomUsdt ? "#ffd666" : undefined }}>
                       {cv.fairUsdt > 0 ? `$${cv.fairUsdt.toFixed(2)} USDT` : ""}
                     </div>
                   </div>

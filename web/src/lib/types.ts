@@ -20,6 +20,10 @@ export interface CatalogItem {
   value_7d_ago?: number;
   valuation_status?: string;
   interest_count?: number;
+  custom_egp?: number | null;
+  custom_usdt?: number | null;
+  custom_perm_egp?: number | null;
+  custom_perm_usdt?: number | null;
 }
 
 export interface BagEntry {
@@ -180,6 +184,15 @@ export interface PriceChangeRequestRow {
   new_demand: number;
   new_trend: string;
   new_icon_url?: string | null;
+  request_kind?: "cash_price" | "bfv_value";
+  old_egp?: number | null;
+  old_usdt?: number | null;
+  old_perm_egp?: number | null;
+  old_perm_usdt?: number | null;
+  new_egp?: number | null;
+  new_usdt?: number | null;
+  new_perm_egp?: number | null;
+  new_perm_usdt?: number | null;
   reason: string;
   status: "pending" | "approved" | "rejected";
   review_note?: string;
