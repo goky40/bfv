@@ -9,6 +9,7 @@ export function normalizeIconUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return "";
   if (trimmed.includes(KNOWN_PLACEHOLDER_HASH)) return "";
+  if (/bloxfruitsvalues\.com\/media\//i.test(trimmed)) return "";
   if (trimmed.startsWith("//")) return `https:${trimmed}`;
   if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
   if (trimmed.startsWith("/")) return `./${trimmed.replace(/^\/+/, "")}`;
@@ -39,12 +40,12 @@ export function FruitIcon({
         list.push(val);
       }
     };
-    const normProp = normalizeIconUrl(iconUrl);
-    if (normProp) push(normProp);
     if (cleanSlug) push(`./icons/${cleanSlug}.png?v=2`);
     if (strippedSlug && strippedSlug !== cleanSlug) {
       push(`./icons/${strippedSlug}.png?v=2`);
     }
+    const normProp = normalizeIconUrl(iconUrl);
+    if (normProp) push(normProp);
     return list;
   }, [iconUrl, cleanSlug, strippedSlug]);
 

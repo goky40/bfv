@@ -80,13 +80,8 @@ export function FullCatalogPriceEditorPanel({
         onStatusNotice(String(err));
       }
     } else if (canProposePrices) {
-      const { data } = await supabase
-        .from("price_change_requests")
-        .select("*")
-        .eq("requester_id", session.user.id)
-        .order("created_at", { ascending: false })
-        .limit(30);
-      setOwnRequests((data as PriceChangeRequestRow[]) ?? []);
+      // Non-admin users submit requests via submit_cash_price_request; no direct table query.
+      setOwnRequests([]);
     }
   }
 

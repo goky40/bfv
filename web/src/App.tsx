@@ -1353,7 +1353,7 @@ export default function App() {
               {t(lang, "downloadAppBtn")} v{latestRelease.version}
             </a>
           )}
-          <select className="input" value={lang} onChange={(e) => handleSelectLang(e.target.value as Lang)}>
+          <select id="bfv-lang-select" name="lang" className="input" value={lang} onChange={(e) => handleSelectLang(e.target.value as Lang)}>
             <option value="en">🌐 EN</option>
             <option value="ar">🌐 العربية</option>
           </select>
@@ -1747,7 +1747,7 @@ export default function App() {
                     {t(lang, "genSyncTokenBtn")}
                   </button>
                   {syncTokenOut && (
-                    <input
+                    <input id="bfv-bag-search" name="bag_search"
                       className="input"
                       readOnly
                       value={syncTokenOut}
@@ -1758,14 +1758,14 @@ export default function App() {
                 </div>
 
                 <form onSubmit={handleAddManualBagItem} className="controls-row">
-                  <select value={manualBagSlug} onChange={(e) => setManualBagSlug(e.target.value)}>
+                  <select id="bfv-manual-bag-slug" name="manual_bag_slug" value={manualBagSlug} onChange={(e) => setManualBagSlug(e.target.value)}>
                     {catalog.map((c) => (
                       <option key={c.slug} value={c.slug}>
                         {c.name} ({formatValue(c.physical_value)})
                       </option>
                     ))}
                   </select>
-                  <input
+                  <input id="bfv-manual-bag-qty" name="manual_bag_qty"
                     className="input"
                     type="number"
                     min={1}
