@@ -1,0 +1,117 @@
+# BFV Web Diagnostic Report
+
+## 1. Favicon & Icons (Image 1)
+- web/public/favicon.ico exists: False
+- index.html: NO <link rel='icon'> found
+- FruitIcon.tsx bloxfruitsvalues/media refs: 0
+
+## 2. Form Fields Missing id/name (Image 2)
+- web\src\components\AdminPriceAndRanksPanel.tsx:365 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:526 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:533 -> <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)}>
+- web\src\components\AdminPriceAndRanksPanel.tsx:541 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:549 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:605 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:617 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:632 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:648 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:716 -> <select
+- web\src\components\AdminPriceAndRanksPanel.tsx:748 -> <select
+- web\src\components\AdminPriceAndRanksPanel.tsx:767 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:773 -> <input
+- web\src\components\AdminPriceAndRanksPanel.tsx:781 -> <input type="checkbox" checked={glow} onChange={(e) => setGlow(e.target.checked)} />
+- web\src\components\AdminPriceAndRanksPanel.tsx:784 -> <input
+- web\src\components\CommandSearch.tsx:172 -> <input
+- web\src\components\ItemPickerModal.tsx:107 -> <input
+- web\src\components\MakeOfferModal.tsx:253 -> <input
+- web\src\components\MakeOfferModal.tsx:269 -> <input
+- web\src\components\MakeOfferModal.tsx:281 -> <textarea
+- web\src\components\MakeOfferModal.tsx:291 -> <input
+- web\src\components\RateTraderModal.tsx:112 -> <textarea
+- web\src\pages\StockPage.tsx:481 -> <select
+- web\src\pages\StockPage.tsx:519 -> <input
+- web\src\pages\StockPage.tsx:533 -> <input
+- web\src\pages\TradesPage.tsx:683 -> <input
+- web\src\pages\TradesPage.tsx:695 -> <select
+- web\src\pages\TradesPage.tsx:706 -> <select
+- web\src\pages\TradesPage.tsx:720 -> <select
+- web\src\pages\TradesPage.tsx:732 -> <input
+- web\src\pages\TradesPage.tsx:740 -> <input
+- web\src\pages\TradesPage.tsx:1212 -> <select
+- web\src\pages\TradesPage.tsx:1224 -> <input
+- web\src\pages\TradesPage.tsx:1395 -> <select
+- web\src\pages\TradesPage.tsx:1408 -> <input
+- web\src\pages\TradesPage.tsx:1461 -> <textarea
+- web\src\pages\ValueListPage.tsx:257 -> <input
+- web\src\pages\ValueListPage.tsx:273 -> <select
+- web\src\App.tsx:1356 -> <select className="input" value={lang} onChange={(e) => handleSelectLang(e.target.value as Lang)}>
+- web\src\App.tsx:1380 -> <select
+- web\src\App.tsx:1390 -> <input
+- web\src\App.tsx:1750 -> <input
+- web\src\App.tsx:1761 -> <select value={manualBagSlug} onChange={(e) => setManualBagSlug(e.target.value)}>
+- web\src\App.tsx:1768 -> <input
+- web\src\App.tsx:1850 -> <input
+- web\src\App.tsx:2007 -> <input
+- web\src\App.tsx:2034 -> <input
+- web\src\App.tsx:2068 -> <select value={reportAccusedId} onChange={(e) => setReportAccusedId(e.target.value)}>
+- web\src\App.tsx:2078 -> <select value={reportReason} onChange={(e) => setReportReason(e.target.value)}>
+- web\src\App.tsx:2084 -> <input
+- web\src\App.tsx:2090 -> <input
+- web\src\App.tsx:2136 -> <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
+- web\src\App.tsx:2144 -> <input
+- web\src\App.tsx:2153 -> <input
+- web\src\App.tsx:2162 -> <input
+- web\src\App.tsx:2192 -> <input
+- web\src\App.tsx:2203 -> <input
+- web\src\App.tsx:2241 -> <select value={editCatSlug} onChange={(e) => handleSelectEditCatalog(e.target.value)}>
+- web\src\App.tsx:2250 -> <input
+- web\src\App.tsx:2260 -> <input
+- web\src\App.tsx:2270 -> <input
+- web\src\App.tsx:2280 -> <select value={editCatTrend} onChange={(e) => setEditCatTrend(e.target.value)}>
+- web\src\App.tsx:2287 -> <input
+- web\src\App.tsx:2309 -> <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
+- web\src\App.tsx:2317 -> <input
+- web\src\App.tsx:2326 -> <input
+- web\src\App.tsx:2335 -> <input
+- web\src\App.tsx:2353 -> <select value={broadcastTargetUid} onChange={(e) => setBroadcastTargetUid(e.target.value)}>
+- web\src\App.tsx:2361 -> <input
+- web\src\App.tsx:2368 -> <input
+- web\src\App.tsx:2387 -> <input
+- web\src\App.tsx:2395 -> <input
+- web\src\App.tsx:2403 -> <input
+- web\src\App.tsx:2412 -> <input
+- web\src\App.tsx:2743 -> <input
+
+## 3. CSP & eval() Check (Image 2)
+- web\scripts\obfuscate.mjs:29: stringArray: true,
+- web\scripts\obfuscate.mjs:30: stringArrayCallsTransform: true,
+- web\scripts\obfuscate.mjs:31: stringArrayEncoding: ["rc4"],
+- web\scripts\obfuscate.mjs:32: stringArrayIndexShift: true,
+- web\scripts\obfuscate.mjs:33: stringArrayRotate: true,
+- web\scripts\obfuscate.mjs:34: stringArrayShuffle: true,
+- web\scripts\obfuscate.mjs:35: stringArrayThreshold: 0.75,
+
+## 4. Supabase & hub-api Calls (Image 3)
+- Direct from('price_change_requests') hits: 0
+- hub-api / callHubApi references count: 28
+  - web\src\App.tsx:704: await callHubApi(
+  - web\src\App.tsx:935: await callHubApi(
+  - web\src\App.tsx:1190: await callHubApi(
+  - web\src\App.tsx:1219: await callHubApi(
+  - web\src\App.tsx:1243: await callHubApi("admin_set_role", { target_user_id: m.id, role: nextRole, web_fp: fp }, session);
+  - web\src\App.tsx:1262: await callHubApi(
+  - web\src\App.tsx:1287: await callHubApi("manage_device", { device_id: dev.id, op: "rename", label: nextName.trim() }, session);
+  - web\src\App.tsx:1297: await callHubApi("manage_device", { device_id: dev.id, op: "remove" }, session);
+
+## 5. Git Status (Read-Only Check)
+-  M .clineignore
+-  M web/src/components/AdminPriceAndRanksPanel.tsx
+-  M web/src/components/FruitIcon.tsx
+- D  web_gh_pages
+- ?? .claude/
+- ?? .claudian/
+- ?? .copilot/
+- ?? .obsidian/
+- ?? copilot/
+- ?? docs/AGENT_ISSUES.md
+- ?? docs/TASK_QUEUE.md

@@ -14,3 +14,6 @@ __pycache__/
 .env
 .env.*
 preview_result.png
+web/dist/
+web/node_modules/
+.env*
