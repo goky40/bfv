@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 from .accounts import RobloxAccountManager
 from .advisor import InventoryTracker, TradeAdvisor
 from .behavior_ai import TradeBehaviorAI
+from .calculator_widget import create_trade_calculator_widget
 from .i18n import normalize_lang, tr
 from .market_feed_learner import LiveMarketFeedLearner
 from .trade_hunter import (
@@ -1491,6 +1492,12 @@ class AccountControlMenu(QWidget):
         self.spin_overlay_font_pct.setToolTip("Change text size in the live game overlay only (75%–150%)")
         self.spin_overlay_font_pct.valueChanged.connect(self._on_overlay_font_scale_changed)
         toggles_r3.addWidget(self.spin_overlay_font_pct)
+        toggles_r3.addSpacing(14)
+        self.chk_avoid_chat = QCheckBox(tr(self._ui_lang, "chk_avoid_chat"))
+        self.chk_avoid_chat.setToolTip("Keep the in-game overlay away from the top-left Roblox chat box")
+        self.chk_avoid_chat.toggled.connect(self._on_toggle_config_flags)
+        self._i18n_bindings.append((self.chk_avoid_chat, "chk_avoid_chat"))
+        toggles_r3.addWidget(self.chk_avoid_chat)
         toggles_r3.addStretch(1)
         opt_lay.addLayout(toggles_grid)
         opt_lay.addLayout(toggles_r3)
@@ -1610,6 +1617,13 @@ class AccountControlMenu(QWidget):
         self.main_tabs.addTab(home_scroll, "🏠 Accounts & Controls")
         self._build_strategy_tab()
         self._build_market_tab()
+        self._calculator_widget = create_trade_calculator_widget(
+            base_dir=self.base_dir,
+            catalog_getter=self._get_catalog,
+            status_callback=lambda msg: self.status_lbl.setText(msg),
+            lang=self._ui_lang,
+        )
+        self.main_tabs.addTab(self._calculator_widget, tr(self._ui_lang, "tab_calculator"))
         self._build_hotkeys_tab()
         self._build_ai_hunter_tab()
         root.addWidget(self.main_tabs, 1)
@@ -1808,10 +1822,19 @@ class AccountControlMenu(QWidget):
         if hasattr(self, "web_token_edit"):
             self.web_token_edit.setPlaceholderText(tr(code, "web_token_ph"))
         if hasattr(self, "main_tabs"):
-            tab_keys = ("tab_accounts", "tab_strategy", "tab_market", "tab_hotkeys", "tab_hunter")
+            tab_keys = (
+                "tab_accounts",
+                "tab_strategy",
+                "tab_market",
+                "tab_calculator",
+                "tab_hotkeys",
+                "tab_hunter",
+            )
             for idx, tkey in enumerate(tab_keys):
                 if idx < self.main_tabs.count():
                     self.main_tabs.setTabText(idx, tr(code, tkey))
+        if hasattr(self, "_calculator_widget") and self._calculator_widget is not None:
+            self._calculator_widget.apply_language(code)
         if save:
             update_config_values(self.cfg_path, {"ui_language": code})
             if callable(self.actions.get("reload_config")):
@@ -4104,6 +4127,8 @@ class AccountControlMenu(QWidget):
         self._apply_theme(scale)
         if self._price_dialog is not None and self._price_dialog.isVisible():
             self._price_dialog.apply_font_scale(scale)
+        if hasattr(self, "_calculator_widget") and self._calculator_widget is not None:
+            self._calculator_widget.apply_font_scale(scale)
         self.status_lbl.setText(f"✓ Saved menu text size: {pct}%")
 
     def _on_overlay_font_scale_changed(self) -> None:
@@ -4130,6 +4155,7 @@ class AccountControlMenu(QWidget):
             "open_menu_on_start": self.chk_open_on_start.isChecked(),
             "menu_always_on_top": self.chk_always_on_top.isChecked(),
             "show_goal_step_hud": self.chk_goal_hud.isChecked(),
+            "avoid_roblox_chat": self.chk_avoid_chat.isChecked(),
         }
         update_config_values(self.cfg_path, updates)
         self._apply_always_on_top(updates["menu_always_on_top"])
@@ -4211,6 +4237,7 @@ class AccountControlMenu(QWidget):
             self._apply_cash_lock_ui(locked)
             self.chk_show_cash.setChecked(cfg.show_cash_on_overlay)
             self.chk_goal_hud.setChecked(bool(getattr(cfg, "show_goal_step_hud", True)))
+            self.chk_avoid_chat.setChecked(bool(getattr(cfg, "avoid_roblox_chat", True)))
             self.btn_copy_neg.setVisible(bool(cfg.chat_enabled))
             self.btn_copy_neg.setEnabled(bool(cfg.chat_enabled))
             self.spin_menu_font_pct.setValue(int(round(cfg.menu_font_scale * 100)))
@@ -4236,6 +4263,8 @@ class AccountControlMenu(QWidget):
             self._updating_checks = False
         self._refresh_goal_roadmap()
         self._refresh_market_tab()
+        if hasattr(self, "_calculator_widget") and self._calculator_widget is not None:
+            self._calculator_widget.refresh_data()
         self._refresh_ai_hunter_tab()
         if abs(cfg.menu_font_scale - getattr(self, "_last_font_scale", 1.0)) > 0.01:
             self._apply_theme(cfg.menu_font_scale)

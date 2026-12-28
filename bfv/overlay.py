@@ -186,6 +186,7 @@ class OverlayState:
     anchor_price_egp: float = 95.0    # User-editable Kitsune price in EGP
     usdt_to_egp: float = 55.0         # User-editable USDT -> EGP rate
     show_cash_on_overlay: bool = True
+    avoid_roblox_chat: bool = True
     overlay_font_scale: float = 1.0   # In-game overlay text multiplier (0.75 .. 1.50)
     goal_step_text: str = ""          # Short live goal step tag (e.g. "Goal: Kitsune • Step 1/3")
     awareness_status: str = ""        # Short TradeAwarenessEngine status line
@@ -498,6 +499,7 @@ class LiveOverlayWindow(QWidget):
             round(state.anchor_price_egp, 2),
             round(state.usdt_to_egp, 2),
             state.show_cash_on_overlay,
+            state.avoid_roblox_chat,
             round(state.overlay_font_scale, 2),
             det_sig,
             verd_sig,
@@ -719,6 +721,7 @@ class LiveOverlayWindow(QWidget):
                 else (12.0 if (in_trade and tb_screen is not None and tb_screen[1] > 125.0) else 66.0)
             )
             self._draw_market_alert_banner(painter, self.state.market_alert, top_y=alert_y)
+        # Draw right-side Advisor before Ctrl+V Monitor so short-window fallback can stack below Advisor
         if (in_trade or self.state.upgrade_planner_on) and self.state.trade_advice is not None:
             self._draw_trade_advisor_panel(painter, self.state.trade_advice, trade_rect=tb_screen)
         if in_trade and self.state.fill_queue is not None:
@@ -781,8 +784,15 @@ class LiveOverlayWindow(QWidget):
             usdt_to_egp=self.state.usdt_to_egp,
         )
 
+    def _roblox_chat_rect(self) -> tuple[float, float, float, float]:
+        """Protected top-left Roblox chat & menu toggle zone (never covered when avoid_roblox_chat is ON)."""
+        cw = min(max(300.0, self.width() * 0.29), 390.0)
+        ch = min(max(260.0, self.height() * 0.44), 390.0)
+        return (0.0, 0.0, cw, ch)
+
     def _draw_hidden_pill(self, painter: QPainter) -> None:
-        rect = QRectF(12, 10, 176, 26)
+        pill_x = max(12.0, self.width() - 188.0) if self.state.avoid_roblox_chat else 12.0
+        rect = QRectF(pill_x, 10, 176, 26)
         painter.fillRect(rect, QColor(15, 18, 26))
         painter.setPen(QPen(QColor(130, 145, 170), 1))
         painter.drawRect(rect)
@@ -983,6 +993,13 @@ class LiveOverlayWindow(QWidget):
         sub_h = max(18.0, round(20.0 * fs))
         hud_h = max(50.0, top_h + sub_h + 8.0)
         hx = (self.width() - hud_w) / 2.0
+        if self.state.avoid_roblox_chat and self.width() >= 680:
+            chat_btn_right = 216.0
+            if hx < chat_btn_right:
+                max_avail = self.width() - chat_btn_right - 12.0
+                if max_avail >= 360.0:
+                    hud_w = min(hud_w, max_avail)
+                    hx = max(chat_btn_right, (self.width() - hud_w) / 2.0)
         hy = 8.0
 
         rect = QRectF(hx, hy, hud_w, hud_h)
@@ -1274,15 +1291,36 @@ class LiveOverlayWindow(QWidget):
         space_h = 44.0 if has_space_issue else 34.0
         panel_h = hdr_h + body_h + steps_h + space_h + 12.0
 
-        # Dock cleanly to the LEFT of TREASURE TRADE (right beside + Search!), fallback top-left
+        # Dock cleanly to the LEFT of TREASURE TRADE (right beside + Search!)
+        # while staying BELOW the top-left Roblox chat window when avoid_roblox_chat is ON.
+        bottom_safe_y = max(12.0, self.height() - panel_h - 84.0)
+        chat_w, chat_h = self._roblox_chat_rect()[2], self._roblox_chat_rect()[3]
         if trade_rect is not None and (trade_rect[0] - 20.0) >= 250.0:
-            tx, ty, _, _ = trade_rect
+            tx, ty, _, th = trade_rect
             panel_w = min(panel_w, tx - 20.0)
             px = max(8.0, tx - panel_w - 12.0)
-            py = max(12.0, min(self.height() - panel_h - 16.0, ty))
+            if self.state.avoid_roblox_chat and px < chat_w:
+                chat_clear_y = chat_h + 10.0
+                if chat_clear_y <= bottom_safe_y:
+                    # Lower-left under Roblox chat & above the Roblox hotbar
+                    py = min(bottom_safe_y, max(chat_clear_y, ty + th - panel_h))
+                elif self._drawn_advisor_rect is not None:
+                    # Very short screen: stack under right-side Advisor panel instead of covering chat
+                    ax, ay, aw, ah = self._drawn_advisor_rect
+                    alt_y = float(ay + ah + 8.0)
+                    if alt_y + panel_h <= self.height() - 12.0:
+                        px = float(ax)
+                        panel_w = min(panel_w, float(aw))
+                        py = alt_y
+                    else:
+                        py = bottom_safe_y
+                else:
+                    py = bottom_safe_y
+            else:
+                py = max(12.0, min(bottom_safe_y, ty))
         else:
             px = 12.0
-            py = 76.0
+            py = bottom_safe_y if self.state.avoid_roblox_chat else 76.0
 
         # Color theme by live state
         st = fq.action_state
@@ -1462,6 +1500,11 @@ class LiveOverlayWindow(QWidget):
         w = min(720, max(360, self.width() - 28))
         h = 26
         x = (self.width() - w) / 2.0
+        if self.state.avoid_roblox_chat and self.width() >= 760 and top_y < 100.0:
+            chat_btn_right = 216.0
+            if x < chat_btn_right:
+                w = min(w, self.width() - chat_btn_right - 12.0)
+                x = max(chat_btn_right, (self.width() - w) / 2.0)
         y = top_y
         rect = QRectF(x, y, w, h)
         painter.fillRect(rect, QColor(18, 28, 42))

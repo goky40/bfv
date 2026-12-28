@@ -1,5 +1,38 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## Release v2.3.0 — Fix Website Icons (111/111), Publish v2.3.0, Add Native Desktop Calculator & Keep Overlay Clear of Roblox Chat — Done, 2026-12-29 01:59 Africa/Cairo (+02:00)
+
+- **حالة سابقة تم تصحيحها:**
+  - `hub-api` Edge Function منشور فعلياً على **`version: 7`** (`ACTIVE`, updated `2026-12-18 22:13 +02:00`).
+  - Commit `d1e2342` (`2026-12-20`) ونشر `gh-pages` (`b080536`) كانا منفذَين مسبقاً (إضافة `favicon` وحقول `id/name` في صفحة الشنط وتعديلات `FruitIcon.tsx`/`AdminPriceAndRanksPanel.tsx`).
+- **الأسباب الجذرية الأربعة والإصلاحات:**
+  1. **الموقع لم يتحدث لآخر إصدار (`v2.2.1` → `v2.3.0`):**
+     - رفع `APP_VERSION` في `bfv/web_sync.py` من `"2.2.1"` إلى `"2.3.0"`.
+     - إعادة بناء `dist\BFV-Overlay.exe` (يتضمن كل تطويرات `bfd057b` منذ `16 ديسمبر` + الحاسبة المدمجة + إبعاد الأوفرلاي عن الشات).
+     - نشر `web/dist/` إلى `gh-pages` (`6e3761e`)، ونشر GitHub Release `v2.3.0`، وتحديث جدول `public.app_releases` على Supabase ليظهر زر التحميل `v2.3.0`.
+  2. **صور وأيقونات الموقع الناقصة/الخاطئة:**
+     - **السبب:** (أ) `web/public/icons/` و`gh-pages/icons/` احتويا `93` أيقونة فقط مقابل `111` عنصر في `catalog_items` (`18` أيقونة `HTTP 404`)؛ (ب) `web/src/components/FruitIcon.tsx` كان يحجب كل روابط `bloxfruitsvalues.com/media/`؛ (ج) `bfv/scraper.py` في `_parse_single_item_page()` كان يطابق `\.webp` فقط دون `\.png` مما جعل عناصر `.png` تلتقط صور عناصر أخرى (`buddha`/`hellfire-gas`)؛ (د) `scripts/sync_market_to_supabase.py` كان يحتفظ بالـ `icon_url` القديم حتى لو كان بانر `a1653fee...` (`28` عنصراً).
+     - **الإصلاح:**
+       - `bfv/scraper.py`: توسيع regexes في `_parse_single_item_page()` لـ `\.(?:webp|png|jpe?g)` مع رفض `_KNOWN_SITE_BANNER_IMAGE` (أصبحت `Duplicate live URLs: 0`, `Empty/Banner URLs: 0`).
+       - `scripts/sync_market_to_supabase.py`: تفضيل `it.image_url` الحي النظيف بدل التمسك بالـ `icon_url` القديم التالف.
+       - تحديث `41` صفاً في `public.catalog_items` على Supabase (`empty_icons=0`, `placeholder_icons=0`, `png_icons=13`, `webp_icons=98`).
+       - تنزيل/تحديث `49` أيقونة PNG في `web/public/icons/` (إجمالي `111/111`, `0` مفقودة، `0` مكررة بين العناصر الأصلية) ونشرها على `gh-pages` (`6e3761e`).
+       - `web/src/components/FruitIcon.tsx`: إزالة حجب `bloxfruitsvalues.com/media/` مع إبقاء حجب `KNOWN_PLACEHOLDER_HASH`، رفع `?v=2` إلى `?v=3` لكسر كاش المتصفح، واستخدام `objectFit: "contain"` لتظهر بطاقات Frame Break كاملة دون قص.
+  3. **إضافة حاسبة التداول `#/calculator` داخل برنامج سطح المكتب:**
+     - إضافة وحدة `bfv/calculator_widget.py` (`TradeCalculatorWidget`, منطق W/F/L بـ 7 درجات مطابق لـ `web/src/lib/bfvMath.ts`, فحص `40% Beli` + حتى 3 إضافات مقترحة بنقرة واحدة، تسعير `EGP / $ USDT` حيّ، `Physical/Perm`، `⇄ Swap`، `🧹 Clear`، نسخ/فتح رابط الموقع `https://goky40.github.io/bfv/#/calculator?g=...&t=...`، دعم كامل EN/AR وحجم الخط).
+     - دمج التبويب الجديد **`🧮 Calculator`** في `bfv/account_menu.py` (بين `Market & Prices` و`Hotkeys`) وتحديث `bfv/i18n.py` واختصار **`Open Trade Calculator (W/F/L)`** في System Tray داخل `main.py` وتوثيقها في `docs/modules.md`.
+  4. **منع تغطية الأوفرلاي لصندوق الشات داخل Roblox:**
+     - إضافة خيار `avoid_roblox_chat` (افتراضي `True`) في `bfv/config.py`، `bfv/i18n.py` (`chk_avoid_chat`), `bfv/account_menu.py`, `main.py`, و`bfv/overlay.py` (`OverlayState` + `_build_render_signature`).
+     - تحديث `bfv/overlay.py`: حماية منطقة شات Roblox أعلى اليسار (`_roblox_chat_rect()`): نقل `_draw_hidden_pill` إلى أعلى اليمين، إبعاد `_draw_top_hud` و`_draw_market_alert_banner` عن زر الشات على الشاشات الأضيق، ونقل `_draw_ctrlv_space_monitor` إلى **أسفل اليسار تحت الشات وفوق شريط العناصر** (أو أسفل لوحة المستشار يميناً في الشاشات القصيرة).
+- **الملفات المعدّلة/المضافة:** `bfv/scraper.py`, `scripts/sync_market_to_supabase.py`, `web/src/components/FruitIcon.tsx`, `bfv/calculator_widget.py` (جديد), `bfv/account_menu.py`, `bfv/i18n.py`, `bfv/config.py`, `bfv/overlay.py`, `main.py`, `bfv/web_sync.py`, `docs/modules.md`, `docs/AGENT_HANDOFF.md`.
+- **الفحوصات المنفذة فعلياً:**
+  - فحص الأيقونات الحي: `111/111` متوفرة في `web/public/icons/` و`web/dist/icons/`، `0` مفقودة، `0` بانر، `0` مكررة.
+  - Supabase SQL verify: `total_items=111`, `empty_icons=0`, `placeholder_icons=0`.
+  - `.\.venv\Scripts\python.exe -m py_compile ...`: نجاح (`EXIT=0`).
+  - `web/`: `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`): نجاح (`Obfuscated index-DPOomJzn.js (2892 KB)`، CSP موجود بدون `'unsafe-eval'`، فحص الحزمة خالٍ من `new Function(` أو مفاتيح سرية).
+  - PyInstaller onefile (`dist\BFV-Overlay.exe`): نجاح (`EXIT=0`).
+- **غير مفحوص (يُوصى به محلياً):** لم تُشغَّل `unittest` أو `doctor.py` التزاماً بقواعد `AGENTS.md`؛ يُنصح المستخدم بتجربة الحاسبة وموضع `_draw_ctrlv_space_monitor` داخل Roblox أثناء فتح الشات، والتحقق من خيار `Keep Chat Clear` داخل `Alt+A`.
+
 ## BFV Hub Web — Fix Price-Mod Editor to Edit EGP & $ USDT Cash Prices (Never BFV Value) — Migration Live, hub-api Deploy Pending, 2026-12-18 22:07 Africa/Cairo (+02:00)
 
 - **السبب الجذري (تعديل commit `55436c7d` الخاطئ):**

@@ -346,12 +346,13 @@ def _parse_single_item_page(slug: str, body: str) -> FruitItem | None:
         value_max = parse_value(m_vmax.group(1).strip('"'))
 
     # Extract primary image path: prefer RSC imageKey / JSON-LD / item-image testId,
-    # avoiding the site-wide 256x64 navbar banner (a1/a1653fee...).
+    # matching .webp/.png/.jpg so PNG items never fall through to unrelated page images,
+    # while avoiding the site-wide 256x64 navbar banner (a1/a1653fee...).
     image_path = ""
     for pat, hay in (
-        (r'"imageKey":"([0-9a-f]{2}/[0-9a-f]{32}\.webp)"', rsc),
-        (r'"image":"https?://[^"]+/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)', body),
-        (r'data-testid="item-image"[^>]*\bsrc="/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)', body),
+        (r'"imageKey":"([0-9a-f]{2}/[0-9a-f]{32}\.(?:webp|png|jpe?g))"', rsc),
+        (r'"image":"https?://[^"]+/media/([0-9a-f]{2}/[0-9a-f]{32}\.(?:webp|png|jpe?g))', body),
+        (r'data-testid="item-image"[^>]*\bsrc="/media/([0-9a-f]{2}/[0-9a-f]{32}\.(?:webp|png|jpe?g))', body),
     ):
         m_img = re.search(pat, hay, re.I)
         if m_img and m_img.group(1) != _KNOWN_SITE_BANNER_IMAGE:
@@ -359,7 +360,7 @@ def _parse_single_item_page(slug: str, body: str) -> FruitItem | None:
             break
 
     if not image_path:
-        for m_img in re.finditer(r"/media/([0-9a-f]{2}/[0-9a-f]{32}\.webp)", body):
+        for m_img in re.finditer(r"/media/([0-9a-f]{2}/[0-9a-f]{32}\.(?:webp|png|jpe?g))", body, re.I):
             cand_path = m_img.group(1)
             if cand_path != _KNOWN_SITE_BANNER_IMAGE:
                 image_path = cand_path

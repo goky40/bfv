@@ -9,7 +9,6 @@ export function normalizeIconUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl || "").trim();
   if (!trimmed) return "";
   if (trimmed.includes(KNOWN_PLACEHOLDER_HASH)) return "";
-  if (/bloxfruitsvalues\.com\/media\//i.test(trimmed)) return "";
   if (trimmed.startsWith("//")) return `https:${trimmed}`;
   if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
   if (trimmed.startsWith("/")) return `./${trimmed.replace(/^\/+/, "")}`;
@@ -40,9 +39,9 @@ export function FruitIcon({
         list.push(val);
       }
     };
-    if (cleanSlug) push(`./icons/${cleanSlug}.png?v=2`);
+    if (cleanSlug) push(`./icons/${cleanSlug}.png?v=3`);
     if (strippedSlug && strippedSlug !== cleanSlug) {
-      push(`./icons/${strippedSlug}.png?v=2`);
+      push(`./icons/${strippedSlug}.png?v=3`);
     }
     const normProp = normalizeIconUrl(iconUrl);
     if (normProp) push(normProp);
@@ -93,7 +92,7 @@ export function FruitIcon({
       width={size}
       height={size}
       loading="lazy"
-      style={{ borderRadius: 5, objectFit: "cover", verticalAlign: "middle", flexShrink: 0 }}
+      style={{ borderRadius: 5, objectFit: "contain", verticalAlign: "middle", flexShrink: 0 }}
       onError={() => {
         setAttemptIdx((prev) => prev + 1);
       }}

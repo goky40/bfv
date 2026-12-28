@@ -238,7 +238,14 @@ def run_catalog_sync(dry_run: bool) -> dict[str, Any]:
             prev = existing_map.get(it.slug, {})
             arabic_name = str(prev.get("arabic_name") or "")
             existing_icon = str(prev.get("icon_url") or "")
-            icon_url = existing_icon if existing_icon else (it.image_url or "")
+            fresh_icon = str(it.image_url or "")
+            placeholder_hash = "a1653fee76848028980835519727c777"
+            if fresh_icon and placeholder_hash not in fresh_icon:
+                icon_url = fresh_icon
+            elif existing_icon and placeholder_hash not in existing_icon:
+                icon_url = existing_icon
+            else:
+                icon_url = ""
 
             if it.slug in oldest_7d_map:
                 value_7d_ago = oldest_7d_map[it.slug]

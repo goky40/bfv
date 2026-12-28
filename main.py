@@ -143,6 +143,7 @@ class LiveOverlayApp:
         self.usdt_to_egp = cfg.usdt_to_egp
         self.show_cash_on_overlay = cfg.show_cash_on_overlay
         self.show_goal_step_hud = cfg.show_goal_step_hud
+        self.avoid_roblox_chat = cfg.avoid_roblox_chat
         self._goal_step_cache_key: tuple | None = None
         self._goal_step_cache_val: str = ""
         self.overlay_font_scale = cfg.overlay_font_scale
@@ -359,6 +360,17 @@ class LiveOverlayApp:
     def _is_overlay_busy(self, *args, **kwargs):
         return False
 
+    def _open_calculator_from_tray(self) -> None:
+        """Open Control Menu directly onto the W/F/L Trade Calculator tab."""
+        self._open_account_menu()
+        win = self._account_menu_win
+        if win is not None and hasattr(win, "_calculator_widget"):
+            tw = win.findChild(QTabWidget)
+            if tw is not None:
+                idx = tw.indexOf(win._calculator_widget)
+                if idx >= 0:
+                    tw.setCurrentIndex(idx)
+
     def _open_ai_hunter_from_tray(self) -> None:
         """Open Control Menu directly onto the AI Trade Hunter tab."""
         self._open_account_menu()
@@ -378,6 +390,10 @@ class LiveOverlayApp:
         menu_act = QAction("🎛️ Open Control Menu (Alt+A)", menu)
         menu_act.triggered.connect(self._open_account_menu)
         menu.addAction(menu_act)
+
+        calc_act = QAction("🧮 Open Trade Calculator (W/F/L)", menu)
+        calc_act.triggered.connect(self._open_calculator_from_tray)
+        menu.addAction(calc_act)
 
         hunter_act = QAction("🏹 Open AI Trade Hunter (Live /trades)", menu)
         hunter_act.triggered.connect(self._open_ai_hunter_from_tray)
@@ -865,6 +881,7 @@ class LiveOverlayApp:
             self.usdt_to_egp = new_cfg.usdt_to_egp
             self.show_cash_on_overlay = new_cfg.show_cash_on_overlay
             self.show_goal_step_hud = new_cfg.show_goal_step_hud
+            self.avoid_roblox_chat = new_cfg.avoid_roblox_chat
             self._goal_step_cache_key = None
             self.overlay_font_scale = new_cfg.overlay_font_scale
             self.flight_recorder.enabled = new_cfg.record_trade_dataset
@@ -2106,6 +2123,7 @@ class LiveOverlayApp:
             anchor_price_egp=self.anchor_price_egp,
             usdt_to_egp=self.usdt_to_egp,
             show_cash_on_overlay=self.show_cash_on_overlay,
+            avoid_roblox_chat=self.avoid_roblox_chat,
             overlay_font_scale=self.overlay_font_scale,
             goal_step_text=goal_step_text,
             awareness_status=self.awareness.last_snapshot.short_hud_status,
