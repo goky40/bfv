@@ -945,99 +945,258 @@ class LiveOverlayApp:
                 else:
                     time.sleep(0.15)
 
-    def _capture_tick(self, active_interval: float, idle_interval: float) -> None:
-        t0 = time.perf_counter()
+    def _reset_trade_session_state(self, clear_pending_blocked: bool = False) -> None:
+        """Clear per-trade stabilization and queue state so trades or accounts never bleed."""
+        self._last_your_offer = []
+        self._last_their_offer = []
+        self._ready_offer_candidate_sig = ()
+        self._ready_offer_candidate_streak = 0
+        self._ready_your_offer_candidate_sig = ()
+        self._ready_your_offer_candidate_streak = 0
+        self._pending_their_sig = ()
+        self._pending_their_streak = 0
+        self._pending_your_sig = ()
+        self._pending_your_streak = 0
+        self._auto_armed_their_sig = None
+        self._user_cancelled_sig = None
+        if clear_pending_blocked:
+            self._pending_blocked_slug = ""
+        self._trade_blocked_slugs.clear()
+        self._trade_max_slug_qty.clear()
+        self._trade_receiver_cap = None
+        self._red_toast_streak = 0
+        self._empty_picker_streak = 0
+        self._sweetened_for_sig = None
+        self._force_rearm_queue = False
+        self._picker_click_watch_until = 0.0
 
-        if not self.visible:
-            self._bridge.state_ready.emit(
-                OverlayState(
-                    region=None,
-                    analysis=None,
-                    price_mode=self.price_mode,
-                    trade_split=self.trade_split,
-                    roblox_only=self.roblox_only,
-                    visible=False,
-                    sync_status=self.catalog.status_text,
-                    trace_on=self.tracer.enabled,
-                )
-            )
-            time.sleep(0.25)
-            return
+    def _reset_treasure_sweep_state(self) -> None:
+        self._treasure_sweep_seen.clear()
+        self._treasure_saw_top = False
+        self._treasure_saw_mid = False
+        self._treasure_saw_bottom = False
+        self._treasure_single_page_streak = 0
+        self._treasure_single_page_signature = ()
+        self._treasure_scan_complete = False
 
-        tile_clicked = False
-        region = self.capturer.get_region()
-        if region is None:
+    def _tick_record_completed_trade(self, done_y: Any, done_t: Any) -> None:
+        """Log a verified completed trade, finalize AI/recorder sessions, and trigger Hub sync."""
+        _, log_msg = self.ledger.record_trade(
+            done_y,
+            done_t,
+            mode=self.price_mode,
+            inventory=self.inventory,
+            source="trade_completed_msg",
+            catalog_updated_at=self.catalog.last_updated,
+        )
+        ai_note = self.behavior_ai.finalize_session(outcome="completed")
+        self._record_hunter_trade_outcome(done_y, done_t)
+        self.flight_recorder.finalize_session(
+            outcome="completed", outcome_frame_bgr=self._last_frame
+        )
+        self._schedule_web_hub_sync(force=True)
+        self._market_alert_text = log_msg
+        self._market_alert_until = time.time() + 9.0
+        self.tracer.log(f"TRADE_COMPLETED_VERIFIED {log_msg} | {ai_note}", console=True)
+
+    def _tick_handle_account_switch(self, region: Any) -> bool:
+        """Resolve active Roblox PID to account profile. Returns False if unresolved and frame should stop."""
+        if region.hwnd and self._active_hwnd and region.hwnd != self._active_hwnd:
             self.stabilizer.reset()
             self._last_analysis = None
             self._last_frame = None
             self._last_frame_thumb = None
-            self.tracer.log_frame(
-                backend="no_window",
-                region_str="None",
-                raw_boxes=0,
-                raw_dets=0,
-                stable_dets=0,
-                total_str="0",
-                elapsed_ms=0.0,
-                frame_diff=0.0,
-            )
-            analysis = None
-        else:
-            # Multi-Account Window & Bag Auto-Switch:
-            # 1) If user clicked onto a DIFFERENT Roblox window, clear visual stabilizer immediately
-            if region.hwnd and self._active_hwnd and region.hwnd != self._active_hwnd:
-                self.stabilizer.reset()
-                self._last_analysis = None
-                self._last_frame = None
-                self._last_frame_thumb = None
-            if region.hwnd:
-                self._active_hwnd = region.hwnd
+        if region.hwnd:
+            self._active_hwnd = region.hwnd
 
-            # 2) Resolve exact Roblox UserId/Username for this window's PID and swap isolated Bag + Ledger!
-            prof, switched_acc = self.account_mgr.resolve_for_pid(
-                region.pid, region.all_roblox_pids
+        prof, switched_acc = self.account_mgr.resolve_for_pid(
+            region.pid, region.all_roblox_pids
+        )
+        if self.account_mgr.pid_unresolved:
+            self._market_alert_text = (
+                "Account unresolved: Roblox window PID has no matching log; account data is read-only."
             )
-            if self.account_mgr.pid_unresolved:
-                self._market_alert_text = "Account unresolved: Roblox window PID has no matching log; account data is read-only."
-                self._market_alert_until = time.time() + 2.0
-                self._bridge.state_ready.emit(
-                    OverlayState(
-                        region=region,
-                        analysis=None,
-                        price_mode=self.price_mode,
-                        trade_split=self.trade_split,
-                        roblox_only=self.roblox_only,
-                        visible=self.visible,
-                        sync_status="Account unresolved; matching Roblox PID to Player log.",
-                        trace_on=self.tracer.enabled,
-                        account_label="Unresolved",
-                        market_alert=self._market_alert_text,
-                    )
+            self._market_alert_until = time.time() + 2.0
+            self._bridge.state_ready.emit(
+                OverlayState(
+                    region=region,
+                    analysis=None,
+                    price_mode=self.price_mode,
+                    trade_split=self.trade_split,
+                    roblox_only=self.roblox_only,
+                    visible=self.visible,
+                    sync_status="Account unresolved; matching Roblox PID to Player log.",
+                    trace_on=self.tracer.enabled,
+                    account_label="Unresolved",
+                    market_alert=self._market_alert_text,
                 )
-                time.sleep(0.25)
-                return
-            if prof.user_id != "default":
-                self.inventory.account_meta = {
+            )
+            time.sleep(0.25)
+            return False
+
+        if prof.user_id != "default":
+            self.inventory.account_meta = {
+                "user_id": prof.user_id,
+                "username": prof.username,
+                "display_name": prof.display_name,
+            }
+        if switched_acc:
+            self._active_uid = prof.user_id
+            n_types = self.inventory.switch_file(
+                prof.inventory_path,
+                account_meta={
                     "user_id": prof.user_id,
                     "username": prof.username,
                     "display_name": prof.display_name,
-                }
-            if switched_acc:
-                self._active_uid = prof.user_id
-                n_types = self.inventory.switch_file(
-                    prof.inventory_path,
-                    account_meta={
-                        "user_id": prof.user_id,
-                        "username": prof.username,
-                        "display_name": prof.display_name,
-                    },
+                },
+            )
+            self.ledger.switch_file(prof.ledger_path)
+            self._apply_active_account_economy()
+            self.behavior_ai.finalize_session(outcome="")
+            self.flight_recorder.finalize_session(outcome="")
+            self.detector._last_outcome_result = ("", 0.0)
+            self._reset_treasure_sweep_state()
+            self._in_treasure_prev = False
+            self.completion.reset()
+            self.anti_swap.reset()
+            self.logic_auditor.reset_trade()
+            self.audio.reset_trade()
+            self._was_in_trade = False
+            self._reset_trade_session_state(clear_pending_blocked=True)
+            if self.fill_queue.is_active():
+                self.fill_queue.reset_trade_session()
+            qs_now = self.ledger.quota_status(mode=self.price_mode)
+            if n_types > 0:
+                self._market_alert_text = (
+                    f"👤 Account: {prof.full_label} • Bag: {n_types} fruit types • "
+                    f"Trades: {qs_now.trades_left}/{qs_now.max_trades_8h}"
                 )
-                self.ledger.switch_file(prof.ledger_path)
-                self._apply_active_account_economy()
-                self.behavior_ai.finalize_session(outcome="")
-                self.flight_recorder.finalize_session(outcome="")
-                self.detector._last_outcome_result = ("", 0.0)
-                # Reset per-session trade/sweep state so two accounts NEVER bleed into each other
+            else:
+                self._market_alert_text = (
+                    f"👤 Account: {prof.full_label} • New Bag (0 fruits) — "
+                    f"Open Items → TREASURE once to save this account's fruits!"
+                )
+            self._market_alert_until = time.time() + 7.0
+            self.tracer.log(
+                f"ACCOUNT_SWITCH uid={prof.user_id} user={prof.username} bag_types={n_types}",
+                console=True,
+            )
+        return True
+
+    def _tick_grab_and_analyze(
+        self,
+        region: Any,
+        post_click_watch: bool,
+        watching_outcome: bool,
+        picker_queue_watch: bool,
+        t0: float,
+    ) -> Any:
+        frame, backend = self.capturer.grab_with_info(
+            region,
+            allow_mss_on_unchanged=(
+                self._last_analysis is None or post_click_watch or watching_outcome
+            ),
+        )
+        reg_str = f"({region.left},{region.top},{region.width}x{region.height})"
+
+        if frame is not None:
+            # 0.04ms strided diff check BEFORE running vision!
+            # Note: while '+' Search is open, clicking a fruit only changes the small bottom-left
+            # 'Value: $X' counter (~0.14 diff across 64x40 samples), so bypass coarse skip there!
+            fh, fw = frame.shape[:2]
+            sy = max(1, fh // 40)
+            sx = max(1, fw // 64)
+            small_g = frame[::sy, ::sx, 1].astype(np.float32)
+            if (
+                self._last_frame_thumb is not None
+                and self._last_frame_thumb.shape == small_g.shape
+            ):
+                quick_diff = float(np.abs(small_g - self._last_frame_thumb).mean())
+            else:
+                quick_diff = 999.0
+
+            cache_ver = self.detector.cache_version
+            diff_gate = 0.0 if (post_click_watch or watching_outcome) else (0.02 if picker_queue_watch else 1.2)
+            if (
+                quick_diff < diff_gate
+                and self._last_analysis is not None
+                and cache_ver == self._last_cache_ver
+            ):
+                analysis = self._last_analysis
+                self.tracer.log_frame(
+                    backend=f"{backend}_skip",
+                    region_str=reg_str,
+                    raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
+                    raw_dets=len(analysis.detections),
+                    stable_dets=len(analysis.detections),
+                    total_str=format_value(analysis.grand_total(self.price_mode)),
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    frame_diff=quick_diff,
+                )
+            else:
+                self._last_frame = frame
+                self._last_frame_thumb = small_g
+                self._last_cache_ver = cache_ver
+                raw = self.detector.analyze_frame(
+                    frame, sync_ocr=False, trade_mode=self.trade_split
+                )
+                analysis = self.stabilizer.update(frame, raw)
+                self._last_analysis = analysis
+                self.tracer.log_frame(
+                    backend=backend,
+                    region_str=reg_str,
+                    raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
+                    raw_dets=len(raw.detections),
+                    stable_dets=len(analysis.detections),
+                    total_str=format_value(analysis.grand_total(self.price_mode)),
+                    elapsed_ms=analysis.elapsed_ms,
+                    frame_diff=self.stabilizer.last_frame_diff,
+                )
+        else:
+            # Screen pixels didn't change (dxcam_unchanged), BUT background OCR may have
+            # finished! Re-apply cached OCR results immediately onto the last captured frame.
+            cache_ver = self.detector.cache_version
+            if (
+                self._last_frame is not None
+                and cache_ver != self._last_cache_ver
+            ):
+                self._last_cache_ver = cache_ver
+                raw = self.detector.analyze_frame(
+                    self._last_frame, sync_ocr=False, trade_mode=self.trade_split
+                )
+                analysis = self.stabilizer.update(self._last_frame, raw)
+                self._last_analysis = analysis
+                self.tracer.log_frame(
+                    backend=f"{backend}_ocr_sync",
+                    region_str=reg_str,
+                    raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
+                    raw_dets=len(raw.detections),
+                    stable_dets=len(analysis.detections),
+                    total_str=format_value(analysis.grand_total(self.price_mode)),
+                    elapsed_ms=analysis.elapsed_ms,
+                    frame_diff=0.0,
+                )
+            else:
+                analysis = self._last_analysis
+                stable_n = len(analysis.detections) if analysis else 0
+                tot_s = format_value(analysis.grand_total(self.price_mode)) if analysis else "0"
+                self.tracer.log_frame(
+                    backend=backend,
+                    region_str=reg_str,
+                    raw_boxes=-1,
+                    raw_dets=-1,
+                    stable_dets=stable_n,
+                    total_str=tot_s,
+                    elapsed_ms=0.0,
+                    frame_diff=0.0,
+                    note=f"held_prev err={self.capturer.last_error}" if backend.endswith("error") else "held_prev",
+                )
+        return analysis
+
+    def _tick_treasure_sweep(self, analysis: Any, active_tab: str) -> None:
+        if active_tab == "treasure":
+            self._treasure_miss_streak = 0
+            if not self._in_treasure_prev:
                 self._treasure_sweep_seen.clear()
                 self._treasure_saw_top = False
                 self._treasure_saw_mid = False
@@ -1045,1058 +1204,795 @@ class LiveOverlayApp:
                 self._treasure_single_page_streak = 0
                 self._treasure_single_page_signature = ()
                 self._treasure_scan_complete = False
-                self._in_treasure_prev = False
-                # Drop trade/session state before processing frames from the newly active account.
-                self.completion.reset()
-                self.anti_swap.reset()
-                self.logic_auditor.reset_trade()
-                self.audio.reset_trade()
-                self._was_in_trade = False
-                self._last_your_offer = []
-                self._last_their_offer = []
-                self._ready_offer_candidate_sig = ()
-                self._ready_offer_candidate_streak = 0
-                self._ready_your_offer_candidate_sig = ()
-                self._ready_your_offer_candidate_streak = 0
-                self._pending_their_sig = ()
-                self._pending_their_streak = 0
-                self._pending_your_sig = ()
-                self._pending_your_streak = 0
-                self._auto_armed_their_sig = None
-                self._user_cancelled_sig = None
-                self._pending_blocked_slug = ""
-                self._trade_blocked_slugs.clear()
-                self._trade_max_slug_qty.clear()
-                self._trade_receiver_cap = None
-                self._red_toast_streak = 0
-                self._empty_picker_streak = 0
-                self._sweetened_for_sig = None
-                self._force_rearm_queue = False
-                self._picker_click_watch_until = 0.0
-                if self.fill_queue.is_active():
-                    self.fill_queue.reset_trade_session()
-                qs_now = self.ledger.quota_status(mode=self.price_mode)
-                if n_types > 0:
-                    self._market_alert_text = (
-                        f"👤 Account: {prof.full_label} • Bag: {n_types} fruit types • "
-                        f"Trades: {qs_now.trades_left}/{qs_now.max_trades_8h}"
-                    )
+            self._in_treasure_prev = True
+            if analysis.treasure_scroll_pos == "top":
+                self._treasure_saw_top = True
+            elif analysis.treasure_scroll_pos == "mid":
+                self._treasure_saw_mid = True
+            elif analysis.treasure_scroll_pos == "bottom":
+                self._treasure_saw_bottom = True
+            if analysis.treasure_scroll_pos == "single_page":
+                stable_items = tuple(sorted(
+                    (d.item.slug, max(1, int(d.quantity))) for d in analysis.detections
+                    if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78
+                ))
+                if stable_items and stable_items == self._treasure_single_page_signature:
+                    self._treasure_single_page_streak += 1
+                elif stable_items:
+                    self._treasure_single_page_signature = stable_items
+                    self._treasure_single_page_streak = 1
                 else:
-                    self._market_alert_text = (
-                        f"👤 Account: {prof.full_label} • New Bag (0 fruits) — "
-                        f"Open Items → TREASURE once to save this account's fruits!"
-                    )
-                self._market_alert_until = time.time() + 7.0
-                self.tracer.log(
-                    f"ACCOUNT_SWITCH uid={prof.user_id} user={prof.username} bag_types={n_types}",
-                    console=True,
-                )
-
-            last_a = self._last_analysis
-            if last_a is not None and last_a.active_tab == "trade":
-                tile_clicked = self.fill_queue.poll_picker_tile_click(
-                    last_a.left_picker_open,
-                    last_a.trade_box,
-                    last_a.frame_size,
-                    region.left,
-                    region.top,
-                    region.width,
-                    region.height,
-                    picker_scrolling=bool(getattr(last_a, "picker_scrolling", False)),
-                )
-                if tile_clicked:
-                    self._picker_click_watch_until = time.monotonic() + 0.9
-            now_mono = time.monotonic()
-            post_click_watch = now_mono < self._picker_click_watch_until
-            watching_outcome = self.completion.is_watching_outcome()
-            picker_queue_watch = bool(
-                last_a is not None and last_a.left_picker_open and self.fill_queue.is_active()
-            )
-
-            if self.overlay.is_screenshot_reveal_active():
-                # Keep current clean badges/HUD visible to screenshot tools without feeding overlay back into OCR
-                time.sleep(active_interval)
-                return
-
-            frame, backend = self.capturer.grab_with_info(
-                region,
-                allow_mss_on_unchanged=(
-                    self._last_analysis is None or post_click_watch or watching_outcome
-                ),
-            )
-            reg_str = f"({region.left},{region.top},{region.width}x{region.height})"
-
-            if frame is not None:
-                # 0.04ms strided diff check BEFORE running vision!
-                # Note: while '+' Search is open, clicking a fruit only changes the small bottom-left
-                # 'Value: $X' counter (~0.14 diff across 64x40 samples), so bypass coarse skip there!
-                fh, fw = frame.shape[:2]
-                sy = max(1, fh // 40)
-                sx = max(1, fw // 64)
-                small_g = frame[::sy, ::sx, 1].astype(np.float32)
-                if (
-                    self._last_frame_thumb is not None
-                    and self._last_frame_thumb.shape == small_g.shape
-                ):
-                    quick_diff = float(np.abs(small_g - self._last_frame_thumb).mean())
-                else:
-                    quick_diff = 999.0
-
-                cache_ver = self.detector.cache_version
-                diff_gate = 0.0 if (post_click_watch or watching_outcome) else (0.02 if picker_queue_watch else 1.2)
-                if (
-                    quick_diff < diff_gate
-                    and self._last_analysis is not None
-                    and cache_ver == self._last_cache_ver
-                ):
-                    analysis = self._last_analysis
-                    self.tracer.log_frame(
-                        backend=f"{backend}_skip",
-                        region_str=reg_str,
-                        raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
-                        raw_dets=len(analysis.detections),
-                        stable_dets=len(analysis.detections),
-                        total_str=format_value(analysis.grand_total(self.price_mode)),
-                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-                        frame_diff=quick_diff,
-                    )
-                else:
-                    self._last_frame = frame
-                    self._last_frame_thumb = small_g
-                    self._last_cache_ver = cache_ver
-                    raw = self.detector.analyze_frame(
-                        frame, sync_ocr=False, trade_mode=self.trade_split
-                    )
-                    analysis = self.stabilizer.update(frame, raw)
-                    self._last_analysis = analysis
-                    self.tracer.log_frame(
-                        backend=backend,
-                        region_str=reg_str,
-                        raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
-                        raw_dets=len(raw.detections),
-                        stable_dets=len(analysis.detections),
-                        total_str=format_value(analysis.grand_total(self.price_mode)),
-                        elapsed_ms=analysis.elapsed_ms,
-                        frame_diff=self.stabilizer.last_frame_diff,
-                    )
+                    self._treasure_single_page_signature = ()
+                    self._treasure_single_page_streak = 0
             else:
-                # Screen pixels didn't change (dxcam_unchanged), BUT background OCR may have
-                # finished! Re-apply cached OCR results immediately onto the last captured frame.
-                cache_ver = self.detector.cache_version
+                self._treasure_single_page_streak = 0
+                self._treasure_single_page_signature = ()
+            async_treasure_dets = self.detector.drain_treasure_ocr_results()
+            all_treasure_dets = list(analysis.detections) + async_treasure_dets
+            for d in all_treasure_dets:
+                if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
+                    self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
+            if self._rescan_active:
+                self._rescan_saw_treasure = True
+            if self.inventory.update_from_detections(all_treasure_dets):
+                n_dist = self.inventory.count_distinct()
+                n_tot = self.inventory.count_total_units()
+                self.tracer.log(
+                    f"INVENTORY_SAVED distinct={n_dist} total={n_tot}"
+                )
+                self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
+                if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                    QTimer.singleShot(0, self._account_menu_win.refresh_ui)
+                if self._rescan_active:
+                    self._market_alert_text = (
+                        f"SCANNING TREASURE ✓ {n_dist} fruit types ({n_tot} total) "
+                        f"— Keep scrolling down to bottom!"
+                    )
+                    self._market_alert_until = time.time() + 12.0
+        else:
+            # Wait 3 consecutive non-treasure frames before exiting sweep (prevents reset on scroll flicker)
+            self._treasure_miss_streak += 1
+            async_tail = self.detector.drain_treasure_ocr_results()
+            if async_tail and self._in_treasure_prev:
+                for d in async_tail:
+                    if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
+                        self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
+                if self.inventory.update_from_detections(async_tail):
+                    self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
+            if self._in_treasure_prev and self._treasure_miss_streak < 3 and not active_tab:
+                pass
+            else:
+                # Phase 3B: On leaving Treasure after a COMPLETE top->bottom sweep, auto-remove stale fruits!
+                saw_multipage_scroll = (
+                    self._treasure_saw_top or self._treasure_saw_mid or self._treasure_saw_bottom
+                )
+                single_page_complete = (
+                    self._treasure_single_page_streak >= 3 and not saw_multipage_scroll
+                )
+                multipage_complete = (
+                    self._treasure_saw_top and self._treasure_saw_mid
+                    and self._treasure_saw_bottom and len(self._treasure_sweep_seen) >= 8
+                )
                 if (
-                    self._last_frame is not None
-                    and cache_ver != self._last_cache_ver
+                    self._in_treasure_prev
+                    and (single_page_complete or multipage_complete)
+                    and not self._rescan_active
                 ):
-                    self._last_cache_ver = cache_ver
-                    raw = self.detector.analyze_frame(
-                        self._last_frame, sync_ocr=False, trade_mode=self.trade_split
+                    removed = self.inventory.reconcile_full_sweep(
+                        self._treasure_sweep_seen, min_distinct=1 if single_page_complete else 8
                     )
-                    analysis = self.stabilizer.update(self._last_frame, raw)
-                    self._last_analysis = analysis
-                    self.tracer.log_frame(
-                        backend=f"{backend}_ocr_sync",
-                        region_str=reg_str,
-                        raw_boxes=getattr(self.detector, "last_raw_box_count", 0),
-                        raw_dets=len(raw.detections),
-                        stable_dets=len(analysis.detections),
-                        total_str=format_value(analysis.grand_total(self.price_mode)),
-                        elapsed_ms=analysis.elapsed_ms,
-                        frame_diff=0.0,
+                    self._treasure_scan_complete = True
+                    n_dist = self.inventory.count_distinct()
+                    n_tot = self.inventory.count_total_units()
+                    self._market_alert_text = (
+                        f"✓ Treasure synced: {n_dist} types / {n_tot} fruits"
+                        + (f" • removed {removed} stale type(s)" if removed else "")
                     )
-                else:
-                    analysis = self._last_analysis
-                    stable_n = len(analysis.detections) if analysis else 0
-                    tot_s = format_value(analysis.grand_total(self.price_mode)) if analysis else "0"
-                    self.tracer.log_frame(
-                        backend=backend,
-                        region_str=reg_str,
-                        raw_boxes=-1,
-                        raw_dets=-1,
-                        stable_dets=stable_n,
-                        total_str=tot_s,
-                        elapsed_ms=0.0,
-                        frame_diff=0.0,
-                        note=f"held_prev err={self.capturer.last_error}" if backend.endswith("error") else "held_prev",
+                    self._market_alert_until = time.time() + 6.0
+                    self.tracer.log(
+                        f"INVENTORY_AUTOSYNC_COMPLETE seen={len(self._treasure_sweep_seen)} "
+                        f"distinct={n_dist} total={n_tot} removed={removed}",
+                        console=True,
                     )
+                    self._schedule_web_hub_sync(force=True)
+                    if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                        QTimer.singleShot(0, self._account_menu_win.refresh_ui)
+                self._in_treasure_prev = False
+                if self._rescan_active and self._rescan_saw_treasure:
+                    # User finished scrolling Treasure and closed it!
+                    self._rescan_active = False
+                    self._rescan_saw_treasure = False
+                    n_dist = self.inventory.count_distinct()
+                    n_tot = self.inventory.count_total_units()
+                    self._market_alert_text = (
+                        f"✓ INVENTORY SYNCED: {n_dist} fruit types ({n_tot} total) saved!"
+                    )
+                    self._market_alert_until = time.time() + 7.0
+                    self.tracer.log(
+                        f"INVENTORY_RESCAN_DONE distinct={n_dist} total={n_tot}",
+                        console=True,
+                    )
+                    self._schedule_web_hub_sync(force=True)
+                    if self._account_menu_win is not None and self._account_menu_win.isVisible():
+                        QTimer.singleShot(0, self._account_menu_win.refresh_ui)
 
-        trade_advice: TradeAdvice | None = None
-        trade_verdict: TradeVerdict | None = None
-        shield_alert: ShieldAlert | None = None
-        auto_trade = False
-        split_x = 0.0
+    def _tick_outside_trade(self, analysis: Any, active_tab: str) -> None:
+        if self._was_in_trade:
+            # Open 7.5s post-trade message watch (NEVER log until 'Trade completed!' appears!)
+            self.completion.on_trade_closed()
+            self.anti_swap.reset()
+            self.audio.reset_trade()
+            self.logic_auditor.reset_trade()
+            if not self.upgrade_planner_on:
+                self.fill_queue.reset_trade_session()
+        self._was_in_trade = False
+
+        if self.completion.is_watching_outcome() and self._last_frame is not None:
+            outcome = self.detector.detect_trade_outcome_toast(self._last_frame, sync=False)
+            confirmed = self.completion.confirm_from_message(outcome)
+            if confirmed is not None:
+                self._tick_record_completed_trade(confirmed[0], confirmed[1])
+            elif outcome == "cancelled":
+                ai_note = self.behavior_ai.finalize_session(outcome="cancelled")
+                self.flight_recorder.finalize_session(
+                    outcome="cancelled", outcome_frame_bgr=self._last_frame
+                )
+                self.tracer.log(f"TRADE_CANCELLED_MSG_DETECTED | {ai_note}", console=True)
+        elif not self.completion.is_watching_outcome():
+            ai_note = self.behavior_ai.finalize_session(outcome="")
+            self.flight_recorder.finalize_session(outcome="")
+            if ai_note:
+                self.tracer.log(f"BEHAVIOR_AI_LEARNED {ai_note}", console=True)
+
+        self._reset_trade_session_state(clear_pending_blocked=False)
+        self._tick_treasure_sweep(analysis, active_tab)
+
+    def _tick_active_trade(
+        self, analysis: Any, active_tab: str, split_x: float, tile_clicked: bool
+    ) -> tuple[TradeAdvice | None, TradeVerdict | None, ShieldAlert | None, bool, bool, bool]:
         your_ready = False
         their_ready = False
         their_offer_uncertain = False
-        active_tab = analysis.active_tab if analysis is not None else ""
-        if analysis is not None:
-            fw = float(analysis.frame_size[0]) if analysis.frame_size[0] > 0 else (
-                float(region.width) if region else 1920.0
-            )
-            fh = float(analysis.frame_size[1]) if analysis.frame_size[1] > 0 else (
-                float(region.height) if region else 1080.0
-            )
-            if active_tab == "trade":
-                auto_trade = True
-                split_x = (
-                    analysis.trade_split_x
-                    if analysis.trade_split_x > 0.0
-                    else (fw / 2.0)
-                )
+        trade_advice: TradeAdvice | None = None
+        trade_verdict: TradeVerdict | None = None
+        shield_alert: ShieldAlert | None = None
+        self._was_in_trade = True
+        self._in_treasure_prev = False
+        your_ready = analysis.your_ready
+        their_ready = analysis.their_ready
+        their_live_beli = analysis.their_live_beli
+        raw_your_offer = [
+            d for d in analysis.detections if (d.bbox[0] + d.bbox[2] / 2.0) < split_x
+        ]
+        their_offer = [
+            d for d in analysis.detections if (d.bbox[0] + d.bbox[2] / 2.0) >= split_x
+        ]
+        last_known_their_card_count = len(self._last_their_offer)
+        # Ready dims cards and the countdown can cover them. A reduced card count must
+        # persist across several frames before it is trusted as a real removal; until
+        # then retain the last-known offer and suspend recommendations/queued additions.
+        if their_ready and self._last_their_offer and len(their_offer) < len(self._last_their_offer):
+            candidate_sig = tuple(sorted((d.item.slug, max(1, d.quantity)) for d in their_offer))
+            if candidate_sig == self._ready_offer_candidate_sig:
+                self._ready_offer_candidate_streak += 1
             else:
-                auto_trade, detected_split_x = (
-                    (False, fw / 2.0)
-                    if active_tab != ""
-                    else detect_trade_layout(analysis.detections, fw, fh)
+                self._ready_offer_candidate_sig = candidate_sig
+                self._ready_offer_candidate_streak = 1
+            # Empty offers remain uncertain while Ready: do not auto-generate opening adds.
+            their_offer_uncertain = not their_offer or self._ready_offer_candidate_streak < 6
+        else:
+            self._ready_offer_candidate_sig = ()
+            self._ready_offer_candidate_streak = 0
+            their_offer_uncertain = False
+
+        # Real-time Beli checksum: if their_live_beli differs from detected their_offer Beli sum by >150_000,
+        # mark the offer uncertain (but don't disable completion watcher).
+        if their_live_beli is not None and not their_offer_uncertain:
+            detected_beli = sum(
+                _trade_beli_price(d.item) * max(1, d.quantity)
+                for d in their_offer
+                if d.method in {"hybrid", "ocr"}
+            )
+            beli_gap = abs(their_live_beli - detected_beli)
+            if beli_gap > 150_000:
+                their_offer_uncertain = True
+                # Log via LogicAuditor without disabling completion watcher
+                from bfv.logic_auditor import LogicAuditor
+                LogicAuditor(self.base_dir)._emit_anomaly(
+                    "THEIR_LIVE_BELI_GAP",
+                    "SUSPICIOUS",
+                    f"Roblox Value=${their_live_beli:,} != Detected Their Beli=${detected_beli:,}",
+                    {"live_beli": their_live_beli, "detected_beli": detected_beli},
                 )
-                split_x = detected_split_x if auto_trade else (fw / 2.0)
-            effective_trade = self.trade_split or auto_trade
+        if their_offer_uncertain and self.fill_queue.is_active():
+            self.fill_queue.clear(clear_clipboard=True)
+            self.tracer.log(
+                "READY_OFFER_UNCERTAIN: recognized fewer opponent cards; cleared stale fill queue",
+                console=True,
+            )
+        # Track red top toast streak for fast, zero-false-positive space detection
+        if analysis.red_toast_visible:
+            self._red_toast_streak += 1
+        else:
+            self._red_toast_streak = 0
 
-            if not effective_trade:
-                if self._was_in_trade:
-                    # Open 7.5s post-trade message watch (NEVER log until 'Trade completed!' appears!)
-                    self.completion.on_trade_closed()
-                    self.anti_swap.reset()
-                    self.audio.reset_trade()
-                    self.logic_auditor.reset_trade()
-                    if not self.upgrade_planner_on:
-                        self.fill_queue.reset_trade_session()
-                self._was_in_trade = False
+        has_err_now = bool(
+            analysis.blocked_trade_fruit
+            or analysis.receiver_full_toast
+            or self._red_toast_streak >= 2
+        )
 
-                # Watch top notification band ONLY during the brief post-trade window for 'Trade completed!'
-                if self.completion.is_watching_outcome() and self._last_frame is not None:
-                    outcome = self.detector.detect_trade_outcome_toast(self._last_frame, sync=False)
-                    confirmed = self.completion.confirm_from_message(outcome)
-                    if confirmed is not None:
-                        done_y, done_t = confirmed
-                        _, log_msg = self.ledger.record_trade(
-                            done_y,
-                            done_t,
-                            mode=self.price_mode,
-                            inventory=self.inventory,
-                            source="trade_completed_msg",
-                            catalog_updated_at=self.catalog.last_updated,
-                        )
-                        ai_note = self.behavior_ai.finalize_session(outcome="completed")
-                        self._record_hunter_trade_outcome(done_y, done_t)
-                        self.flight_recorder.finalize_session(
-                            outcome="completed", outcome_frame_bgr=self._last_frame
-                        )
-                        self._schedule_web_hub_sync(force=True)
-                        self._market_alert_text = log_msg
-                        self._market_alert_until = time.time() + 9.0
-                        self.tracer.log(f"TRADE_COMPLETED_VERIFIED {log_msg} | {ai_note}", console=True)
-                    elif outcome == "cancelled":
-                        ai_note = self.behavior_ai.finalize_session(outcome="cancelled")
-                        self.flight_recorder.finalize_session(
-                            outcome="cancelled", outcome_frame_bgr=self._last_frame
-                        )
-                        self.tracer.log(f"TRADE_CANCELLED_MSG_DETECTED | {ai_note}", console=True)
-                elif not self.completion.is_watching_outcome():
-                    # Post-trade watch ended (or exited without mutual Ready): finalize Behavioral AI session!
-                    ai_note = self.behavior_ai.finalize_session(outcome="")
-                    self.flight_recorder.finalize_session(outcome="")
-                    if ai_note:
-                        self.tracer.log(f"BEHAVIOR_AI_LEARNED {ai_note}", console=True)
-                self._last_your_offer = []
-                self._last_their_offer = []
-                self._ready_offer_candidate_sig = ()
-                self._ready_offer_candidate_streak = 0
-                self._ready_your_offer_candidate_sig = ()
-                self._ready_your_offer_candidate_streak = 0
-                self._pending_their_sig = ()
-                self._pending_their_streak = 0
-                self._pending_your_sig = ()
-                self._pending_your_streak = 0
-                self._auto_armed_their_sig = None
-                self._user_cancelled_sig = None
-                self._trade_blocked_slugs.clear()
-                self._trade_max_slug_qty.clear()
-                self._trade_receiver_cap = None
-                self._red_toast_streak = 0
-                self._empty_picker_streak = 0
-                self._sweetened_for_sig = None
-                self._force_rearm_queue = False
-                self._picker_click_watch_until = 0.0
-                # STRICTLY save owned tradable fruits ONLY when inside the Treasure tab!
-                # (Never Wardrobe cosmetic skins, never Trade opponent items, never unknown screens!)
-                if active_tab == "treasure":
-                    self._treasure_miss_streak = 0
-                    if not self._in_treasure_prev:
-                        self._treasure_sweep_seen.clear()
-                        self._treasure_saw_top = False
-                        self._treasure_saw_mid = False
-                        self._treasure_saw_bottom = False
-                        self._treasure_single_page_streak = 0
-                        self._treasure_single_page_signature = ()
-                        self._treasure_scan_complete = False
-                    self._in_treasure_prev = True
-                    if analysis.treasure_scroll_pos == "top":
-                        self._treasure_saw_top = True
-                    elif analysis.treasure_scroll_pos == "mid":
-                        self._treasure_saw_mid = True
-                    elif analysis.treasure_scroll_pos == "bottom":
-                        self._treasure_saw_bottom = True
-                    if analysis.treasure_scroll_pos == "single_page":
-                        stable_items = tuple(sorted(
-                            (d.item.slug, max(1, int(d.quantity))) for d in analysis.detections
-                            if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78
-                        ))
-                        if stable_items and stable_items == self._treasure_single_page_signature:
-                            self._treasure_single_page_streak += 1
-                        elif stable_items:
-                            self._treasure_single_page_signature = stable_items
-                            self._treasure_single_page_streak = 1
-                        else:
-                            self._treasure_single_page_signature = ()
-                            self._treasure_single_page_streak = 0
-                    else:
-                        self._treasure_single_page_streak = 0
-                        self._treasure_single_page_signature = ()
-                    async_treasure_dets = self.detector.drain_treasure_ocr_results()
-                    all_treasure_dets = list(analysis.detections) + async_treasure_dets
-                    for d in all_treasure_dets:
-                        if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
-                            self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
-                    if self._rescan_active:
-                        self._rescan_saw_treasure = True
-                    if self.inventory.update_from_detections(all_treasure_dets):
-                        n_dist = self.inventory.count_distinct()
-                        n_tot = self.inventory.count_total_units()
-                        self.tracer.log(
-                            f"INVENTORY_SAVED distinct={n_dist} total={n_tot}"
-                        )
-                        self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
-                        if self._account_menu_win is not None and self._account_menu_win.isVisible():
-                            QTimer.singleShot(0, self._account_menu_win.refresh_ui)
-                        if self._rescan_active:
-                            self._market_alert_text = (
-                                f"SCANNING TREASURE ✓ {n_dist} fruit types ({n_tot} total) "
-                                f"— Keep scrolling down to bottom!"
-                            )
-                            self._market_alert_until = time.time() + 12.0
-                else:
-                    # Wait 3 consecutive non-treasure frames before exiting sweep (prevents reset on scroll flicker)
-                    self._treasure_miss_streak += 1
-                    async_tail = self.detector.drain_treasure_ocr_results()
-                    if async_tail and self._in_treasure_prev:
-                        for d in async_tail:
-                            if d.method in {"hybrid", "ocr"} and d.confidence >= 0.78:
-                                self._treasure_sweep_seen[d.item.slug] = max(1, int(d.quantity))
-                        if self.inventory.update_from_detections(async_tail):
-                            self._schedule_web_hub_sync(force=False, min_interval_sec=4.0)
-                    if self._in_treasure_prev and self._treasure_miss_streak < 3 and not active_tab:
-                        pass
-                    else:
-                        # Phase 3B: On leaving Treasure after a COMPLETE top->bottom sweep, auto-remove stale fruits!
-                        saw_multipage_scroll = (
-                            self._treasure_saw_top or self._treasure_saw_mid or self._treasure_saw_bottom
-                        )
-                        single_page_complete = (
-                            self._treasure_single_page_streak >= 3 and not saw_multipage_scroll
-                        )
-                        multipage_complete = (
-                            self._treasure_saw_top and self._treasure_saw_mid
-                            and self._treasure_saw_bottom and len(self._treasure_sweep_seen) >= 8
-                        )
-                        if (
-                            self._in_treasure_prev
-                            and (single_page_complete or multipage_complete)
-                            and not self._rescan_active
-                        ):
-                            removed = self.inventory.reconcile_full_sweep(
-                                self._treasure_sweep_seen, min_distinct=1 if single_page_complete else 8
-                            )
-                            self._treasure_scan_complete = True
-                            n_dist = self.inventory.count_distinct()
-                            n_tot = self.inventory.count_total_units()
-                            self._market_alert_text = (
-                                f"✓ Treasure synced: {n_dist} types / {n_tot} fruits"
-                                + (f" • removed {removed} stale type(s)" if removed else "")
-                            )
-                            self._market_alert_until = time.time() + 6.0
-                            self.tracer.log(
-                                f"INVENTORY_AUTOSYNC_COMPLETE seen={len(self._treasure_sweep_seen)} "
-                                f"distinct={n_dist} total={n_tot} removed={removed}",
-                                console=True,
-                            )
-                            self._schedule_web_hub_sync(force=True)
-                            if self._account_menu_win is not None and self._account_menu_win.isVisible():
-                                QTimer.singleShot(0, self._account_menu_win.refresh_ui)
-                        self._in_treasure_prev = False
-                        if self._rescan_active and self._rescan_saw_treasure:
-                            # User finished scrolling Treasure and closed it!
-                            self._rescan_active = False
-                            self._rescan_saw_treasure = False
-                            n_dist = self.inventory.count_distinct()
-                            n_tot = self.inventory.count_total_units()
-                            self._market_alert_text = (
-                                f"✓ INVENTORY SYNCED: {n_dist} fruit types ({n_tot} total) saved!"
-                            )
-                            self._market_alert_until = time.time() + 7.0
-                            self.tracer.log(
-                                f"INVENTORY_RESCAN_DONE distinct={n_dist} total={n_tot}",
-                                console=True,
-                            )
-                            self._schedule_web_hub_sync(force=True)
-                            if self._account_menu_win is not None and self._account_menu_win.isVisible():
-                                QTimer.singleShot(0, self._account_menu_win.refresh_ui)
+        # First: if '+' Search is open and no error toast fired, advance Ctrl+V immediately
+        # via live bottom-left Beli BEFORE building your_offer so newly added fruits are included!
+        early_q_msg: str | None = None
+        if analysis.left_picker_open and not their_offer_uncertain:
+            early_q_msg = self.fill_queue.sync_with_offer(
+                list(self._last_your_offer),
+                picker_open=True,
+                live_your_beli=analysis.your_live_beli,
+                picker_tile_clicked=tile_clicked,
+                has_error_toast=has_err_now,
+                picker_scrolling=bool(getattr(analysis, "picker_scrolling", False)),
+            )
+            if self.fill_queue.last_out_of_order:
+                self.awareness.note_out_of_order()
+
+        # Synthesize full `your_offer` EVEN WHILE '+' Search covers Left slots (using Beli-verified steps!)
+        if analysis.left_picker_open:
+            your_offer = list(self._last_your_offer)
+            for extra_it in self.fill_queue.newly_placed_items_since_activate(self._last_your_offer):
+                your_offer.append(
+                    DetectedFruit(
+                        item=extra_it,
+                        bbox=(0, 0, 8, 8),
+                        confidence=0.95,
+                        method="picker-verified",
+                        quantity=1,
+                    )
+                )
+        elif your_ready and self._last_your_offer and len(raw_your_offer) < len(self._last_your_offer):
+            # Countdown/Ready can partially cover cards. Require a stable reduced offer
+            # across frames before accepting removals; otherwise retain the full snapshot.
+            candidate_sig = tuple(sorted((d.item.slug, max(1, d.quantity)) for d in raw_your_offer))
+            if candidate_sig == self._ready_your_offer_candidate_sig:
+                self._ready_your_offer_candidate_streak += 1
             else:
-                self._was_in_trade = True
-                self._in_treasure_prev = False
-                your_ready = analysis.your_ready
-                their_ready = analysis.their_ready
-                their_live_beli = analysis.their_live_beli
-                raw_your_offer = [
-                    d for d in analysis.detections if (d.bbox[0] + d.bbox[2] / 2.0) < split_x
-                ]
-                their_offer = [
-                    d for d in analysis.detections if (d.bbox[0] + d.bbox[2] / 2.0) >= split_x
-                ]
-                last_known_their_card_count = len(self._last_their_offer)
-                # Ready dims cards and the countdown can cover them. A reduced card count must
-                # persist across several frames before it is trusted as a real removal; until
-                # then retain the last-known offer and suspend recommendations/queued additions.
-                if their_ready and self._last_their_offer and len(their_offer) < len(self._last_their_offer):
-                    candidate_sig = tuple(sorted((d.item.slug, max(1, d.quantity)) for d in their_offer))
-                    if candidate_sig == self._ready_offer_candidate_sig:
-                        self._ready_offer_candidate_streak += 1
-                    else:
-                        self._ready_offer_candidate_sig = candidate_sig
-                        self._ready_offer_candidate_streak = 1
-                    # Empty offers remain uncertain while Ready: do not auto-generate opening adds.
-                    their_offer_uncertain = not their_offer or self._ready_offer_candidate_streak < 6
-                else:
-                    self._ready_offer_candidate_sig = ()
-                    self._ready_offer_candidate_streak = 0
-                    their_offer_uncertain = False
+                self._ready_your_offer_candidate_sig = candidate_sig
+                self._ready_your_offer_candidate_streak = 1
+            if not raw_your_offer or self._ready_your_offer_candidate_streak < 6:
+                your_offer = list(self._last_your_offer)
+            else:
+                your_offer = raw_your_offer
+                self._last_your_offer = raw_your_offer
+        else:
+            self._ready_your_offer_candidate_sig = ()
+            self._ready_your_offer_candidate_streak = 0
+            your_offer = raw_your_offer
+            self._last_your_offer = raw_your_offer
+        if not analysis.left_picker_open and your_offer:
+            self.inventory.ensure_at_least_from_trade_offer(your_offer)
 
-                # Real-time Beli checksum: if their_live_beli differs from detected their_offer Beli sum by >150_000,
-                # mark the offer uncertain (but don't disable completion watcher).
-                if their_live_beli is not None and not their_offer_uncertain:
-                    detected_beli = sum(
-                        _trade_beli_price(d.item) * max(1, d.quantity)
-                        for d in their_offer
-                        if d.method in {"hybrid", "ocr"}
-                    )
-                    beli_gap = abs(their_live_beli - detected_beli)
-                    if beli_gap > 150_000:
-                        their_offer_uncertain = True
-                        # Log via LogicAuditor without disabling completion watcher
-                        from bfv.logic_auditor import LogicAuditor
-                        LogicAuditor(self.base_dir)._emit_anomaly(
-                            "THEIR_LIVE_BELI_GAP",
-                            "SUSPICIOUS",
-                            f"Roblox Value=${their_live_beli:,} != Detected Their Beli=${detected_beli:,}",
-                            {"live_beli": their_live_beli, "detected_beli": detected_beli},
-                        )
-                if their_offer_uncertain and self.fill_queue.is_active():
-                    self.fill_queue.clear(clear_clipboard=True)
-                    self.tracer.log(
-                        "READY_OFFER_UNCERTAIN: recognized fewer opponent cards; cleared stale fill queue",
-                        console=True,
-                    )
-                # Track red top toast streak for fast, zero-false-positive space detection
-                if analysis.red_toast_visible:
-                    self._red_toast_streak += 1
-                else:
-                    self._red_toast_streak = 0
+        # Ready/countdown can obscure the slots, but an observed live offer always wins.
+        # Otherwise a player can change fruits while Ready is being toggled and the
+        # calculator would keep valuing the old snapshot.
+        observed_their_offer = their_offer
+        if their_offer_uncertain:
+            their_offer = list(self._last_their_offer)
+        else:
+            their_offer = select_live_trade_offer(
+                observed_their_offer,
+                self._last_their_offer,
+                preserve_if_empty=their_ready,
+            )
+        if their_ready and (not observed_their_offer or their_offer_uncertain) and their_offer:
+            # Preserve the last offer only as explicitly last-known while Ready obscures cards.
+            # Use is_retained=True to mark offers kept across Ready obscuration;
+            # do NOT overwrite self._last_their_offer with retained offers that
+            # have confidence 0.74..0.79 to preserve their trade eligibility.
+            their_offer = [replace(d, is_retained=True) for d in their_offer
+                           if not (0.74 <= d.confidence <= 0.79)]
+        if their_offer:
+            # Keep overlays and trade logic in sync with the same live offer snapshot.
+            # Filter out retained offers from _last_their_offer to preserve
+            # confidence 0.74..0.79 eligibility; only keep non-retained copies.
+            non_retained = [d for d in their_offer if not d.is_retained]
+            analysis.detections = [
+                d for d in analysis.detections
+                if (d.bbox[0] + d.bbox[2] / 2.0) < split_x
+            ] + non_retained
+            # Only persist non-retained offers to _last_their_offer so that
+            # retained offers (confidence 0.74..0.79) keep their trade eligibility.
+            self._last_their_offer = list(non_retained) if non_retained else []
+        else:
+            self._last_their_offer = []
 
-                has_err_now = bool(
-                    analysis.blocked_trade_fruit
-                    or analysis.receiver_full_toast
-                    or self._red_toast_streak >= 2
-                )
-
-                # First: if '+' Search is open and no error toast fired, advance Ctrl+V immediately
-                # via live bottom-left Beli BEFORE building your_offer so newly added fruits are included!
-                early_q_msg: str | None = None
-                if analysis.left_picker_open and not their_offer_uncertain:
-                    early_q_msg = self.fill_queue.sync_with_offer(
-                        list(self._last_your_offer),
-                        picker_open=True,
-                        live_your_beli=analysis.your_live_beli,
-                        picker_tile_clicked=tile_clicked,
-                        has_error_toast=has_err_now,
-                        picker_scrolling=bool(getattr(analysis, "picker_scrolling", False)),
-                    )
-                    if self.fill_queue.last_out_of_order:
-                        self.awareness.note_out_of_order()
-
-                # Synthesize full `your_offer` EVEN WHILE '+' Search covers Left slots (using Beli-verified steps!)
-                if analysis.left_picker_open:
-                    your_offer = list(self._last_your_offer)
-                    for extra_it in self.fill_queue.newly_placed_items_since_activate(self._last_your_offer):
-                        your_offer.append(
-                            DetectedFruit(
-                                item=extra_it,
-                                bbox=(0, 0, 8, 8),
-                                confidence=0.95,
-                                method="picker-verified",
-                                quantity=1,
-                            )
-                        )
-                elif your_ready and self._last_your_offer and len(raw_your_offer) < len(self._last_your_offer):
-                    # Countdown/Ready can partially cover cards. Require a stable reduced offer
-                    # across frames before accepting removals; otherwise retain the full snapshot.
-                    candidate_sig = tuple(sorted((d.item.slug, max(1, d.quantity)) for d in raw_your_offer))
-                    if candidate_sig == self._ready_your_offer_candidate_sig:
-                        self._ready_your_offer_candidate_streak += 1
-                    else:
-                        self._ready_your_offer_candidate_sig = candidate_sig
-                        self._ready_your_offer_candidate_streak = 1
-                    if not raw_your_offer or self._ready_your_offer_candidate_streak < 6:
-                        your_offer = list(self._last_your_offer)
-                    else:
-                        your_offer = raw_your_offer
-                        self._last_your_offer = raw_your_offer
-                else:
-                    self._ready_your_offer_candidate_sig = ()
-                    self._ready_your_offer_candidate_streak = 0
-                    your_offer = raw_your_offer
-                    self._last_your_offer = raw_your_offer
-                if not analysis.left_picker_open and your_offer:
-                    self.inventory.ensure_at_least_from_trade_offer(your_offer)
-
-                # Ready/countdown can obscure the slots, but an observed live offer always wins.
-                # Otherwise a player can change fruits while Ready is being toggled and the
-                # calculator would keep valuing the old snapshot.
-                observed_their_offer = their_offer
-                if their_offer_uncertain:
-                    their_offer = list(self._last_their_offer)
-                else:
-                    their_offer = select_live_trade_offer(
-                        observed_their_offer,
-                        self._last_their_offer,
-                        preserve_if_empty=their_ready,
-                    )
-                if their_ready and (not observed_their_offer or their_offer_uncertain) and their_offer:
-                    # Preserve the last offer only as explicitly last-known while Ready obscures cards.
-                    # Use is_retained=True to mark offers kept across Ready obscuration;
-                    # do NOT overwrite self._last_their_offer with retained offers that
-                    # have confidence 0.74..0.79 to preserve their trade eligibility.
-                    their_offer = [replace(d, is_retained=True) for d in their_offer
-                                   if not (0.74 <= d.confidence <= 0.79)]
-                if their_offer:
-                    # Keep overlays and trade logic in sync with the same live offer snapshot.
-                    # Filter out retained offers from _last_their_offer to preserve
-                    # confidence 0.74..0.79 eligibility; only keep non-retained copies.
-                    non_retained = [d for d in their_offer if not d.is_retained]
-                    analysis.detections = [
-                        d for d in analysis.detections
-                        if (d.bbox[0] + d.bbox[2] / 2.0) < split_x
-                    ] + non_retained
-                    # Only persist non-retained offers to _last_their_offer so that
-                    # retained offers (confidence 0.74..0.79) keep their trade eligibility.
-                    self._last_their_offer = list(non_retained) if non_retained else []
-                else:
-                    self._last_their_offer = []
-
-                # Self-Healing Empty-Picker Bag Sync:
-                # If user pasted the queued search code inside '+ Search' and 0 tiles exist in their bag,
-                # immediately prune that depleted item from saved inventory & swap Ctrl+V!
-                depleted_bag_slug = ""
-                if analysis.picker_empty_results:
-                    self._empty_picker_streak = getattr(self, "_empty_picker_streak", 0) + 1
-                else:
-                    self._empty_picker_streak = 0
-                if self._empty_picker_streak >= 2 and self.fill_queue.is_active():
-                    snap_emp = self.fill_queue.snapshot()
-                    if snap_emp.next_step is not None:
-                        q_al = re.sub(r"[^a-z0-9]", "", (analysis.picker_query_text or "").lower())
-                        ns_al = re.sub(r"[^a-z0-9]", "", snap_emp.next_step.search_text.lower())
-                        it_al = re.sub(r"[^a-z0-9]", "", snap_emp.next_step.item.name.lower())
-                        matched_q = bool(
-                            len(q_al) >= 2
-                            and ns_al
-                            and (
-                                q_al[:2] == ns_al[:2]
-                                or q_al[:2] == it_al[:2]
-                                or SequenceMatcher(None, q_al[: max(3, len(ns_al))], ns_al).ratio() >= 0.58
-                            )
-                        )
-                        if matched_q:
-                            dep_slug = snap_emp.next_step.item.slug
-                            placed_now = sum(
-                                max(1, d.quantity) for d in your_offer if d.item.slug == dep_slug
-                            )
-                            self.inventory.sync_item_max_stock(dep_slug, placed_now)
-                            self._trade_max_slug_qty[dep_slug] = placed_now
-                            if placed_now <= 0:
-                                self._trade_blocked_slugs.add(dep_slug)
-                            depleted_bag_slug = dep_slug
-                            self._force_rearm_queue = True
-                            self._user_cancelled_sig = None
-                            self._empty_picker_streak = -8
-                            self.tracer.log(
-                                f"INVENTORY_EMPTY_SEARCH_SYNC slug={dep_slug} max_owned={placed_now} q={analysis.picker_query_text!r}",
-                                console=True,
-                            )
-
-                # Dual-Engine 'Opponent Has No Space' Detector:
-                #   1) Exact OCR fruit slug from red toast ('Receiver cannot receive "X" ... capacity of N')
-                #   2) Smart Correlation: if user JUST clicked the queued fruit inside + Search (<1.6s ago),
-                #      Beli did NOT increase, and Receiver-Full / Red Error Toast appeared (<4 slots used)!
-                toast_confirmed_no_space = bool(analysis.blocked_trade_fruit)
-                detected_blocked_slug = analysis.blocked_trade_fruit or getattr(self, "_pending_blocked_slug", "")
-                self._pending_blocked_slug = ""
-                if not detected_blocked_slug and len(your_offer) < 4:
-                    recent_st = self.fill_queue.recent_picker_click_step(max_age_sec=1.6)
-                    if recent_st is not None and (analysis.receiver_full_toast or self._red_toast_streak >= 2):
-                        detected_blocked_slug = recent_st.item.slug
-                        toast_confirmed_no_space = True
-
-                newly_blocked = ""
-                newly_blocked_k = 0
-                if detected_blocked_slug:
-                    placed_k = sum(
-                        max(1, d.quantity) for d in your_offer if d.item.slug == detected_blocked_slug
-                    )
-                    prev_k = self._trade_max_slug_qty.get(detected_blocked_slug)
-                    if prev_k is None or placed_k < prev_k:
-                        self._trade_max_slug_qty[detected_blocked_slug] = placed_k
-                        if placed_k <= 0:
-                            self._trade_blocked_slugs.add(detected_blocked_slug)
-                        newly_blocked = detected_blocked_slug
-                        newly_blocked_k = placed_k
-                        if toast_confirmed_no_space:
-                            self.behavior_ai.record_no_space(newly_blocked)
-                        self._force_rearm_queue = True
-                        self._user_cancelled_sig = None
-                        self.tracer.log(
-                            f"TRADE_RECEIVER_FULL fruit={newly_blocked} max_allowed={placed_k} cap={analysis.receiver_capacity}",
-                            console=True,
-                        )
-                if (
-                    analysis.receiver_capacity is not None
-                    and analysis.receiver_capacity != self._trade_receiver_cap
-                ):
-                    self._trade_receiver_cap = analysis.receiver_capacity
-                    self._force_rearm_queue = True
-                    self.tracer.log(
-                        f"TRADE_RECEIVER_CAP cap={self._trade_receiver_cap}",
-                        console=True,
-                    )
-
-                # Clear stale fill_queue immediately when a block/depletion/cap forced a re-arm,
-                # BEFORE logic_auditor.audit_trade_tick() inspects fill_queue.snapshot().
-                if self._force_rearm_queue and self.fill_queue.is_active():
-                    snap_pre = self.fill_queue.snapshot()
-                    if snap_pre.next_step is not None:
-                        ns_slug = snap_pre.next_step.item.slug
-                        ns_placed = sum(max(1, d.quantity) for d in your_offer if d.item.slug == ns_slug)
-                        if (
-                            ns_slug in self._trade_blocked_slugs
-                            or (ns_slug in self._trade_max_slug_qty and ns_placed >= self._trade_max_slug_qty[ns_slug])
-                            or (self._trade_receiver_cap is not None and ns_placed >= self._trade_receiver_cap)
-                        ):
-                            self.fill_queue.clear()
-
-                trade_verdict = evaluate_trade(your_offer, their_offer, self.price_mode)
-
-                # Update live opponent psychology & Flight Recorder BEFORE advising so mood_delta applies instantly!
-                if not their_offer_uncertain:
-                    self.behavior_ai.observe_trade_tick(
-                        your_offer=your_offer,
-                        their_offer=their_offer,
-                        mode=self.price_mode,
-                        beli_ok=trade_verdict.beli_ok,
-                        their_ready=their_ready,
-                    )
-                self.flight_recorder.observe_in_trade(
-                    frame_bgr=self._last_frame,
-                    account_label=self.account_mgr.current.short_tag,
-                    your_offer=your_offer,
-                    their_offer=their_offer,
-                    mode=self.price_mode,
-                    your_ready=your_ready,
-                    their_ready=their_ready,
-                    newly_blocked_slug=newly_blocked,
-                    receiver_cap=self._trade_receiver_cap,
-                    their_offer_uncertain=their_offer_uncertain,
-                    recognized_their_cards=len(observed_their_offer),
-                    last_known_their_cards=last_known_their_card_count,
-                    ready_offer_stable_frames=self._ready_offer_candidate_streak,
-                )
-
-                dump_slugs, _, _ = self.flight_recorder.get_server_meta_radar()
-                cross_tip = None if their_offer_uncertain else self.account_mgr.check_cross_account_rescue(
-                    their_total=trade_verdict.their_total,
-                    current_uid=self.account_mgr.current.user_id,
-                    catalog=self.catalog,
-                    mode=self.price_mode,
-                    max_trades_8h=self.ledger.max_trades_8h,
-                )
-
-                self.advisor.trades_left_8h = self.ledger.quota_status(mode=self.price_mode).trades_left
-                awareness_snap = self.awareness.update(
-                    in_trade=True,
-                    active_tab=active_tab,
-                    analysis=analysis,
-                    your_offer=your_offer,
-                    their_offer=their_offer,
-                    verdict=trade_verdict,
-                    fill_snap=self.fill_queue.snapshot(),
-                    their_offer_uncertain=their_offer_uncertain,
-                    mode=self.price_mode,
-                )
-                trade_advice = self.advisor.advise(
-                    your_offer,
-                    their_offer,
-                    self.price_mode,
-                    blocked_slugs=self._trade_blocked_slugs,
-                    receiver_capacity=self._trade_receiver_cap,
-                    max_allowed_per_slug=self._trade_max_slug_qty,
-                    server_dumping_slugs=dump_slugs,
-                    cross_account_tip=cross_tip,
-                    awareness_snap=awareness_snap,
-                )
-                if their_offer_uncertain or awareness_snap.suspend_aggressive_advice:
-                    trade_advice.patterns = []
-                    if their_offer_uncertain:
-                        trade_advice.status_headline = (
-                            "THEIR OFFER UNCLEAR — LAST KNOWN VALUE ONLY; WAIT FOR A CLEAR READ"
-                        )
-                # Real-time 100% Mathematical Logic Audit & Beli-Checksum Verifier!
-                ooo_flag = bool(self.fill_queue.last_out_of_order)
-                self.fill_queue.last_out_of_order = False
-                if not their_offer_uncertain and self.logic_auditor.audit_trade_tick(
-                    frame_bgr=self._last_frame,
-                    analysis=analysis,
-                    your_offer=your_offer,
-                    their_offer=their_offer,
-                    verdict=trade_verdict,
-                    advice=trade_advice,
-                    fill_snap=self.fill_queue.snapshot(),
-                    blocked_slugs=self._trade_blocked_slugs,
-                    max_slug_qty=self._trade_max_slug_qty,
-                    receiver_cap=self._trade_receiver_cap,
-                    mode=self.price_mode,
-                    awareness_snap=awareness_snap,
-                    stuck_step_age_sec=self.fill_queue.stuck_step_age(),
-                    out_of_order_placed=ooo_flag,
-                ):
-                    self._force_rearm_queue = True
-
-                self.fill_queue.update_space_metadata(
-                    trade_advice.blocked_fruits, self._trade_receiver_cap
-                )
-
-                # Focused Scam Shield: ONLY when opponent clicks Accept (Ready!) on a way-off unequal value!
-                if their_offer_uncertain:
-                    shield_alert = ShieldAlert(active=False)
-                else:
-                    shield_alert = self.anti_swap.update(
-                        your_offer=your_offer,
-                        their_offer=their_offer,
-                        mode=self.price_mode,
-                        their_ready=their_ready,
-                    )
-                if shield_alert.active:
-                    self.audio.notify_scam_shield()
-                    if self.fill_queue.is_active():
-                        self.fill_queue.clear()
-                        self.tracer.log(f"SCAM_SHIELD {shield_alert.headline}", console=True)
-
-                # Smart whisper-soft micro-audio cues (ONLY on newly blocked fruit or WIN+Ready!)
-                if newly_blocked:
-                    self.audio.notify_no_space_swapped()
-                elif (
-                    not their_offer_uncertain
-                    and their_ready
-                    and trade_verdict.diff > 0
-                    and trade_verdict.your_total > 0
-                    and trade_verdict.beli_ok
-                ):
-                    sig_w = (
-                        tuple(sorted((d.item.slug, d.quantity) for d in your_offer)),
-                        tuple(sorted((d.item.slug, d.quantity) for d in their_offer)),
-                    )
-                    self.audio.notify_opponent_ready_on_win(sig_w)
-
-                # Arm post-trade watcher with latest valid offers; also check if 'Trade completed!' flashed right at end
-                if not their_offer_uncertain:
-                    self.completion.observe_in_trade(
-                        your_offer=your_offer,
-                        their_offer=their_offer,
-                        beli_ok=trade_verdict.beli_ok,
-                        your_ready=your_ready,
-                        their_ready=their_ready,
-                    )
-                else:
-                    self.completion.extend_watch_if_armed(your_ready, their_ready)
-                if (your_ready and their_ready and not their_offer_uncertain) and self._last_frame is not None:
-                    outcome_in = self.detector.detect_trade_outcome_toast(self._last_frame, sync=False)
-                    confirmed_in = self.completion.confirm_from_message(outcome_in)
-                    if confirmed_in is not None:
-                        done_y, done_t = confirmed_in
-                        _, log_msg = self.ledger.record_trade(
-                            done_y,
-                            done_t,
-                            mode=self.price_mode,
-                            inventory=self.inventory,
-                            source="trade_completed_msg",
-                            catalog_updated_at=self.catalog.last_updated,
-                        )
-                        ai_note = self.behavior_ai.finalize_session(outcome="completed")
-                        self._record_hunter_trade_outcome(done_y, done_t)
-                        self.flight_recorder.finalize_session(
-                            outcome="completed", outcome_frame_bgr=self._last_frame
-                        )
-                        self._schedule_web_hub_sync(force=True)
-                        self._market_alert_text = log_msg
-                        self._market_alert_until = time.time() + 9.0
-                        self.tracer.log(f"TRADE_COMPLETED_VERIFIED {log_msg} | {ai_note}", console=True)
-
-                # Track stable verified opponent offer so we AUTO-COPY Suggestion #1 for Ctrl+V
-                # without needing Alt+1, and IMMEDIATELY replace if Roblox reports Receiver full!
-                verified_their = tuple(
-                    sorted(
-                        (d.item.slug, max(1, d.quantity))
-                        for d in their_offer
-                        if d.method in {"hybrid", "ocr"} or d.confidence >= 0.80
-                    )
-                )
-                verified_your = tuple(
-                    sorted(
-                        (d.item.slug, max(1, d.quantity))
-                        for d in your_offer
-                        if d.method in {"hybrid", "ocr", "picker-verified"} or d.confidence >= 0.80
-                    )
-                )
-                if verified_their == self._pending_their_sig:
-                    self._pending_their_streak += 1
-                else:
-                    self._pending_their_sig = verified_their
-                    self._pending_their_streak = 1
-
-                if verified_your == self._pending_your_sig:
-                    self._pending_your_streak += 1
-                else:
-                    self._pending_your_sig = verified_your
-                    self._pending_your_streak = 1
-
-                # 1) If user is ALREADY overpaying/fair or top advice is REMOVE, clear stale ADD queue!
-                is_overpay_or_fair = (
-                    trade_verdict is not None
-                    and trade_verdict.their_total > 0
-                    and trade_verdict.your_total >= trade_verdict.their_total
-                )
-                top_is_remove = bool(
-                    trade_advice.patterns and trade_advice.patterns[0].direction == "remove_yours"
-                )
-                if (is_overpay_or_fair or top_is_remove) and self.fill_queue.is_active():
-                    self.fill_queue.clear()
-                elif (
-                    self.fill_queue.is_active()
-                    and bool(verified_their)
-                    and verified_their != self._auto_armed_their_sig
-                    and not trade_advice.patterns
-                ):
-                    # The opponent's offer changed but no safe recommendation exists; don't leave
-                    # Ctrl+V armed with steps derived from their previous offer.
-                    self.fill_queue.clear()
-
-                # 2) If user manually placed a DIFFERENT fruit than what the queue expected,
-                #    auto-resync to the NEW Suggestion #1 computed on top of their actual Left offer!
-                off_script_resync = (
-                    not is_overpay_or_fair
-                    and not top_is_remove
-                    and not analysis.left_picker_open
-                    and bool(verified_their)
-                    and self._pending_your_streak >= 2
-                    and self.fill_queue.is_off_script(your_offer)
-                )
-
-                # Auto-arm Highest Opening Offer (#1 HIGH OFFER) on Ctrl+V when opponent hasn't started yet,
-                # AND immediately override to react to THEIR offer the moment they place/change a fruit!
-                # With AI Autopilot + synthesized `your_offer`, re-optimizes LIVE even while +Search stays open!
-                # A confirmed no-space rejection may also replace the failed queued fruit while the picker stays open.
-                can_arm_now = (
-                    True
-                    if self.ai_autopilot
-                    or bool(newly_blocked)
-                    else ((not analysis.left_picker_open) or (not your_offer and (analysis.your_live_beli or 0) == 0))
-                )
-                opener_ready = (
-                    not verified_their
-                    and not verified_your
-                    and (analysis.your_live_beli or 0) == 0
-                    and self._pending_their_streak >= 2
-                    and self._auto_armed_their_sig != ()
-                    and self._user_cancelled_sig != ()
-                    and can_arm_now
-                )
-                opponent_ready = (
-                    bool(verified_their)
-                    and self._pending_their_streak >= 2
-                    and verified_their != self._auto_armed_their_sig
-                    and verified_their != self._user_cancelled_sig
-                    and can_arm_now
-                )
-
-                # AI Autopilot Hesitation Closer: if opponent stares >=8s checking calc on our offer without Ready,
-                # automatically arm a closer SAFE WIN sweetener (still 100% WIN!) into Ctrl+V to close the deal!
-                hesitation_sweeten = False
-                hes_pat_idx = 0
-                cur_pair_sig = (verified_your, verified_their)
-                snap_cur = self.fill_queue.snapshot()
-                if (
-                    self.ai_autopilot
-                    and not is_overpay_or_fair
-                    and not top_is_remove
-                    and bool(verified_their)
-                    and bool(verified_your)
-                    and not their_ready
-                    and "Checking Calc" in trade_advice.opponent_mood
-                    and (not snap_cur.active or snap_cur.done)
-                    and cur_pair_sig != self._sweetened_for_sig
-                ):
-                    for pidx, cand_p in enumerate(trade_advice.patterns):
-                        if cand_p.direction == "add_yours" and cand_p.profit > 0 and cand_p.beli_ok:
-                            hesitation_sweeten = True
-                            hes_pat_idx = pidx
-                            self._sweetened_for_sig = cur_pair_sig
-                            break
-
-                should_auto_arm = (
-                    not their_offer_uncertain
-                    and not is_overpay_or_fair
-                    and not top_is_remove
+        # Self-Healing Empty-Picker Bag Sync:
+        # If user pasted the queued search code inside '+ Search' and 0 tiles exist in their bag,
+        # immediately prune that depleted item from saved inventory & swap Ctrl+V!
+        depleted_bag_slug = ""
+        if analysis.picker_empty_results:
+            self._empty_picker_streak = getattr(self, "_empty_picker_streak", 0) + 1
+        else:
+            self._empty_picker_streak = 0
+        if self._empty_picker_streak >= 2 and self.fill_queue.is_active():
+            snap_emp = self.fill_queue.snapshot()
+            if snap_emp.next_step is not None:
+                q_al = re.sub(r"[^a-z0-9]", "", (analysis.picker_query_text or "").lower())
+                ns_al = re.sub(r"[^a-z0-9]", "", snap_emp.next_step.search_text.lower())
+                it_al = re.sub(r"[^a-z0-9]", "", snap_emp.next_step.item.name.lower())
+                matched_q = bool(
+                    len(q_al) >= 2
+                    and ns_al
                     and (
-                        opener_ready
-                        or opponent_ready
-                        or self._force_rearm_queue
-                        or off_script_resync
-                        or hesitation_sweeten
+                        q_al[:2] == ns_al[:2]
+                        or q_al[:2] == it_al[:2]
+                        or SequenceMatcher(None, q_al[: max(3, len(ns_al))], ns_al).ratio() >= 0.58
                     )
                 )
-                chosen_auto_idx = hes_pat_idx if hesitation_sweeten else 0
-                if (
-                    should_auto_arm
-                    and trade_advice.patterns
-                    and chosen_auto_idx < len(trade_advice.patterns)
-                    and trade_advice.patterns[chosen_auto_idx].direction in {"add_yours", "swap_yours"}
-                ):
-                    was_forced = self._force_rearm_queue
-                    self._force_rearm_queue = False
-                    self._auto_armed_their_sig = verified_their
-                    auto_msg = self.fill_queue.activate(
-                        chosen_auto_idx,
-                        trade_advice.patterns[chosen_auto_idx],
-                        your_offer,
-                        preserve_no_space_flash=bool(was_forced and (newly_blocked or depleted_bag_slug)),
-                        catalog_items=self.catalog.all_items(),
-                        owned_stock=self._available_owned_stock(your_offer),
+                if matched_q:
+                    dep_slug = snap_emp.next_step.item.slug
+                    placed_now = sum(
+                        max(1, d.quantity) for d in your_offer if d.item.slug == dep_slug
                     )
-                    if was_forced and depleted_bag_slug:
-                        d_item = self.catalog.get_by_slug(depleted_bag_slug)
-                        d_name = d_item.name if d_item else depleted_bag_slug
-                        snap_new = self.fill_queue.snapshot()
-                        nxt_s = (
-                            f"'{snap_new.next_step.search_text}' ({snap_new.next_step.item.name})"
-                            if snap_new.next_step
-                            else None
-                        )
-                        self.fill_queue.record_no_space_event(
-                            f"{d_name} (0 left in Bag)", None, snap_new.next_step.search_text if snap_new.next_step else None
-                        )
-                        self._market_alert_text = (
-                            f"✓ Bag Updated: '{d_name}' finished (0 left) → Ctrl+V now: {nxt_s}"
-                            if nxt_s
-                            else f"✓ Bag Updated: '{d_name}' finished (0 left) → Ctrl+V Cleared!"
-                        )
-                        self._market_alert_until = time.time() + 7.5
-                        self.tracer.log(f"BAG_DEPLETED_SWAPPED {self._market_alert_text}", console=True)
-                    elif was_forced and newly_blocked:
-                        b_item = self.catalog.get_by_slug(newly_blocked)
-                        b_base = b_item.name if b_item else newly_blocked
-                        b_label = f"{b_base} (max {newly_blocked_k})" if newly_blocked_k > 0 else b_base
-                        snap_new = self.fill_queue.snapshot()
-                        nxt_s = snap_new.next_step.search_text if snap_new.next_step else None
-                        self.fill_queue.record_no_space_event(
-                            b_label, self._trade_receiver_cap, nxt_s
-                        )
-                        cap_txt = f" (Cap {self._trade_receiver_cap})" if self._trade_receiver_cap else ""
-                        self._market_alert_text = (
-                            f"⛔ NO SPACE FOR {b_label}{cap_txt} → AI Swapped Ctrl+V to: '{nxt_s}'"
-                            if nxt_s
-                            else f"⛔ NO SPACE FOR {b_label}{cap_txt} → Ctrl+V Cleared!"
-                        )
-                        self._market_alert_until = time.time() + 7.5
-                        self.tracer.log(f"FILL_QUEUE_REPLACED {self._market_alert_text}", console=True)
-                    elif hesitation_sweeten:
-                        snap_h = self.fill_queue.snapshot()
-                        nxt_h = snap_h.next_step.search_text if snap_h.next_step else ""
-                        self._market_alert_text = (
-                            f"🤖 AI Autopilot: Opponent hesitating → Safer WIN ready in Ctrl+V: '{nxt_h}'"
-                        )
-                        self._market_alert_until = time.time() + 6.5
-                        self.tracer.log(f"AI_AUTOPILOT_SWEETEN {self._market_alert_text}", console=True)
-                    elif auto_msg:
-                        self._market_alert_text = auto_msg
-                        self._market_alert_until = time.time() + 6.0
-                        self.tracer.log(f"FILL_QUEUE_AUTO {auto_msg}", console=True)
-                elif self._force_rearm_queue:
-                    self._force_rearm_queue = False
-                    if self.fill_queue.is_active():
-                        self.fill_queue.clear()
-                    if newly_blocked:
-                        b_item = self.catalog.get_by_slug(newly_blocked)
-                        b_base = b_item.name if b_item else newly_blocked
-                        b_label = f"{b_base} (max {newly_blocked_k})" if newly_blocked_k > 0 else b_base
-                        self.fill_queue.record_no_space_event(
-                            b_label, self._trade_receiver_cap, None
-                        )
-                        cap_txt = f" (Cap {self._trade_receiver_cap})" if self._trade_receiver_cap else ""
-                        self._market_alert_text = (
-                            f"⛔ NO SPACE FOR {b_label}{cap_txt} — Ctrl+V CLEARED! Stop pasting!"
-                        )
-                        self._market_alert_until = time.time() + 8.5
-                        self.tracer.log(f"FILL_QUEUE_NO_REPLACEMENT {self._market_alert_text}", console=True)
-                elif (
-                    not verified_their
-                    and self._pending_their_streak >= 3
-                    and self._auto_armed_their_sig not in (None, ())
-                ):
-                    # Opponent cleared their offer after placing fruits; clear old reactive queue
-                    if self.fill_queue.is_active():
-                        self.fill_queue.clear()
-                    self._auto_armed_their_sig = None
+                    self.inventory.sync_item_max_stock(dep_slug, placed_now)
+                    self._trade_max_slug_qty[dep_slug] = placed_now
+                    if placed_now <= 0:
+                        self._trade_blocked_slugs.add(dep_slug)
+                    depleted_bag_slug = dep_slug
+                    self._force_rearm_queue = True
                     self._user_cancelled_sig = None
-
-                q_msg = (
-                    early_q_msg
-                    if analysis.left_picker_open
-                    else self.fill_queue.sync_with_offer(
-                        your_offer,
-                        picker_open=False,
-                        live_your_beli=analysis.your_live_beli,
-                        picker_tile_clicked=False,
-                        has_error_toast=has_err_now,
+                    self._empty_picker_streak = -8
+                    self.tracer.log(
+                        f"INVENTORY_EMPTY_SEARCH_SYNC slug={dep_slug} max_owned={placed_now} q={analysis.picker_query_text!r}",
+                        console=True,
                     )
+
+        # Dual-Engine 'Opponent Has No Space' Detector:
+        #   1) Exact OCR fruit slug from red toast ('Receiver cannot receive "X" ... capacity of N')
+        #   2) Smart Correlation: if user JUST clicked the queued fruit inside + Search (<1.6s ago),
+        #      Beli did NOT increase, and Receiver-Full / Red Error Toast appeared (<4 slots used)!
+        toast_confirmed_no_space = bool(analysis.blocked_trade_fruit)
+        detected_blocked_slug = analysis.blocked_trade_fruit or getattr(self, "_pending_blocked_slug", "")
+        self._pending_blocked_slug = ""
+        if not detected_blocked_slug and len(your_offer) < 4:
+            recent_st = self.fill_queue.recent_picker_click_step(max_age_sec=1.6)
+            if recent_st is not None and (analysis.receiver_full_toast or self._red_toast_streak >= 2):
+                detected_blocked_slug = recent_st.item.slug
+                toast_confirmed_no_space = True
+
+        newly_blocked = ""
+        newly_blocked_k = 0
+        if detected_blocked_slug:
+            placed_k = sum(
+                max(1, d.quantity) for d in your_offer if d.item.slug == detected_blocked_slug
+            )
+            prev_k = self._trade_max_slug_qty.get(detected_blocked_slug)
+            if prev_k is None or placed_k < prev_k:
+                self._trade_max_slug_qty[detected_blocked_slug] = placed_k
+                if placed_k <= 0:
+                    self._trade_blocked_slugs.add(detected_blocked_slug)
+                newly_blocked = detected_blocked_slug
+                newly_blocked_k = placed_k
+                if toast_confirmed_no_space:
+                    self.behavior_ai.record_no_space(newly_blocked)
+                self._force_rearm_queue = True
+                self._user_cancelled_sig = None
+                self.tracer.log(
+                    f"TRADE_RECEIVER_FULL fruit={newly_blocked} max_allowed={placed_k} cap={analysis.receiver_capacity}",
+                    console=True,
                 )
-                if q_msg:
-                    self._market_alert_text = q_msg
-                    self._market_alert_until = time.time() + 6.0
-                    self.tracer.log(f"FILL_QUEUE_SYNC {q_msg}", console=True)
-        elif self.trade_split:
-            trade_verdict = evaluate_trade([], [], self.price_mode)
-            trade_advice = self.advisor.advise([], [], self.price_mode)
-            self.awareness.update(
-                in_trade=False,
-                active_tab=active_tab,
-                analysis=analysis,
-                your_offer=[],
-                their_offer=[],
-                verdict=None,
-                fill_snap=None,
-                mode=self.price_mode,
+        if (
+            analysis.receiver_capacity is not None
+            and analysis.receiver_capacity != self._trade_receiver_cap
+        ):
+            self._trade_receiver_cap = analysis.receiver_capacity
+            self._force_rearm_queue = True
+            self.tracer.log(
+                f"TRADE_RECEIVER_CAP cap={self._trade_receiver_cap}",
+                console=True,
             )
 
-        if trade_advice is None and self.upgrade_planner_on:
-            trade_advice = self.advisor.build_upgrade_planner_advice(self.price_mode)
+        # Clear stale fill_queue immediately when a block/depletion/cap forced a re-arm,
+        # BEFORE logic_auditor.audit_trade_tick() inspects fill_queue.snapshot().
+        if self._force_rearm_queue and self.fill_queue.is_active():
+            snap_pre = self.fill_queue.snapshot()
+            if snap_pre.next_step is not None:
+                ns_slug = snap_pre.next_step.item.slug
+                ns_placed = sum(max(1, d.quantity) for d in your_offer if d.item.slug == ns_slug)
+                if (
+                    ns_slug in self._trade_blocked_slugs
+                    or (ns_slug in self._trade_max_slug_qty and ns_placed >= self._trade_max_slug_qty[ns_slug])
+                    or (self._trade_receiver_cap is not None and ns_placed >= self._trade_receiver_cap)
+                ):
+                    self.fill_queue.clear()
 
-        self._last_advice = trade_advice
+        trade_verdict = evaluate_trade(your_offer, their_offer, self.price_mode)
+
+        # Update live opponent psychology & Flight Recorder BEFORE advising so mood_delta applies instantly!
+        if not their_offer_uncertain:
+            self.behavior_ai.observe_trade_tick(
+                your_offer=your_offer,
+                their_offer=their_offer,
+                mode=self.price_mode,
+                beli_ok=trade_verdict.beli_ok,
+                their_ready=their_ready,
+            )
+        self.flight_recorder.observe_in_trade(
+            frame_bgr=self._last_frame,
+            account_label=self.account_mgr.current.short_tag,
+            your_offer=your_offer,
+            their_offer=their_offer,
+            mode=self.price_mode,
+            your_ready=your_ready,
+            their_ready=their_ready,
+            newly_blocked_slug=newly_blocked,
+            receiver_cap=self._trade_receiver_cap,
+            their_offer_uncertain=their_offer_uncertain,
+            recognized_their_cards=len(observed_their_offer),
+            last_known_their_cards=last_known_their_card_count,
+            ready_offer_stable_frames=self._ready_offer_candidate_streak,
+        )
+
+        dump_slugs, _, _ = self.flight_recorder.get_server_meta_radar()
+        cross_tip = None if their_offer_uncertain else self.account_mgr.check_cross_account_rescue(
+            their_total=trade_verdict.their_total,
+            current_uid=self.account_mgr.current.user_id,
+            catalog=self.catalog,
+            mode=self.price_mode,
+            max_trades_8h=self.ledger.max_trades_8h,
+        )
+
+        self.advisor.trades_left_8h = self.ledger.quota_status(mode=self.price_mode).trades_left
+        awareness_snap = self.awareness.update(
+            in_trade=True,
+            active_tab=active_tab,
+            analysis=analysis,
+            your_offer=your_offer,
+            their_offer=their_offer,
+            verdict=trade_verdict,
+            fill_snap=self.fill_queue.snapshot(),
+            their_offer_uncertain=their_offer_uncertain,
+            mode=self.price_mode,
+        )
+        trade_advice = self.advisor.advise(
+            your_offer,
+            their_offer,
+            self.price_mode,
+            blocked_slugs=self._trade_blocked_slugs,
+            receiver_capacity=self._trade_receiver_cap,
+            max_allowed_per_slug=self._trade_max_slug_qty,
+            server_dumping_slugs=dump_slugs,
+            cross_account_tip=cross_tip,
+            awareness_snap=awareness_snap,
+        )
+        if their_offer_uncertain or awareness_snap.suspend_aggressive_advice:
+            trade_advice.patterns = []
+            if their_offer_uncertain:
+                trade_advice.status_headline = (
+                    "THEIR OFFER UNCLEAR — LAST KNOWN VALUE ONLY; WAIT FOR A CLEAR READ"
+                )
+        # Real-time 100% Mathematical Logic Audit & Beli-Checksum Verifier!
+        ooo_flag = bool(self.fill_queue.last_out_of_order)
+        self.fill_queue.last_out_of_order = False
+        if not their_offer_uncertain and self.logic_auditor.audit_trade_tick(
+            frame_bgr=self._last_frame,
+            analysis=analysis,
+            your_offer=your_offer,
+            their_offer=their_offer,
+            verdict=trade_verdict,
+            advice=trade_advice,
+            fill_snap=self.fill_queue.snapshot(),
+            blocked_slugs=self._trade_blocked_slugs,
+            max_slug_qty=self._trade_max_slug_qty,
+            receiver_cap=self._trade_receiver_cap,
+            mode=self.price_mode,
+            awareness_snap=awareness_snap,
+            stuck_step_age_sec=self.fill_queue.stuck_step_age(),
+            out_of_order_placed=ooo_flag,
+        ):
+            self._force_rearm_queue = True
+
+        self.fill_queue.update_space_metadata(
+            trade_advice.blocked_fruits, self._trade_receiver_cap
+        )
+
+        # Focused Scam Shield: ONLY when opponent clicks Accept (Ready!) on a way-off unequal value!
+        if their_offer_uncertain:
+            shield_alert = ShieldAlert(active=False)
+        else:
+            shield_alert = self.anti_swap.update(
+                your_offer=your_offer,
+                their_offer=their_offer,
+                mode=self.price_mode,
+                their_ready=their_ready,
+            )
+        if shield_alert.active:
+            self.audio.notify_scam_shield()
+            if self.fill_queue.is_active():
+                self.fill_queue.clear()
+                self.tracer.log(f"SCAM_SHIELD {shield_alert.headline}", console=True)
+
+        # Smart whisper-soft micro-audio cues (ONLY on newly blocked fruit or WIN+Ready!)
+        if newly_blocked:
+            self.audio.notify_no_space_swapped()
+        elif (
+            not their_offer_uncertain
+            and their_ready
+            and trade_verdict.diff > 0
+            and trade_verdict.your_total > 0
+            and trade_verdict.beli_ok
+        ):
+            sig_w = (
+                tuple(sorted((d.item.slug, d.quantity) for d in your_offer)),
+                tuple(sorted((d.item.slug, d.quantity) for d in their_offer)),
+            )
+            self.audio.notify_opponent_ready_on_win(sig_w)
+
+        # Arm post-trade watcher with latest valid offers; also check if 'Trade completed!' flashed right at end
+        if not their_offer_uncertain:
+            self.completion.observe_in_trade(
+                your_offer=your_offer,
+                their_offer=their_offer,
+                beli_ok=trade_verdict.beli_ok,
+                your_ready=your_ready,
+                their_ready=their_ready,
+            )
+        else:
+            self.completion.extend_watch_if_armed(your_ready, their_ready)
+        if (your_ready and their_ready and not their_offer_uncertain) and self._last_frame is not None:
+            outcome_in = self.detector.detect_trade_outcome_toast(self._last_frame, sync=False)
+            confirmed_in = self.completion.confirm_from_message(outcome_in)
+        if confirmed_in is not None:
+            self._tick_record_completed_trade(confirmed_in[0], confirmed_in[1])
+
+        # Track stable verified opponent offer so we AUTO-COPY Suggestion #1 for Ctrl+V
+        # without needing Alt+1, and IMMEDIATELY replace if Roblox reports Receiver full!
+        verified_their = tuple(
+            sorted(
+                (d.item.slug, max(1, d.quantity))
+                for d in their_offer
+                if d.method in {"hybrid", "ocr"} or d.confidence >= 0.80
+            )
+        )
+        verified_your = tuple(
+            sorted(
+                (d.item.slug, max(1, d.quantity))
+                for d in your_offer
+                if d.method in {"hybrid", "ocr", "picker-verified"} or d.confidence >= 0.80
+            )
+        )
+        if verified_their == self._pending_their_sig:
+            self._pending_their_streak += 1
+        else:
+            self._pending_their_sig = verified_their
+            self._pending_their_streak = 1
+
+        if verified_your == self._pending_your_sig:
+            self._pending_your_streak += 1
+        else:
+            self._pending_your_sig = verified_your
+            self._pending_your_streak = 1
+
+        # 1) If user is ALREADY overpaying/fair or top advice is REMOVE, clear stale ADD queue!
+        is_overpay_or_fair = (
+            trade_verdict is not None
+            and trade_verdict.their_total > 0
+            and trade_verdict.your_total >= trade_verdict.their_total
+        )
+        top_is_remove = bool(
+            trade_advice.patterns and trade_advice.patterns[0].direction == "remove_yours"
+        )
+        if (is_overpay_or_fair or top_is_remove) and self.fill_queue.is_active():
+            self.fill_queue.clear()
+        elif (
+            self.fill_queue.is_active()
+            and bool(verified_their)
+            and verified_their != self._auto_armed_their_sig
+            and not trade_advice.patterns
+        ):
+            # The opponent's offer changed but no safe recommendation exists; don't leave
+            # Ctrl+V armed with steps derived from their previous offer.
+            self.fill_queue.clear()
+
+        # 2) If user manually placed a DIFFERENT fruit than what the queue expected,
+        #    auto-resync to the NEW Suggestion #1 computed on top of their actual Left offer!
+        off_script_resync = (
+            not is_overpay_or_fair
+            and not top_is_remove
+            and not analysis.left_picker_open
+            and bool(verified_their)
+            and self._pending_your_streak >= 2
+            and self.fill_queue.is_off_script(your_offer)
+        )
+
+        # Auto-arm Highest Opening Offer (#1 HIGH OFFER) on Ctrl+V when opponent hasn't started yet,
+        # AND immediately override to react to THEIR offer the moment they place/change a fruit!
+        # With AI Autopilot + synthesized `your_offer`, re-optimizes LIVE even while +Search stays open!
+        # A confirmed no-space rejection may also replace the failed queued fruit while the picker stays open.
+        can_arm_now = (
+            True
+            if self.ai_autopilot
+            or bool(newly_blocked)
+            else ((not analysis.left_picker_open) or (not your_offer and (analysis.your_live_beli or 0) == 0))
+        )
+        opener_ready = (
+            not verified_their
+            and not verified_your
+            and (analysis.your_live_beli or 0) == 0
+            and self._pending_their_streak >= 2
+            and self._auto_armed_their_sig != ()
+            and self._user_cancelled_sig != ()
+            and can_arm_now
+        )
+        opponent_ready = (
+            bool(verified_their)
+            and self._pending_their_streak >= 2
+            and verified_their != self._auto_armed_their_sig
+            and verified_their != self._user_cancelled_sig
+            and can_arm_now
+        )
+
+        # AI Autopilot Hesitation Closer: if opponent stares >=8s checking calc on our offer without Ready,
+        # automatically arm a closer SAFE WIN sweetener (still 100% WIN!) into Ctrl+V to close the deal!
+        hesitation_sweeten = False
+        hes_pat_idx = 0
+        cur_pair_sig = (verified_your, verified_their)
+        snap_cur = self.fill_queue.snapshot()
+        if (
+            self.ai_autopilot
+            and not is_overpay_or_fair
+            and not top_is_remove
+            and bool(verified_their)
+            and bool(verified_your)
+            and not their_ready
+            and "Checking Calc" in trade_advice.opponent_mood
+            and (not snap_cur.active or snap_cur.done)
+            and cur_pair_sig != self._sweetened_for_sig
+        ):
+            for pidx, cand_p in enumerate(trade_advice.patterns):
+                if cand_p.direction == "add_yours" and cand_p.profit > 0 and cand_p.beli_ok:
+                    hesitation_sweeten = True
+                    hes_pat_idx = pidx
+                    self._sweetened_for_sig = cur_pair_sig
+                    break
+
+        should_auto_arm = (
+            not their_offer_uncertain
+            and not is_overpay_or_fair
+            and not top_is_remove
+            and (
+                opener_ready
+                or opponent_ready
+                or self._force_rearm_queue
+                or off_script_resync
+                or hesitation_sweeten
+            )
+        )
+        chosen_auto_idx = hes_pat_idx if hesitation_sweeten else 0
+        if (
+            should_auto_arm
+            and trade_advice.patterns
+            and chosen_auto_idx < len(trade_advice.patterns)
+            and trade_advice.patterns[chosen_auto_idx].direction in {"add_yours", "swap_yours"}
+        ):
+            was_forced = self._force_rearm_queue
+            self._force_rearm_queue = False
+            self._auto_armed_their_sig = verified_their
+            auto_msg = self.fill_queue.activate(
+                chosen_auto_idx,
+                trade_advice.patterns[chosen_auto_idx],
+                your_offer,
+                preserve_no_space_flash=bool(was_forced and (newly_blocked or depleted_bag_slug)),
+                catalog_items=self.catalog.all_items(),
+                owned_stock=self._available_owned_stock(your_offer),
+            )
+            if was_forced and depleted_bag_slug:
+                d_item = self.catalog.get_by_slug(depleted_bag_slug)
+                d_name = d_item.name if d_item else depleted_bag_slug
+                snap_new = self.fill_queue.snapshot()
+                nxt_s = (
+                    f"'{snap_new.next_step.search_text}' ({snap_new.next_step.item.name})"
+                    if snap_new.next_step
+                    else None
+                )
+                self.fill_queue.record_no_space_event(
+                    f"{d_name} (0 left in Bag)", None, snap_new.next_step.search_text if snap_new.next_step else None
+                )
+                self._market_alert_text = (
+                    f"✓ Bag Updated: '{d_name}' finished (0 left) → Ctrl+V now: {nxt_s}"
+                    if nxt_s
+                    else f"✓ Bag Updated: '{d_name}' finished (0 left) → Ctrl+V Cleared!"
+                )
+                self._market_alert_until = time.time() + 7.5
+                self.tracer.log(f"BAG_DEPLETED_SWAPPED {self._market_alert_text}", console=True)
+            elif was_forced and newly_blocked:
+                b_item = self.catalog.get_by_slug(newly_blocked)
+                b_base = b_item.name if b_item else newly_blocked
+                b_label = f"{b_base} (max {newly_blocked_k})" if newly_blocked_k > 0 else b_base
+                snap_new = self.fill_queue.snapshot()
+                nxt_s = snap_new.next_step.search_text if snap_new.next_step else None
+                self.fill_queue.record_no_space_event(
+                    b_label, self._trade_receiver_cap, nxt_s
+                )
+                cap_txt = f" (Cap {self._trade_receiver_cap})" if self._trade_receiver_cap else ""
+                self._market_alert_text = (
+                    f"⛔ NO SPACE FOR {b_label}{cap_txt} → AI Swapped Ctrl+V to: '{nxt_s}'"
+                    if nxt_s
+                    else f"⛔ NO SPACE FOR {b_label}{cap_txt} → Ctrl+V Cleared!"
+                )
+                self._market_alert_until = time.time() + 7.5
+                self.tracer.log(f"FILL_QUEUE_REPLACED {self._market_alert_text}", console=True)
+            elif hesitation_sweeten:
+                snap_h = self.fill_queue.snapshot()
+                nxt_h = snap_h.next_step.search_text if snap_h.next_step else ""
+                self._market_alert_text = (
+                    f"🤖 AI Autopilot: Opponent hesitating → Safer WIN ready in Ctrl+V: '{nxt_h}'"
+                )
+                self._market_alert_until = time.time() + 6.5
+                self.tracer.log(f"AI_AUTOPILOT_SWEETEN {self._market_alert_text}", console=True)
+            elif auto_msg:
+                self._market_alert_text = auto_msg
+                self._market_alert_until = time.time() + 6.0
+                self.tracer.log(f"FILL_QUEUE_AUTO {auto_msg}", console=True)
+        elif self._force_rearm_queue:
+            self._force_rearm_queue = False
+            if self.fill_queue.is_active():
+                self.fill_queue.clear()
+            if newly_blocked:
+                b_item = self.catalog.get_by_slug(newly_blocked)
+                b_base = b_item.name if b_item else newly_blocked
+                b_label = f"{b_base} (max {newly_blocked_k})" if newly_blocked_k > 0 else b_base
+                self.fill_queue.record_no_space_event(
+                    b_label, self._trade_receiver_cap, None
+                )
+                cap_txt = f" (Cap {self._trade_receiver_cap})" if self._trade_receiver_cap else ""
+                self._market_alert_text = (
+                    f"⛔ NO SPACE FOR {b_label}{cap_txt} — Ctrl+V CLEARED! Stop pasting!"
+                )
+                self._market_alert_until = time.time() + 8.5
+                self.tracer.log(f"FILL_QUEUE_NO_REPLACEMENT {self._market_alert_text}", console=True)
+        elif (
+            not verified_their
+            and self._pending_their_streak >= 3
+            and self._auto_armed_their_sig not in (None, ())
+        ):
+            # Opponent cleared their offer after placing fruits; clear old reactive queue
+            if self.fill_queue.is_active():
+                self.fill_queue.clear()
+            self._auto_armed_their_sig = None
+            self._user_cancelled_sig = None
+
+        q_msg = (
+            early_q_msg
+            if analysis.left_picker_open
+            else self.fill_queue.sync_with_offer(
+                your_offer,
+                picker_open=False,
+                live_your_beli=analysis.your_live_beli,
+                picker_tile_clicked=False,
+                has_error_toast=has_err_now,
+            )
+        )
+        if q_msg:
+            self._market_alert_text = q_msg
+            self._market_alert_until = time.time() + 6.0
+            self.tracer.log(f"FILL_QUEUE_SYNC {q_msg}", console=True)
+        return trade_advice, trade_verdict, shield_alert, your_ready, their_ready, their_offer_uncertain
+
+    def _tick_build_overlay_state(
+        self,
+        region: Any,
+        analysis: Any,
+        active_tab: str,
+        auto_trade: bool,
+        split_x: float,
+        trade_verdict: TradeVerdict | None,
+        trade_advice: TradeAdvice | None,
+        shield_alert: ShieldAlert | None,
+        your_ready: bool,
+        their_ready: bool,
+        their_offer_uncertain: bool,
+    ) -> OverlayState:
         active_alert = (
             self._market_alert_text if time.time() < self._market_alert_until else ""
         )
@@ -2153,9 +2049,151 @@ class LiveOverlayApp:
             goal_step_text=goal_step_text,
             awareness_status=self.awareness.last_snapshot.short_hud_status,
         )
+        return state
+
+    def _capture_tick(self, active_interval: float, idle_interval: float) -> None:
+        t0 = time.perf_counter()
+
+        if not self.visible:
+            self._bridge.state_ready.emit(
+                OverlayState(
+                    region=None,
+                    analysis=None,
+                    price_mode=self.price_mode,
+                    trade_split=self.trade_split,
+                    roblox_only=self.roblox_only,
+                    visible=False,
+                    sync_status=self.catalog.status_text,
+                    trace_on=self.tracer.enabled,
+                )
+            )
+            time.sleep(0.25)
+            return
+
+        tile_clicked = False
+        region = self.capturer.get_region()
+        if region is None:
+            self.stabilizer.reset()
+            self._last_analysis = None
+            self._last_frame = None
+            self._last_frame_thumb = None
+            self.tracer.log_frame(
+                backend="no_window",
+                region_str="None",
+                raw_boxes=0,
+                raw_dets=0,
+                stable_dets=0,
+                total_str="0",
+                elapsed_ms=0.0,
+                frame_diff=0.0,
+            )
+            analysis = None
+        else:
+            if not self._tick_handle_account_switch(region):
+                return
+            last_a = self._last_analysis
+            if last_a is not None and last_a.active_tab == "trade":
+                tile_clicked = self.fill_queue.poll_picker_tile_click(
+                    last_a.left_picker_open,
+                    last_a.trade_box,
+                    last_a.frame_size,
+                    region.left,
+                    region.top,
+                    region.width,
+                    region.height,
+                    picker_scrolling=bool(getattr(last_a, "picker_scrolling", False)),
+                )
+                if tile_clicked:
+                    self._picker_click_watch_until = time.monotonic() + 0.9
+            now_mono = time.monotonic()
+            post_click_watch = now_mono < self._picker_click_watch_until
+            watching_outcome = self.completion.is_watching_outcome()
+            picker_queue_watch = bool(
+                last_a is not None and last_a.left_picker_open and self.fill_queue.is_active()
+            )
+            if self.overlay.is_screenshot_reveal_active():
+                # Keep current clean badges/HUD visible to screenshot tools without feeding overlay back into OCR
+                time.sleep(active_interval)
+                return
+            analysis = self._tick_grab_and_analyze(
+                region, post_click_watch, watching_outcome, picker_queue_watch, t0
+            )
+
+        trade_advice: TradeAdvice | None = None
+        trade_verdict: TradeVerdict | None = None
+        shield_alert: ShieldAlert | None = None
+        auto_trade = False
+        split_x = 0.0
+        your_ready = False
+        their_ready = False
+        their_offer_uncertain = False
+        active_tab = analysis.active_tab if analysis is not None else ""
+        if analysis is not None:
+            fw = float(analysis.frame_size[0]) if analysis.frame_size[0] > 0 else (
+                float(region.width) if region else 1920.0
+            )
+            fh = float(analysis.frame_size[1]) if analysis.frame_size[1] > 0 else (
+                float(region.height) if region else 1080.0
+            )
+            if active_tab == "trade":
+                auto_trade = True
+                split_x = (
+                    analysis.trade_split_x
+                    if analysis.trade_split_x > 0.0
+                    else (fw / 2.0)
+                )
+            else:
+                auto_trade, detected_split_x = (
+                    (False, fw / 2.0)
+                    if active_tab != ""
+                    else detect_trade_layout(analysis.detections, fw, fh)
+                )
+                split_x = detected_split_x if auto_trade else (fw / 2.0)
+            effective_trade = self.trade_split or auto_trade
+            if not effective_trade:
+                self._tick_outside_trade(analysis, active_tab)
+            else:
+                (
+                    trade_advice,
+                    trade_verdict,
+                    shield_alert,
+                    your_ready,
+                    their_ready,
+                    their_offer_uncertain,
+                ) = self._tick_active_trade(analysis, active_tab, split_x, tile_clicked)
+        elif self.trade_split:
+            trade_verdict = evaluate_trade([], [], self.price_mode)
+            trade_advice = self.advisor.advise([], [], self.price_mode)
+            self.awareness.update(
+                in_trade=False,
+                active_tab=active_tab,
+                analysis=analysis,
+                your_offer=[],
+                their_offer=[],
+                verdict=None,
+                fill_snap=None,
+                mode=self.price_mode,
+            )
+
+        if trade_advice is None and self.upgrade_planner_on:
+            trade_advice = self.advisor.build_upgrade_planner_advice(self.price_mode)
+
+        self._last_advice = trade_advice
+        state = self._tick_build_overlay_state(
+            region,
+            analysis,
+            active_tab,
+            auto_trade,
+            split_x,
+            trade_verdict,
+            trade_advice,
+            shield_alert,
+            your_ready,
+            their_ready,
+            their_offer_uncertain,
+        )
         self._bridge.state_ready.emit(state)
 
-        # Adaptive FPS: slow polite polling while playing normally, fast while Inventory/Trade/Post-Trade open
         is_active = (
             self.trade_split
             or self.completion.is_watching_outcome()
