@@ -1754,8 +1754,8 @@ class LiveOverlayApp:
         if (your_ready and their_ready and not their_offer_uncertain) and self._last_frame is not None:
             outcome_in = self.detector.detect_trade_outcome_toast(self._last_frame, sync=False)
             confirmed_in = self.completion.confirm_from_message(outcome_in)
-        if confirmed_in is not None:
-            self._tick_record_completed_trade(confirmed_in[0], confirmed_in[1])
+            if confirmed_in is not None:
+                self._tick_record_completed_trade(confirmed_in[0], confirmed_in[1])
 
         # Track stable verified opponent offer so we AUTO-COPY Suggestion #1 for Ctrl+V
         # without needing Alt+1, and IMMEDIATELY replace if Roblox reports Receiver full!
