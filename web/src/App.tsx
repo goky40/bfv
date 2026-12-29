@@ -17,10 +17,7 @@ import {
 } from "./lib/types";
 import {
   checkSuspiciousLinks,
-  computeBagCashTotals,
-  computeCashValuation,
   formatValue,
-  resolveItemCashValuation,
 } from "./lib/bfvMath";
 import { validateUserTextForScamLinks } from "./lib/antiScam";
 import { t } from "./lib/i18n";
@@ -31,7 +28,7 @@ import {
   saveManualLang,
 } from "./lib/geoLang";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
-import { FruitIcon, StyledUserName } from "./components/FruitIcon";
+import { StyledUserName } from "./components/FruitIcon";
 import { CommandSearch } from "./components/CommandSearch";
 import { TabId, useHashRoute } from "./hooks/useHashRoute";
 import { useStock } from "./hooks/useStock";
@@ -41,13 +38,11 @@ import { ValueListPage } from "./pages/ValueListPage";
 const StockPage = lazy(() => import("./pages/StockPage").then((m) => ({ default: m.StockPage })));
 const CalculatorPage = lazy(() => import("./pages/CalculatorPage").then((m) => ({ default: m.CalculatorPage })));
 const TradesPage = lazy(() => import("./pages/TradesPage").then((m) => ({ default: m.TradesPage })));
+const BagsPage = lazy(() => import("./pages/BagsPage").then((m) => ({ default: m.BagsPage })));
+const GlobalChatPanel = lazy(() => import("./components/GlobalChatPanel").then((m) => ({ default: m.GlobalChatPanel })));
+const SafetyPage = lazy(() => import("./pages/SafetyPage").then((m) => ({ default: m.SafetyPage })));
+const AdminPage = lazy(() => import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })));
 const RateTraderModal = lazy(() => import("./components/RateTraderModal").then((m) => ({ default: m.RateTraderModal })));
-const FullCatalogPriceEditorPanel = lazy(() =>
-  import("./components/AdminPriceAndRanksPanel").then((m) => ({ default: m.FullCatalogPriceEditorPanel }))
-);
-const MemberRankEditorControls = lazy(() =>
-  import("./components/AdminPriceAndRanksPanel").then((m) => ({ default: m.MemberRankEditorControls }))
-);
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => detectInitialLang());
@@ -1746,778 +1741,168 @@ export default function App() {
 
       {/* TAB 3: LIVE BAGS & DESKTOP SYNC BRIDGE */}
       {activeTab === "bags" && (
-        <>
-          {session && !banState.banned ? (
-            <div className="grid-cards" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", marginBottom: 14 }}>
-              <section className="card" style={{ marginBottom: 0 }}>
-                <h3 style={{ marginTop: 0 }} className="gold">
-                  {t(lang, "myBagTitle")}
-                </h3>
-                <p className="muted">{t(lang, "syncTokenHelp")}</p>
-                <div className="controls-row" style={{ marginBottom: 10 }}>
-                  <button className="btn btn-primary" onClick={handleGenerateSyncToken}>
-                    {t(lang, "genSyncTokenBtn")}
-                  </button>
-                  {syncTokenOut && (
-                    <input id="bfv-bag-search" name="bag_search"
-                      className="input"
-                      readOnly
-                      value={syncTokenOut}
-                      style={{ flex: 1 }}
-                      onClick={(e) => (e.target as HTMLInputElement).select()}
-                    />
-                  )}
-                </div>
-
-                <form onSubmit={handleAddManualBagItem} className="controls-row">
-                  <select id="bfv-manual-bag-slug" name="manual_bag_slug" value={manualBagSlug} onChange={(e) => setManualBagSlug(e.target.value)}>
-                    {catalog.map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        {c.name} ({formatValue(c.physical_value)})
-                      </option>
-                    ))}
-                  </select>
-                  <input id="bfv-manual-bag-qty" name="manual_bag_qty"
-                    className="input"
-                    type="number"
-                    min={1}
-                    max={99}
-                    style={{ width: 70 }}
-                    value={manualBagQty}
-                    onChange={(e) => setManualBagQty(Math.max(1, Number(e.target.value) || 1))}
-                  />
-                  <button className="btn btn-green" type="submit">
-                    Save to My Bag
-                  </button>
-                </form>
-                {myBag && (myBag.items_json ?? []).length > 0 && (
-                  <div style={{ marginTop: 12 }}>
-                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                      <strong className="green">
-                        {t(lang, "myBagItemsTitle")} {(myBag.items_json ?? []).length} types •{" "}
-                        {formatValue(myBag.total_bfv)} (
-                        {computeBagCashTotals(myBag.items_json ?? [], catalogMap, kitsuneBfv, anchorEgp, usdtEgp, "physical").fairEgp.toFixed(1)} EGP)
-                      </strong>
-                      {myProfile?.roblox_username && (
-                        <span className="badge badge-gold">@{myProfile.roblox_username}</span>
-                      )}
-                    </div>
-                    <div className="controls-row">
-                      {(myBag.items_json ?? []).map((it) => {
-                        const catIt = catalogMap.get(it.slug);
-                        const unitCv = catIt
-                          ? resolveItemCashValuation(catIt, it.mode === "perm" ? "perm" : "physical", kitsuneBfv, anchorEgp, usdtEgp)
-                          : computeCashValuation(it.unit_bfv ?? 0, kitsuneBfv, anchorEgp, usdtEgp);
-                        const cv = { fairEgp: unitCv.fairEgp * it.qty };
-                        return (
-                          <div
-                            key={it.slug}
-                            className="badge badge-neutral"
-                            style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "5px 8px" }}
-                          >
-                            <FruitIcon slug={it.slug} name={it.name} iconUrl={catalogMap.get(it.slug)?.icon_url} size={20} />
-                            <span>
-                              <strong>{it.name}</strong> ×{it.qty} ({cv.fairEgp.toFixed(1)} EGP)
-                            </span>
-                            <button
-                              type="button"
-                              className="btn btn-green"
-                              style={{ padding: "2px 6px", fontSize: "0.72rem" }}
-                              onClick={() => {
-                                navigate("/trades", {
-                                  draft_g: `${it.slug}:p`,
-                                  draft_type: "cash_sell",
-                                });
-                              }}
-                            >
-                              {t(lang, "sellFromBagBtn")}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-danger"
-                              style={{ padding: "2px 6px", fontSize: "0.72rem" }}
-                              title="Remove from bag"
-                              onClick={() => handleRemoveManualBagItem(it.slug)}
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              <section className="card" style={{ marginBottom: 0 }}>
-                <h3 style={{ marginTop: 0 }} className="gold">
-                  {t(lang, "verifyRobloxTitle")}
-                </h3>
-                {myProfile?.roblox_verified ? (
-                  <div className="green">
-                    ✅ Verified: {myProfile.roblox_username} (ID: {myProfile.roblox_user_id})
-                  </div>
-                ) : (
-                  <div className="controls-row">
-                    <input
-                      className="input"
-                      placeholder="Roblox username..."
-                      value={rbxUsernameInput}
-                      onChange={(e) => setRbxUsernameInput(e.target.value)}
-                    />
-                    <button className="btn btn-primary" onClick={handleStartRobloxVerify}>
-                      {t(lang, "startVerifyBtn")}
-                    </button>
-                    {rbxVerifyState && (
-                      <div style={{ marginTop: 8, width: "100%" }}>
-                        <div className="gold">Put this code in your Roblox Bio: {rbxVerifyState.code}</div>
-                        <button className="btn btn-green" style={{ marginTop: 6 }} onClick={handleConfirmRobloxVerify}>
-                          {t(lang, "confirmVerifyBtn")}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </section>
-
-              <section className="card" style={{ marginBottom: 0 }}>
-                <h3 style={{ marginTop: 0 }} className="gold">
-                  {t(lang, "devicesTitle")}
-                </h3>
-                <div className="muted" style={{ marginBottom: 8 }}>
-                  Gmail: <strong className="gold">{emailNormalized || session.user.email}</strong> • Current Device:{" "}
-                  <span className="badge badge-gold">{deviceCode || "DEV-..."}</span>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {myDevices.map((d) => (
-                    <div key={d.id} className="controls-row" style={{ justifyContent: "space-between", background: "#0b1019", padding: "6px 8px", borderRadius: 6 }}>
-                      <div>
-                        <strong>{d.device_label}</strong> <span className="badge badge-neutral">{d.device_code}</span>{" "}
-                        <span className="badge badge-hot">{d.signal_type === "desktop_hmac" ? "Desktop App" : d.platform_kind.toUpperCase()}</span>
-                      </div>
-                      <div className="controls-row">
-                        <button className="btn" onClick={() => handleRenameDevice(d)}>✏️</button>
-                        <button className="btn btn-danger" onClick={() => handleRemoveDevice(d)}>✕</button>
-                      </div>
-                    </div>
-                  ))}
-                  {myDevices.length === 0 && <div className="muted">Syncing device fingerprint...</div>}
-                </div>
-              </section>
-            </div>
-          ) : (
-            <div className="banner-info">{t(lang, "needLoginMsg")}</div>
-          )}
-
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "bagsTitle")}
-            </h3>
-            <div className="grid-cards">
-              {bags.map((b) => {
-                const prof = profiles[b.user_id];
-                const cv = computeBagCashTotals(b.items_json ?? [], catalogMap, kitsuneBfv, anchorEgp, usdtEgp, "physical");
-                return (
-                  <div key={b.user_id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
-                    <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-                      <strong>
-                        <StyledUserName name={prof?.display_name || "Trader"} profile={prof} lang={lang} showTitle />
-                        {prof?.roblox_username && (
-                          <span className="badge badge-gold" style={{ marginInlineStart: 6 }}>
-                            @{prof.roblox_username}
-                          </span>
-                        )}
-                      </strong>
-                      <span className={`badge ${b.desktop_verified ? "badge-hot" : "badge-neutral"}`}>
-                        {b.desktop_verified ? t(lang, "desktopSyncedBadge") : t(lang, "manualBadge")}
-                      </span>
-                    </div>
-                    <div className="muted" style={{ marginBottom: 8 }}>
-                      Total: <span className="gold">{formatValue(b.total_bfv)}</span> ({cv.fairEgp.toFixed(1)} EGP) • Top-4:{" "}
-                      {formatValue(b.top4_bfv)}
-                    </div>
-                    <div className="controls-row">
-                      {(b.items_json ?? []).map((it) => (
-                        <span key={it.slug} className="badge badge-neutral" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                          <FruitIcon slug={it.slug} name={it.name} iconUrl={catalogMap.get(it.slug)?.icon_url} size={18} />
-                          {it.name} ×{it.qty}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        </>
-      )}
-
-      {/* TAB 4: STANDALONE GLOBAL TRADE CHAT */}
-      {activeTab === "chat" && (
-        <section className="card">
-          <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-            <h3 style={{ margin: 0 }} className="gold">
-              {t(lang, "chatTitle")}
-            </h3>
-            <div className="controls-row">
-              <button className={`btn ${chatRoom === "global" ? "btn-primary" : ""}`} onClick={() => setChatRoom("global")}>
-                {t(lang, "roomGlobal")}
-              </button>
-              {chatRoom !== "global" && <span className="badge badge-gold">Room: {chatRoom}</span>}
-              {canModerate && (
-                <button className="btn btn-danger" onClick={() => handleClearChatRoom(chatRoom)}>
-                  {t(lang, "clearRoomBtn")}
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="chat-box" ref={chatBoxRef}>
-            {messages.map((m) => {
-              const sender = profiles[m.sender_id];
-              const linkCheck = checkSuspiciousLinks(m.body);
-              const canDel = session?.user?.id === m.sender_id || canModerate;
-              return (
-                <div key={m.id} className="chat-msg">
-                  <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                    <span>
-                      <strong>
-                        <StyledUserName name={sender?.display_name || "Member"} profile={sender} lang={lang} showTitle />
-                      </strong>{" "}
-                      {sender?.desktop_verified && <span className="badge badge-hot">✅ App</span>}{" "}
-                      {sender?.roblox_verified && <span className="badge badge-gold">{sender.roblox_username}</span>}
-                    </span>
-                    <span className="controls-row" style={{ gap: 6 }}>
-                      <span className="muted">{new Date(m.created_at).toLocaleTimeString()}</span>
-                      {canDel && (
-                        <button
-                          type="button"
-                          className="btn btn-danger"
-                          style={{ padding: "2px 7px", fontSize: "0.75rem" }}
-                          onClick={() => handleDeleteChatMessage(m.id)}
-                          title={t(lang, "deleteMsgBtn")}
-                        >
-                          {t(lang, "deleteMsgBtn")}
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                  <div style={{ marginTop: 4 }}>{m.body}</div>
-                  {linkCheck.suspiciousDomains.length > 0 && (
-                    <div className="red" style={{ marginTop: 4, fontSize: "0.82rem" }}>
-                      {t(lang, "phishingWarn")}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {messages.length === 0 && <div className="muted">No messages in this room yet.</div>}
-          </div>
-
-          {session && !banState.banned ? (
-            <form onSubmit={handleSendChat} className="controls-row" style={{ marginTop: 10 }}>
-              <input
-                className="input"
-                style={{ flex: 1 }}
-                placeholder={t(lang, "chatPh")}
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-              />
-              <button className="btn btn-primary" type="submit">
-                {t(lang, "sendBtn")}
-              </button>
-            </form>
-          ) : (
-            <div className="banner-info" style={{ marginTop: 10 }}>
-              {t(lang, "needLoginMsg")}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* TAB 5: ANTI-SCAM CHECKER, REPORTS & ADMIN BAN COURT */}
-      {activeTab === "safety" && (
-        <>
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "safetyTitle")}
-            </h3>
-            <form onSubmit={handleCheckScammerId} className="controls-row">
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 240 }}
-                placeholder={t(lang, "lookupPh")}
-                value={lookupInput}
-                onChange={(e) => setLookupInput(e.target.value)}
-              />
-              <button className="btn btn-primary" type="submit">
-                {t(lang, "checkBtn")}
-              </button>
-            </form>
-            {lookupResult && <div style={{ marginTop: 10, fontWeight: 700 }}>{lookupResult}</div>}
-
-            {blacklist.length > 0 && (
-              <div style={{ marginTop: 14 }}>
-                <strong className="red">Confirmed Blacklisted Roblox IDs:</strong>
-                <div className="controls-row" style={{ marginTop: 6 }}>
-                  {blacklist.slice(0, 20).map((b) => (
-                    <span key={b.roblox_user_id} className="badge badge-warn">
-                      ID {b.roblox_user_id} ({b.roblox_username || "Unknown"}) — {b.reason}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-
-          {session && !banState.banned && (
-            <section className="card">
-              <h3 style={{ marginTop: 0 }} className="gold">
-                {t(lang, "reportTitle")}
-              </h3>
-              <p className="muted">{t(lang, "reportPolicy")}</p>
-              <form onSubmit={handleSubmitReport} className="controls-row">
-                <select value={reportAccusedId} onChange={(e) => setReportAccusedId(e.target.value)}>
-                  <option value="">Select Accused Member...</option>
-                  {Object.values(profiles)
-                    .filter((p) => p.id !== session.user.id)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.display_name} {p.roblox_username ? `(${p.roblox_username})` : ""}
-                      </option>
-                    ))}
-                </select>
-                <select value={reportReason} onChange={(e) => setReportReason(e.target.value)}>
-                  <option value="Fake Value / Bait Switch">Fake Value / Bait Switch</option>
-                  <option value="Cash Payment Scam">Cash Payment Scam</option>
-                  <option value="Phishing Link">Phishing Link</option>
-                  <option value="Fake Bag / Impersonation">Fake Bag / Impersonation</option>
-                </select>
-                <input
-                  className="input"
-                  placeholder="Screenshot / video proof URL..."
-                  value={reportEvidenceUrl}
-                  onChange={(e) => setReportEvidenceUrl(e.target.value)}
-                />
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 220 }}
-                  placeholder="Exact trade/chat details..."
-                  value={reportDetails}
-                  onChange={(e) => setReportDetails(e.target.value)}
-                />
-                <button className="btn btn-danger" type="submit">
-                  {t(lang, "submitReportBtn")}
-                </button>
-              </form>
-            </section>
-          )}
-
-          {canModerate && (
-            <section className="card">
-              <h3 style={{ marginTop: 0 }} className="red">
-                {t(lang, "adminCourtTitle")}
-              </h3>
-              {reports.map((rep) => {
-                const accused = profiles[rep.accused_id];
-                return (
-                  <div key={rep.id} className="chat-msg" style={{ marginBottom: 8 }}>
-                    <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                      <strong>
-                        Report #{rep.id} vs {accused?.display_name || rep.accused_id} ({rep.reason})
-                      </strong>
-                      <span className="badge badge-warn">{rep.status}</span>
-                    </div>
-                    <p className="muted" style={{ margin: "4px 0" }}>
-                      {rep.details}
-                    </p>
-                    {rep.status !== "ban_applied" && (
-                      <button className="btn btn-danger" onClick={() => handleAdminBan(rep)}>
-                        {t(lang, "banAllBtn")}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-              <h3 style={{ marginTop: 18 }} className="gold">
-                {t(lang, "adminWalletTitle")}
-              </h3>
-              {isAdmin && isAdminDevice && (
-              <form onSubmit={handleAdminAdjustWallet} className="controls-row">
-                <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
-                  <option value="">Select Member...</option>
-                  {Object.values(profiles).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.display_name} ({Number(p.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(p.wallet_usdt ?? 0).toFixed(2)})
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="input"
-                  type="number"
-                  step="0.5"
-                  style={{ width: 110 }}
-                  placeholder="+/- EGP"
-                  value={walletDeltaEgp}
-                  onChange={(e) => setWalletDeltaEgp(e.target.value)}
-                />
-                <input
-                  className="input"
-                  type="number"
-                  step="0.5"
-                  style={{ width: 110 }}
-                  placeholder="+/- USDT"
-                  value={walletDeltaUsdt}
-                  onChange={(e) => setWalletDeltaUsdt(e.target.value)}
-                />
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 160 }}
-                  placeholder="Note (e.g. Deposit / Trade Credit)..."
-                  value={walletNote}
-                  onChange={(e) => setWalletNote(e.target.value)}
-                />
-                <button className="btn btn-green" type="submit">
-                  {t(lang, "applyWalletBtn")}
-                </button>
-              </form>
-              )}
-            </section>
-          )}
-        </>
-      )}
-      {/* TAB 6: DEDICATED ADMIN & PRICE MOD CPANEL */}
-      {activeTab === "admin" && canOpenAdminTab && session && (
-        <>
-          {isAdmin && isAdminDevice && (
-            <section className="card">
-              <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                <h3 style={{ margin: 0 }} className="gold">
-                  {t(lang, "adminRatesTitle")}
-                </h3>
-                <span className="badge badge-hot">👑 Admin Device Verified: {deviceCode}</span>
-              </div>
-              <form onSubmit={handleAdminSaveRates} className="controls-row">
-                <label className="muted">
-                  {t(lang, "kitsuneLabel")}{" "}
-                  <input
-                    type="number"
-                    className="input"
-                    style={{ width: 95 }}
-                    value={anchorEgp}
-                    min={1}
-                    onChange={(e) => setAnchorEgp(Math.max(1, Number(e.target.value) || 95))}
-                  />
-                </label>
-                <label className="muted">
-                  {t(lang, "usdtLabel")}{" "}
-                  <input
-                    type="number"
-                    className="input"
-                    style={{ width: 95 }}
-                    value={usdtEgp}
-                    min={1}
-                    onChange={(e) => setUsdtEgp(Math.max(1, Number(e.target.value) || 55))}
-                  />
-                </label>
-                <button className="btn btn-green" type="submit">
-                  💾 Save Global Rates
-                </button>
-              </form>
-            </section>
-          )}
-
-          <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 20 }}>Loading Price Editor...</div>}>
-            <FullCatalogPriceEditorPanel
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Bags...</div>}>
+          <BagsPage
             lang={lang}
+            session={session}
+            banState={banState}
+            myProfile={myProfile}
+            myBag={myBag}
+            catalog={catalog}
+            catalogMap={catalogMap}
+            profiles={profiles}
+            bags={bags}
+            kitsuneBfv={kitsuneBfv}
+            anchorEgp={anchorEgp}
+            usdtEgp={usdtEgp}
+            syncTokenOut={syncTokenOut}
+            manualBagSlug={manualBagSlug}
+            manualBagQty={manualBagQty}
+            rbxUsernameInput={rbxUsernameInput}
+            rbxVerifyState={rbxVerifyState}
+            emailNormalized={emailNormalized}
+            deviceCode={deviceCode}
+            myDevices={myDevices}
+            onGenerateSyncToken={handleGenerateSyncToken}
+            onAddManualBagItem={handleAddManualBagItem}
+            onRemoveManualBagItem={handleRemoveManualBagItem}
+            onManualBagSlugChange={setManualBagSlug}
+            onManualBagQtyChange={setManualBagQty}
+            onRbxUsernameChange={setRbxUsernameInput}
+            onStartRobloxVerify={handleStartRobloxVerify}
+            onConfirmRobloxVerify={handleConfirmRobloxVerify}
+            onRenameDevice={handleRenameDevice}
+            onRemoveDevice={handleRemoveDevice}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      )}
+
+      {activeTab === "chat" && (
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Chat...</div>}>
+          <GlobalChatPanel
+            lang={lang}
+            session={session}
+            banState={banState}
+            canModerate={canModerate}
+            chatRoom={chatRoom}
+            chatInput={chatInput}
+            messages={messages}
+            profiles={profiles}
+            chatBoxRef={chatBoxRef}
+            onChatRoomChange={setChatRoom}
+            onChatInputChange={setChatInput}
+            onSendChat={handleSendChat}
+            onDeleteChatMessage={handleDeleteChatMessage}
+            onClearChatRoom={handleClearChatRoom}
+          />
+        </Suspense>
+      )}
+
+      {activeTab === "safety" && (
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Safety...</div>}>
+          <SafetyPage
+            lang={lang}
+            session={session}
+            banState={banState}
+            canModerate={canModerate}
+            isAdmin={isAdmin}
+            isAdminDevice={isAdminDevice}
+            lookupInput={lookupInput}
+            lookupResult={lookupResult}
+            blacklist={blacklist}
+            profiles={profiles}
+            reports={reports}
+            reportAccusedId={reportAccusedId}
+            reportReason={reportReason}
+            reportDetails={reportDetails}
+            reportEvidenceUrl={reportEvidenceUrl}
+            walletTargetUid={walletTargetUid}
+            walletDeltaEgp={walletDeltaEgp}
+            walletDeltaUsdt={walletDeltaUsdt}
+            walletNote={walletNote}
+            onLookupInputChange={setLookupInput}
+            onCheckScammerId={handleCheckScammerId}
+            onReportAccusedChange={setReportAccusedId}
+            onReportReasonChange={setReportReason}
+            onReportDetailsChange={setReportDetails}
+            onReportEvidenceChange={setReportEvidenceUrl}
+            onSubmitReport={handleSubmitReport}
+            onAdminBan={handleAdminBan}
+            onWalletTargetChange={setWalletTargetUid}
+            onWalletDeltaEgpChange={setWalletDeltaEgp}
+            onWalletDeltaUsdtChange={setWalletDeltaUsdt}
+            onWalletNoteChange={setWalletNote}
+            onAdminAdjustWallet={handleAdminAdjustWallet}
+          />
+        </Suspense>
+      )}
+
+      {activeTab === "admin" && canOpenAdminTab && session && (
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Admin...</div>}>
+          <AdminPage
+            lang={lang}
+            session={session}
+            isAdmin={isAdmin}
+            isAdminDevice={isAdminDevice}
+            canProposePrices={canProposePrices}
+            deviceCode={deviceCode}
             catalog={catalog}
             anchorEgp={anchorEgp}
             usdtEgp={usdtEgp}
             kitsuneBfv={kitsuneBfv}
-            isVerifiedAdmin={isAdmin && isAdminDevice}
-            canProposePrices={canProposePrices}
-            session={session}
-            callHubApi={callHubApi}
-            getBrowserSoftSignal={getBrowserSoftSignal}
+            editCatSlug={editCatSlug}
+            editCatPhys={editCatPhys}
+            editCatPerm={editCatPerm}
+            editCatDemand={editCatDemand}
+            editCatTrend={editCatTrend}
+            editCatIconUrl={editCatIconUrl}
+            adminMembers={adminMembers}
+            walletTargetUid={walletTargetUid}
+            walletDeltaEgp={walletDeltaEgp}
+            walletDeltaUsdt={walletDeltaUsdt}
+            walletNote={walletNote}
+            broadcastTargetUid={broadcastTargetUid}
+            broadcastTitle={broadcastTitle}
+            broadcastBody={broadcastBody}
+            autoDeleteLinks={autoDeleteLinks}
+            allowRobloxLinks={allowRobloxLinks}
+            autoDeleteProfanity={autoDeleteProfanity}
+            blockedWordsInput={blockedWordsInput}
+            onAnchorEgpChange={setAnchorEgp}
+            onUsdtEgpChange={setUsdtEgp}
+            onAdminSaveRates={handleAdminSaveRates}
             onReloadPublicData={() => loadPublicData(session)}
             onStatusNotice={setStatusNotice}
+            onSelectEditCatalog={handleSelectEditCatalog}
+            onEditCatPhysChange={setEditCatPhys}
+            onEditCatPermChange={setEditCatPerm}
+            onEditCatDemandChange={setEditCatDemand}
+            onEditCatTrendChange={setEditCatTrend}
+            onEditCatIconUrlChange={setEditCatIconUrl}
+            onAdminSaveCatalog={handleAdminSaveCatalog}
+            onWalletTargetChange={setWalletTargetUid}
+            onWalletDeltaEgpChange={setWalletDeltaEgp}
+            onWalletDeltaUsdtChange={setWalletDeltaUsdt}
+            onWalletNoteChange={setWalletNote}
+            onAdminAdjustWallet={handleAdminAdjustWallet}
+            onBroadcastTargetChange={setBroadcastTargetUid}
+            onBroadcastTitleChange={setBroadcastTitle}
+            onBroadcastBodyChange={setBroadcastBody}
+            onAdminSendBroadcast={handleAdminSendBroadcast}
+            onAutoDeleteLinksChange={setAutoDeleteLinks}
+            onAllowRobloxLinksChange={setAllowRobloxLinks}
+            onAutoDeleteProfanityChange={setAutoDeleteProfanity}
+            onBlockedWordsChange={setBlockedWordsInput}
+            onAdminSaveChatFilter={handleAdminSaveChatFilter}
+            onClearChatRoom={handleClearChatRoom}
+            onLoadAdminMembers={() => loadAdminMembers(session)}
+            onAdminRenameMember={handleAdminRenameMember}
+            onAdminBanMemberDirect={handleAdminBanMemberDirect}
+            onAdminSetRole={handleAdminSetRole}
+            onAdminSaveRank={handleAdminSaveRank}
           />
-          </Suspense>
-
-          {isAdmin && isAdminDevice && (
-            <section className="card">
-              <h3 style={{ marginTop: 0 }} className="gold">
-                {t(lang, "adminCatalogTitle")} (Custom Icon / Quick Single)
-              </h3>
-              <form onSubmit={handleAdminSaveCatalog} className="controls-row">
-                <FruitIcon slug={editCatSlug} iconUrl={editCatIconUrl} size={28} />
-                <select value={editCatSlug} onChange={(e) => handleSelectEditCatalog(e.target.value)}>
-                  {catalog.map((c) => (
-                    <option key={c.slug} value={c.slug}>
-                      {c.name} ({formatValue(c.physical_value)})
-                    </option>
-                  ))}
-                </select>
-                <label className="muted">
-                  Phys:{" "}
-                  <input
-                    type="number"
-                    className="input"
-                    style={{ width: 120 }}
-                    value={editCatPhys}
-                    onChange={(e) => setEditCatPhys(e.target.value)}
-                  />
-                </label>
-                <label className="muted">
-                  Perm:{" "}
-                  <input
-                    type="number"
-                    className="input"
-                    style={{ width: 120 }}
-                    value={editCatPerm}
-                    onChange={(e) => setEditCatPerm(e.target.value)}
-                  />
-                </label>
-                <label className="muted">
-                  Demand:{" "}
-                  <input
-                    type="number"
-                    className="input"
-                    style={{ width: 70 }}
-                    min={0}
-                    max={10}
-                    value={editCatDemand}
-                    onChange={(e) => setEditCatDemand(e.target.value)}
-                  />
-                </label>
-                <select value={editCatTrend} onChange={(e) => setEditCatTrend(e.target.value)}>
-                  {["Overpaid", "Doing Well", "Recovering", "Fluctuating", "Stable", "Underpaid", "Declining", "Lowering"].map((tr) => (
-                    <option key={tr} value={tr}>
-                      {tr}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 200 }}
-                  placeholder="Custom Icon URL (empty = default ./icons/slug.png)"
-                  value={editCatIconUrl}
-                  onChange={(e) => setEditCatIconUrl(e.target.value)}
-                />
-                <button className="btn btn-green" type="submit">
-                  {t(lang, "adminSaveCatalog")}
-                </button>
-              </form>
-            </section>
-          )}
-
-          {isAdmin && isAdminDevice && (
-            <>
-
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "adminWalletTitle")}
-            </h3>
-            <form onSubmit={handleAdminAdjustWallet} className="controls-row">
-              <select value={walletTargetUid} onChange={(e) => setWalletTargetUid(e.target.value)}>
-                <option value="">Select Member...</option>
-                {adminMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name} ({m.email_normalized}) — {Number(m.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(m.wallet_usdt ?? 0).toFixed(2)}
-                  </option>
-                ))}
-              </select>
-              <input
-                className="input"
-                type="number"
-                step="0.5"
-                style={{ width: 110 }}
-                placeholder="+/- EGP"
-                value={walletDeltaEgp}
-                onChange={(e) => setWalletDeltaEgp(e.target.value)}
-              />
-              <input
-                className="input"
-                type="number"
-                step="0.5"
-                style={{ width: 110 }}
-                placeholder="+/- USDT"
-                value={walletDeltaUsdt}
-                onChange={(e) => setWalletDeltaUsdt(e.target.value)}
-              />
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 160 }}
-                placeholder="Note..."
-                value={walletNote}
-                onChange={(e) => setWalletNote(e.target.value)}
-              />
-              <button className="btn btn-green" type="submit">
-                {t(lang, "applyWalletBtn")}
-              </button>
-            </form>
-          </section>
-
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "adminBroadcastTitle")}
-            </h3>
-            <form onSubmit={handleAdminSendBroadcast} className="controls-row">
-              <select value={broadcastTargetUid} onChange={(e) => setBroadcastTargetUid(e.target.value)}>
-                <option value="">{t(lang, "broadcastTargetAll")}</option>
-                {adminMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name} ({m.email_normalized})
-                  </option>
-                ))}
-              </select>
-              <input
-                className="input"
-                style={{ minWidth: 200 }}
-                placeholder={t(lang, "broadcastTitlePh")}
-                value={broadcastTitle}
-                onChange={(e) => setBroadcastTitle(e.target.value)}
-              />
-              <input
-                className="input"
-                style={{ flex: 1, minWidth: 240 }}
-                placeholder={t(lang, "broadcastBodyPh")}
-                value={broadcastBody}
-                onChange={(e) => setBroadcastBody(e.target.value)}
-              />
-              <button className="btn btn-primary" type="submit">
-                {t(lang, "sendBroadcastBtn")}
-              </button>
-            </form>
-          </section>
-
-          <section className="card">
-            <h3 style={{ marginTop: 0 }} className="gold">
-              {t(lang, "adminChatModTitle")}
-            </h3>
-            <form onSubmit={handleAdminSaveChatFilter} className="controls-row" style={{ marginBottom: 10 }}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={autoDeleteLinks}
-                  onChange={(e) => setAutoDeleteLinks(e.target.checked)}
-                />{" "}
-                {t(lang, "autoLinksLabel")}
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={allowRobloxLinks}
-                  onChange={(e) => setAllowRobloxLinks(e.target.checked)}
-                />{" "}
-                {t(lang, "allowRobloxLabel")}
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={autoDeleteProfanity}
-                  onChange={(e) => setAutoDeleteProfanity(e.target.checked)}
-                />{" "}
-                {t(lang, "autoProfanityLabel")}
-              </label>
-              <div style={{ width: "100%" }}>
-                <div className="muted" style={{ marginBottom: 4 }}>{t(lang, "blockedWordsLabel")}</div>
-                <input
-                  className="input"
-                  style={{ width: "100%" }}
-                  value={blockedWordsInput}
-                  onChange={(e) => setBlockedWordsInput(e.target.value)}
-                  placeholder="scam, cheat, hack, ..."
-                />
-              </div>
-              <button className="btn btn-green" type="submit">
-                {t(lang, "saveChatFilterBtn")}
-              </button>
-              <button type="button" className="btn btn-primary" onClick={() => handleClearChatRoom("global")}>
-                {t(lang, "clearGlobalChatBtn")}
-              </button>
-              <button type="button" className="btn btn-danger" onClick={() => handleClearChatRoom("__ALL__")}>
-                {t(lang, "clearAllChatsBtn")}
-              </button>
-            </form>
-          </section>
-
-          <section className="card">
-            <div className="controls-row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }} className="gold">
-                {t(lang, "adminMembersTitle")}
-              </h3>
-              <button className="btn" onClick={() => loadAdminMembers(session)}>
-                🔄 Refresh Members
-              </button>
-            </div>
-            <div className="grid-cards">
-              {adminMembers.map((m) => (
-                <div key={m.id} className="card" style={{ marginBottom: 0, background: "var(--card-alt)" }}>
-                  <div className="controls-row" style={{ justifyContent: "space-between" }}>
-                    <strong>
-                      <StyledUserName name={m.display_name} profile={m} lang={lang} showTitle />
-                    </strong>
-                    <span className={`badge ${m.is_banned ? "badge-warn" : "badge-hot"}`}>
-                      {m.is_banned ? "BANNED" : m.seller_tier}
-                    </span>
-                  </div>
-                  <div className="muted" style={{ marginTop: 4 }}>
-                    Gmail: <strong className="gold">{m.email_normalized || "—"}</strong>
-                  </div>
-                  <div className="muted">
-                    Bag: <strong className="gold">{formatValue(m.bag_total_bfv)}</strong> ({m.bag_items_count} types) • Wallet:{" "}
-                    <strong className="green">
-                      {Number(m.wallet_egp ?? 0).toFixed(1)} EGP / ${Number(m.wallet_usdt ?? 0).toFixed(2)}
-                    </strong>
-                  </div>
-                  {m.roblox_username && (
-                    <div className="muted">
-                      Roblox: {m.roblox_username} (ID: {m.roblox_user_id})
-                    </div>
-                  )}
-                  <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
-                    {(m.devices ?? []).map((d) => (
-                      <div key={d.id} className="controls-row" style={{ justifyContent: "space-between", background: "#0b1019", padding: "4px 8px", borderRadius: 5, fontSize: "0.82rem" }}>
-                        <span>
-                          {d.device_label} <span className="badge badge-neutral">{d.device_code}</span>
-                        </span>
-                        <span className="muted">{d.signal_type}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="controls-row" style={{ marginTop: 10 }}>
-                    <button className="btn btn-green" onClick={() => setWalletTargetUid(m.id)}>
-                      💳 Select for Wallet
-                    </button>
-                    <button className="btn" onClick={() => handleAdminRenameMember(m, false)}>
-                      {t(lang, "adminRenameBtn")}
-                    </button>
-                    <button className="btn" onClick={() => handleAdminRenameMember(m, true)}>
-                      {t(lang, "adminResetNameBtn")}
-                    </button>
-                    {!m.is_banned && (
-                      <button className="btn btn-danger" onClick={() => handleAdminBanMemberDirect(m.id, m.display_name)}>
-                        🔨 Ban All Devices + Gmail
-                      </button>
-                    )}
-                  </div>
-                  <Suspense fallback={null}>
-                    <MemberRankEditorControls
-                      member={m}
-                      lang={lang}
-                      onSetRole={handleAdminSetRole}
-                      onSaveRank={handleAdminSaveRank}
-                    />
-                  </Suspense>
-                </div>
-              ))}
-            </div>
-          </section>
-            </>
-          )}
-        </>
+        </Suspense>
       )}
 
       {session && activeDmUid && (() => {
