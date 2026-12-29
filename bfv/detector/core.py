@@ -1135,12 +1135,6 @@ class FruitDetector(TradeWindowMixin, ToastsMixin):
             self._memory_dirty = True
 
     # ------------------------------------------------------------------
-    # Step 0A: Detect Blox Fruits 'TREASURE TRADE' Window & 2x2+2x2 Slots
-    # ------------------------------------------------------------------
-    @staticmethod
-
-
-    # ------------------------------------------------------------------
     # Step 0B: Detect Blox Fruits Items Window Sidebar Tab
     # (Backpack / Treasure / Wardrobe / Stash / Build)
     # ------------------------------------------------------------------

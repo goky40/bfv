@@ -14,7 +14,7 @@ def _watched_py_files(base_dir: Path) -> list[Path]:
         files.append(main_py)
     bfv_dir = base_dir / "bfv"
     if bfv_dir.exists():
-        files.extend(sorted(bfv_dir.glob("*.py")))
+        files.extend(sorted(bfv_dir.rglob("*.py")))
     return files
 
 
@@ -69,7 +69,7 @@ def main() -> int:
     if silent_mode:
         popen_kwargs["creationflags"] = 0x08000000
 
-    print("[LiveRunner] Hot-Reload Supervisor active (edits to main.py / bfv/*.py auto-apply in ~1s)")
+    print("[LiveRunner] Hot-Reload Supervisor active (edits to main.py / bfv/**/*.py auto-apply in ~1s)")
     last_snap = _snapshot_mtimes(base_dir)
     pending_change_since: float | None = None
     crash_timestamps: list[float] = []

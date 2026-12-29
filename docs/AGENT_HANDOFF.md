@@ -1,6 +1,12 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
-## Release v3.0.0 — Phased Clean-Code Refactor Complete (Phases 0–7) — Done (EXE Publishing), 2026-12-29 02:35 Africa/Cairo (+02:00)
+## Release v3.0.0 — Phased Clean-Code Refactor Complete (Phases 0–7) — Done (EXE Rebuilding after hotfix), 2026-12-29 02:42 Africa/Cairo (+02:00)
+
+- **Hotfix (2026-12-29 02:42):** أثناء فصل `bfv/detector.py` في Phase 4 سقط decorator `@staticmethod` فوق `TradeWindowMixin.detect_trade_window` وتراكم مرتين فوق `FruitDetector.detect_items_tab` مما تسبب في `CAPTURE_LOOP_ERROR: TradeWindowMixin.detect_trade_window() got multiple values for argument 'prev_box'` عند تشغيل `run.bat`. تم:
+  - استعادة `@staticmethod` على `bfv/detector/trade_window.py::detect_trade_window` وإزالة `@staticmethod` المكرر من `bfv/detector/core.py::detect_items_tab`.
+  - إجراء فحص AST شامل لكل الدوال والفئات والـ decorators في `account_menu`, `overlay`, `advisor`, `detector`, `main` مقابل `473d625` (النتيجة: `0` فروق أخرى).
+  - تحديث `live_runner.py` لمراقبة `bfv_dir.rglob("*.py")` بدلاً من `glob("*.py")` ليشمل الحزم الفرعية الجديدة (`advisor/`, `detector/`, `ui/`).
+  - إضافة `_check_detector_smoke()` إلى `scripts/smoke_check.py` والتحقق الحي عبر `python.exe -u main.py` لمدة `7s` (`STDERR_EMPTY=True`, التقط `dxcam` بنجاح عند `19.6ms`, بدون أي `CAPTURE_LOOP_ERROR`).
 
 - **ملخّص التحويل الكامل إلى معمارية معيارية نظيفة (Commits `473d625` → `2281594` + `v3.0.0`):**
   - **تم قبلها إغلاق `v2.3.0` بالكامل:** نشر GitHub Release `v2.3.0` (مع إصلاح `_is_overlay_busy`), حذف المسودة القديمة، تحديث `public.app_releases` (`id=4`), والتحقق الحي على الموقع (`111/111` أيقونات على `#/values` و`#/calculator`, `73/73` على `#/stock`, `0` أخطاء console/CSP, زر تحميل `v2.3.0`).

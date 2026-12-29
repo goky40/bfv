@@ -77,11 +77,29 @@ def _check_main_method_refs() -> None:
         assert callable(getattr(main.LiveOverlayApp, name, None)), f"Missing LiveOverlayApp.{name}"
 
 
+def _check_detector_smoke() -> None:
+    import numpy as np
+
+    from bfv.detector import FruitDetector
+    from bfv.scraper import PriceCatalog
+
+    dummy = np.zeros((240, 320, 3), dtype=np.uint8)
+    assert FruitDetector.detect_trade_window(dummy, prev_box=None) is None
+    tab, roi = FruitDetector.detect_items_tab(dummy)
+    assert tab == "" and roi is None
+    with tempfile.TemporaryDirectory(prefix="bfv_det_") as tmpdir:
+        cat = PriceCatalog(cache_dir=Path(tmpdir) / "cache", refresh_interval_sec=None)
+        det = FruitDetector(catalog=cat, enable_ocr=False)
+        analysis = det.analyze_frame(dummy, sync_ocr=False, trade_mode=False)
+        assert analysis is not None
+
+
 def main() -> int:
     loaded = _check_imports()
     _check_main_method_refs()
+    _check_detector_smoke()
     _check_qt_instantiation()
-    print(f"SMOKE_OK: {len(loaded)} modules imported, main refs & offscreen Qt windows OK")
+    print(f"SMOKE_OK: {len(loaded)} modules imported, main refs, detector & offscreen Qt windows OK")
     return 0
 
 

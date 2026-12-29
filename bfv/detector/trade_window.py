@@ -14,6 +14,7 @@ from .features import _card_features
 class TradeWindowMixin:
     """Trade dialog geometry, slot matching, Ready indicators, and Beli strip OCR."""
 
+    @staticmethod
     def detect_trade_window(
         frame_bgr: np.ndarray,
         prev_box: tuple[int, int, int, int] | None = None,
