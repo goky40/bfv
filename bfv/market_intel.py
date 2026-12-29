@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
-from .advisor import compute_beli_diff_pct, evaluate_trade
+from .advisor import evaluate_trade
 from .models import (
     CashBenchmark,
     DetectedFruit,
@@ -17,7 +17,6 @@ from .models import (
     compute_cash_valuation,
     format_egp,
     format_usdt,
-    format_value,
 )
 
 MAX_COMPACT_SNAPSHOTS = 60

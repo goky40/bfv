@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Session } from "@supabase/supabase-js";
 import {
   AdminMemberRow,
@@ -32,16 +32,22 @@ import {
 } from "./lib/geoLang";
 import { callHubApi, detectPlatformMeta, getBrowserSoftSignal, supabase } from "./lib/supabase";
 import { FruitIcon, StyledUserName } from "./components/FruitIcon";
-import { FullCatalogPriceEditorPanel, MemberRankEditorControls } from "./components/AdminPriceAndRanksPanel";
 import { CommandSearch } from "./components/CommandSearch";
-import { RateTraderModal } from "./components/RateTraderModal";
 import { TabId, useHashRoute } from "./hooks/useHashRoute";
 import { useStock } from "./hooks/useStock";
 import { useTradesHub } from "./hooks/useTradesHub";
 import { ValueListPage } from "./pages/ValueListPage";
-import { StockPage } from "./pages/StockPage";
-import { CalculatorPage } from "./pages/CalculatorPage";
-import { TradesPage } from "./pages/TradesPage";
+
+const StockPage = lazy(() => import("./pages/StockPage").then((m) => ({ default: m.StockPage })));
+const CalculatorPage = lazy(() => import("./pages/CalculatorPage").then((m) => ({ default: m.CalculatorPage })));
+const TradesPage = lazy(() => import("./pages/TradesPage").then((m) => ({ default: m.TradesPage })));
+const RateTraderModal = lazy(() => import("./components/RateTraderModal").then((m) => ({ default: m.RateTraderModal })));
+const FullCatalogPriceEditorPanel = lazy(() =>
+  import("./components/AdminPriceAndRanksPanel").then((m) => ({ default: m.FullCatalogPriceEditorPanel }))
+);
+const MemberRankEditorControls = lazy(() =>
+  import("./components/AdminPriceAndRanksPanel").then((m) => ({ default: m.MemberRankEditorControls }))
+);
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => detectInitialLang());
@@ -1671,37 +1677,42 @@ export default function App() {
 
       {/* TAB 2: LIVE STOCK (#/stock) */}
       {activeTab === "stock" && (
-        <StockPage
-          lang={lang}
-          catalog={catalog}
-          catalogMap={catalogMap}
-          session={session}
-          kitsuneBfv={kitsuneBfv}
-          anchorEgp={anchorEgp}
-          usdtEgp={usdtEgp}
-          stock={stock}
-          onRequireLogin={handleGoogleLogin}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Stock...</div>}>
+          <StockPage
+            lang={lang}
+            catalog={catalog}
+            catalogMap={catalogMap}
+            session={session}
+            kitsuneBfv={kitsuneBfv}
+            anchorEgp={anchorEgp}
+            usdtEgp={usdtEgp}
+            stock={stock}
+            onRequireLogin={handleGoogleLogin}
+            onNavigate={navigate}
+          />
+        </Suspense>
       )}
 
       {/* TAB 3: CALCULATOR PRO (#/calculator) */}
       {activeTab === "calculator" && (
-        <CalculatorPage
-          lang={lang}
-          catalog={catalog}
-          catalogMap={catalogMap}
-          kitsuneBfv={kitsuneBfv}
-          anchorEgp={anchorEgp}
-          usdtEgp={usdtEgp}
-          routeQuery={routeQuery}
-          onNavigate={navigate}
-        />
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Calculator...</div>}>
+          <CalculatorPage
+            lang={lang}
+            catalog={catalog}
+            catalogMap={catalogMap}
+            kitsuneBfv={kitsuneBfv}
+            anchorEgp={anchorEgp}
+            usdtEgp={usdtEgp}
+            routeQuery={routeQuery}
+            onNavigate={navigate}
+          />
+        </Suspense>
       )}
 
       {/* TAB 4: TRADES HUB PRO (#/trades) */}
       {activeTab === "sellers" && (
-        <TradesPage
+        <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 24 }}>Loading Trades Hub...</div>}>
+          <TradesPage
           lang={lang}
           session={session}
           banState={banState}
@@ -1730,6 +1741,7 @@ export default function App() {
           onStatusNotice={setStatusNotice}
           hub={tradesHub}
         />
+        </Suspense>
       )}
 
       {/* TAB 3: LIVE BAGS & DESKTOP SYNC BRIDGE */}
@@ -2216,7 +2228,8 @@ export default function App() {
             </section>
           )}
 
-          <FullCatalogPriceEditorPanel
+          <Suspense fallback={<div className="card muted" style={{ textAlign: "center", padding: 20 }}>Loading Price Editor...</div>}>
+            <FullCatalogPriceEditorPanel
             lang={lang}
             catalog={catalog}
             anchorEgp={anchorEgp}
@@ -2230,6 +2243,7 @@ export default function App() {
             onReloadPublicData={() => loadPublicData(session)}
             onStatusNotice={setStatusNotice}
           />
+          </Suspense>
 
           {isAdmin && isAdminDevice && (
             <section className="card">
@@ -2489,12 +2503,14 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  <MemberRankEditorControls
-                    member={m}
-                    lang={lang}
-                    onSetRole={handleAdminSetRole}
-                    onSaveRank={handleAdminSaveRank}
-                  />
+                  <Suspense fallback={null}>
+                    <MemberRankEditorControls
+                      member={m}
+                      lang={lang}
+                      onSetRole={handleAdminSetRole}
+                      onSaveRank={handleAdminSaveRank}
+                    />
+                  </Suspense>
                 </div>
               ))}
             </div>
@@ -2758,22 +2774,26 @@ export default function App() {
         );
       })()}
 
-      <RateTraderModal
-        isOpen={dmRateTarget !== null}
-        onClose={() => setDmRateTarget(null)}
-        targetUserId={dmRateTarget?.uid ?? null}
-        targetName={dmRateTarget?.name ?? ""}
-        listingId={dmRateTarget?.listingId ?? null}
-        lang={lang}
-        onSubmitReview={async (params) => {
-          const res = await tradesHub.submitTraderReview(params);
-          if (res.ok) {
-            setStatusNotice(t(lang, "reviewSubmittedMsg"));
-            loadPublicData(session);
-          }
-          return res;
-        }}
-      />
+      {dmRateTarget !== null && (
+        <Suspense fallback={null}>
+          <RateTraderModal
+            isOpen={true}
+            onClose={() => setDmRateTarget(null)}
+            targetUserId={dmRateTarget?.uid ?? null}
+            targetName={dmRateTarget?.name ?? ""}
+            listingId={dmRateTarget?.listingId ?? null}
+            lang={lang}
+            onSubmitReview={async (params) => {
+              const res = await tradesHub.submitTraderReview(params);
+              if (res.ok) {
+                setStatusNotice(t(lang, "reviewSubmittedMsg"));
+                loadPublicData(session);
+              }
+              return res;
+            }}
+          />
+        </Suspense>
+      )}
 
       {toastNotif && (
         <div

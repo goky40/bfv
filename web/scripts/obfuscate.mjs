@@ -8,7 +8,9 @@ if (!fs.existsSync(assetsDir)) {
   process.exit(1);
 }
 
-const files = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js"));
+const files = fs
+  .readdirSync(assetsDir)
+  .filter((f) => f.endsWith(".js") && !f.startsWith("vendor-"));
 for (const file of files) {
   const fullPath = path.join(assetsDir, file);
   const code = fs.readFileSync(fullPath, "utf8");

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import ctypes
 import os
 import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QTimer, Qt, QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QFont
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -29,8 +28,6 @@ MODERN_CHROME_UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/131.0.0.0 Safari/537.36"
 )
-WDA_EXCLUDEFROMCAPTURE = 0x00000011
-_u32 = ctypes.WinDLL("user32", use_last_error=True)
 
 
 def _launch_roblox_protocol(uri: str) -> bool:
@@ -138,11 +135,6 @@ class InternalSandboxWindow(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        try:
-            hwnd = int(self.winId())
-            _u32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
-        except Exception:
-            pass
 
     def _apply_theme(self) -> None:
         self.setStyleSheet(

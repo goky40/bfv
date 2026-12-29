@@ -323,14 +323,21 @@ _VERDICT_LABELS: dict[str, dict[str, tuple[str, str, str]]] = {
 }
 
 
+_ICON_PIXMAP_CACHE: dict[tuple[str, int, str], object] = {}
+
+
 def _load_local_icon_pixmap(item: FruitItem, icons_dir: Path, size: int = 34):
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPixmap
 
+    slug = (item.slug or "").strip().lower()
+    cache_key = (slug, size, str(icons_dir))
+    if cache_key in _ICON_PIXMAP_CACHE:
+        return _ICON_PIXMAP_CACHE[cache_key]
+
     candidates: list[Path] = []
     if item.local_icon:
         candidates.append(Path(item.local_icon))
-    slug = (item.slug or "").strip().lower()
     if slug:
         candidates.append(icons_dir / f"{slug}.png")
         stripped = slug[:-6] if slug.endswith("-fruit") else ""
@@ -340,19 +347,24 @@ def _load_local_icon_pixmap(item: FruitItem, icons_dir: Path, size: int = 34):
         repo_icons = Path(__file__).resolve().parent.parent / "web" / "public" / "icons"
         candidates.append(repo_icons / f"{slug}.png")
 
+    result = None
     for p in candidates:
         if not p.exists():
             continue
         pm = QPixmap(str(p))
         if pm.isNull() or _is_banner_dimensions(pm.width(), pm.height()):
             continue
-        return pm.scaled(
+        result = pm.scaled(
             size,
             size,
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-    return None
+        break
+    if len(_ICON_PIXMAP_CACHE) > 512:
+        _ICON_PIXMAP_CACHE.clear()
+    _ICON_PIXMAP_CACHE[cache_key] = result
+    return result
 
 
 def create_trade_calculator_widget(

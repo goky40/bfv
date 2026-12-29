@@ -25,6 +25,7 @@ trace.log
 overlay_events.jsonl
 
 # Local review bundles, exports, images & backups
+backups/
 gemini_review_txt/
 *.zip
 *.png

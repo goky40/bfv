@@ -77,6 +77,8 @@ DEFAULT_CONFIG: dict = {
     "show_cash_on_overlay": True,
     "show_goal_step_hud": True,
     "avoid_roblox_chat": True,
+    "allow_overlay_screenshots": False,
+    "auto_reveal_for_screenshots": True,
     "menu_font_scale": 1.0,
     "overlay_font_scale": 1.0,
     "_comment_strategy": "Trade Strategy: 'balanced' | 'guaranteed_win' | 'buy_accumulate' | 'sell_liquidate' | 'upgrade_ladder'",
@@ -316,6 +318,8 @@ class AppConfig:
     show_cash_on_overlay: bool = True
     show_goal_step_hud: bool = True
     avoid_roblox_chat: bool = True
+    allow_overlay_screenshots: bool = False
+    auto_reveal_for_screenshots: bool = True
     menu_font_scale: float = 1.0
     overlay_font_scale: float = 1.0
     trade_strategy: str = "balanced"
@@ -413,6 +417,8 @@ def load_config(path: Path | str) -> AppConfig:
         show_cash_on_overlay=bool(raw.get("show_cash_on_overlay", True)),
         show_goal_step_hud=bool(raw.get("show_goal_step_hud", True)),
         avoid_roblox_chat=bool(raw.get("avoid_roblox_chat", True)),
+        allow_overlay_screenshots=bool(raw.get("allow_overlay_screenshots", False)),
+        auto_reveal_for_screenshots=bool(raw.get("auto_reveal_for_screenshots", True)),
         menu_font_scale=menu_font_scale,
         overlay_font_scale=overlay_font_scale,
         trade_strategy=strategy,

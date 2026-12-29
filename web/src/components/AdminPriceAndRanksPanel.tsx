@@ -3,7 +3,6 @@ import { Session } from "@supabase/supabase-js";
 import { FruitIcon, StyledUserName } from "./FruitIcon";
 import { computeCashValuation, formatValue, isSpecialCatalogItem } from "../lib/bfvMath";
 import { RSPS_RANK_PRESETS } from "../lib/ranks";
-import { supabase } from "../lib/supabase";
 import { AdminMemberRow, CatalogItem, Lang, PriceChangeRequestRow } from "../lib/types";
 
 type DraftRow = {

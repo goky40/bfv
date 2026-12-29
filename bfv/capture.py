@@ -106,9 +106,19 @@ def find_roblox_window(preferred_hwnd: int = 0) -> CaptureRegion | None:
     return winner
 
 
-def primary_screen_region() -> CaptureRegion:
-    with mss.MSS() as sct:
+def primary_screen_region(sct=None) -> CaptureRegion:
+    if sct is not None:
         mon = sct.monitors[1]
+        return CaptureRegion(
+            left=int(mon["left"]),
+            top=int(mon["top"]),
+            width=int(mon["width"]),
+            height=int(mon["height"]),
+            window_title="Primary Screen",
+            is_roblox=False,
+        )
+    with mss.MSS() as tmp_sct:
+        mon = tmp_sct.monitors[1]
         return CaptureRegion(
             left=int(mon["left"]),
             top=int(mon["top"]),
@@ -170,7 +180,7 @@ class LiveScreenCapturer:
             self._last_roblox_hwnd = r_win.hwnd
         if self.roblox_only:
             return r_win
-        scr = primary_screen_region()
+        scr = primary_screen_region(self._get_mss())
         if r_win is not None:
             scr.hwnd = r_win.hwnd
             scr.pid = r_win.pid

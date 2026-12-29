@@ -1,5 +1,33 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## Backup, Full Clean-Code/Perf Pass, Screenshot Visibility & Final v2.3.0 Release — In Progress, 2026-12-29 02:06 Africa/Cairo (+02:00)
+
+- **النسخة الاحتياطية الكاملة (`backups/2026-12-29_pre_clean/` — مستبعدة عبر `.gitignore`):**
+  - `bfv_git_all_branches_tags.bundle` (`32.96 MB`, تم التحقق عبر `git bundle verify`: سليم ويشمل كل الفروع والـ tags الـ 36).
+  - `bfv_workspace_source_and_web.zip` (`11.50 MB`, `254` ملفاً شاملاً الكود و`web/` وكل `111` أيقونة بدون بيانات تشغيل خاصة أو أسرار).
+  - `supabase_public_backup.json` (`91 KB`, لقطة عامة من `catalog_items`, `app_releases`, `site_settings`, `current_stock_snapshots` بدون أي بيانات مستخدمين/PII) + `BACKUP_MANIFEST.md` بـ SHA-256 لكل ملف.
+- **إظهار البرنامج والـ Overlay في لقطات الشاشة (`Screenshots`):**
+  - `bfv/sandbox_browser.py`: إزالة `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` بالكامل ليظهر متصفح Sandbox طبيعياً دائماً في أي صورة شاشة.
+  - `bfv/account_menu.py`: إزالة تعريفات `WDA_EXCLUDEFROMCAPTURE` / `_u32` الميتة، وإضافة خيار **`📸 Show in Screenshots`** (`allow_overlay_screenshots`).
+  - `bfv/overlay.py` + `bfv/config.py` + `bfv/i18n.py` + `main.py`:
+    - **تفعيل `auto_reveal_for_screenshots = True` افتراضياً:** يلتقط `PrtSc` (`VK_SNAPSHOT`), `Win+Shift+S`, ونوافذ `Snipping Tool` / `ScreenClippingHost` / `ShareX` / `Lightshot` / `Greenshot` ويقلب `SetWindowDisplayAffinity` فوراً إلى `WDA_NONE` لمدة `3.5s` مع إيقاف إعادة تحليل الإطار مؤقتاً لمنع تلوّث OCR.
+    - **خيار يدوي `allow_overlay_screenshots` (من `Alt+A` أو أيقونة الـ Tray):** يُبقي الأوفرلاي ظاهراً في كل أدوات التصوير/التسجيل (OBS/Discord إلخ) مع تجميد نظيف لإعادة التحليل حتى يتم إيقافه.
+- **إصلاحات Clean Code وتسريع الأداء (Desktop):**
+  - **إصلاح عطل فعلي في `bfv/overlay.py` (`_poll_hotkeys`):** كان كودا `ctrl_down` (`0x10`) و`shift_down` (`0x11`) معكوسَين! تم تصحيح الثوابت (`VK_SHIFT = 0x10`, `VK_CONTROL = 0x11`).
+  - `bfv/overlay.py`: تخزين مؤقت لـ `QFontMetrics` الـ 4 (`_fm_badge`, `_fm_hud_big`, `_fm_hud_small`, `_fm_tiny`) بدلاً من إنشاء `26` كائن `QFontMetrics` داخل كل دورة رسم، ومطابقة `sig_names` مع جميع حقول `_build_render_signature`، وإزالة الاستيرادات غير المستخدمة.
+  - `bfv/capture.py`: تمرير `mss` المستمر إلى `primary_screen_region(self._get_mss())` لتفادي فتح/إغلاق مقبض التقاط جديد بكل إطار عند `roblox_only=False`.
+  - `bfv/calculator_widget.py`: إضافة كاش `_ICON_PIXMAP_CACHE` محدود (`512`) لتفادي إعادة قراءة الأيقونات من القرص عند التبديل بين الخانات.
+  - تنظيف الاستيرادات/الدوال الميتة في `main.py`, `bfv/account_menu.py`, `bfv/market_intel.py`, `bfv/ml_model.py`, `bfv/smart_audio.py`, `bfv/trade_ledger.py`, `bfv/sandbox_browser.py`.
+- **إصلاحات Clean Code وتسريع الأداء (Website `web/`):**
+  - `web/src/components/AdminPriceAndRanksPanel.tsx`: إزالة استيراد `supabase` غير المستخدم (`tsc --noEmit --noUnusedLocals --noUnusedParameters` → `EXIT=0`).
+  - `web/src/components/FruitIcon.tsx`: استبدال `loading="lazy"` بـ `loading="eager" decoding="async"` لمنع وميض/اختفاء الأيقونات الصغيرة في الشريط المتحرك وسجل الستوك.
+  - `web/src/App.tsx`: تقسيم المسارات والنوافذ الثقيلة عبر `React.lazy` + `Suspense` (`StockPage`, `CalculatorPage`, `TradesPage`, `FullCatalogPriceEditorPanel`, `MemberRankEditorControls`, `RateTraderModal`).
+  - `web/vite.config.ts` + `web/scripts/obfuscate.mjs`: فصل `vendor-react` (`12.1 KB`) و`vendor-supabase` (`226.6 KB`) وتخطي تشويشهما؛ هبطت الحزمة الرئيسية `index.js` من **`2,892 KB` → `1,461 KB`** (~50% أقل!) مع اختفاء تحذير Vite للحزم الكبيرة وبقاء كل حزم التطبيق مشوشة بـ `target: "browser-no-eval"` وCSP صارم بدون `'unsafe-eval'`.
+- **الفحوصات المنفذة حتى الآن:**
+  - `py_compile` على `33` ملف Python (`main.py`, `bfv/*.py`, `scripts/*.py`): نجاح (`EXIT=0`).
+  - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: نجاح (`EXIT=0`).
+  - `web/`: `npm run build` (`vite build` في `1.77s` + `obfuscate.mjs`): نجاح (`EXIT=0`, `NO_EVAL_OR_SECRETS_IN_APP_CHUNKS`).
+
 ## Release v2.3.0 — Fix Website Icons (111/111), Publish v2.3.0, Add Native Desktop Calculator & Keep Overlay Clear of Roblox Chat — Done, 2026-12-29 01:59 Africa/Cairo (+02:00)
 
 - **حالة سابقة تم تصحيحها:**

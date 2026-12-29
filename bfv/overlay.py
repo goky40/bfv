@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from .advisor import TradeAdvice, TradePattern, TradeVerdict
+from .advisor import TradeAdvice, TradeVerdict
 from .capture import CaptureRegion
 from .models import (
     CashBenchmark,
@@ -25,7 +26,7 @@ from .models import (
 )
 from .overlay_recorder import OverlayRecorder
 from .search_helper import FillQueueSnapshot
-from .config import DEFAULT_CONFIG, DEFAULT_HOTKEYS, format_hotkey_spec, parse_hotkey_spec
+from .config import DEFAULT_HOTKEYS, format_hotkey_spec, parse_hotkey_spec
 
 # Windows Extended Style flags for click-through transparent overlay
 GWL_EXSTYLE = -20
@@ -35,7 +36,14 @@ WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOPMOST = 0x00000008
 
 LWA_COLORKEY = 0x00000001
+WDA_NONE = 0x00000000
 WDA_EXCLUDEFROMCAPTURE = 0x00000011
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_SNAPSHOT = 0x2C
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
+_SCREENSHOT_FG_KEYWORDS = ("snipping tool", "screenclipping", "sharex", "lightshot", "greenshot", "screen sketch")
 
 # Sentinel transparent chroma-key color (never used in badges/text)
 # Win32 COLORREF is 0x00BBGGRR -> RGB(1, 2, 3) == 0x00030201
@@ -187,6 +195,8 @@ class OverlayState:
     usdt_to_egp: float = 55.0         # User-editable USDT -> EGP rate
     show_cash_on_overlay: bool = True
     avoid_roblox_chat: bool = True
+    allow_overlay_screenshots: bool = False
+    auto_reveal_for_screenshots: bool = True
     overlay_font_scale: float = 1.0   # In-game overlay text multiplier (0.75 .. 1.50)
     goal_step_text: str = ""          # Short live goal step tag (e.g. "Goal: Kitsune • Step 1/3")
     awareness_status: str = ""        # Short TradeAwarenessEngine status line
@@ -280,6 +290,14 @@ class LiveOverlayWindow(QWidget):
         self._font_hud_big = QFont("Segoe UI", 12, QFont.Weight.Bold)
         self._font_hud_small = QFont("Segoe UI", 8, QFont.Weight.Medium)
         self._font_tiny = QFont("Segoe UI", 7, QFont.Weight.Bold)
+        self._fm_badge = QFontMetrics(self._font_badge)
+        self._fm_hud_big = QFontMetrics(self._font_hud_big)
+        self._fm_hud_small = QFontMetrics(self._font_hud_small)
+        self._fm_tiny = QFontMetrics(self._font_tiny)
+        self._capture_excluded: bool | None = None
+        self._screenshot_reveal_until: float = 0.0
+        self._last_fg_snap_check: float = 0.0
+        self._fg_snap_active: bool = False
 
         # Initialize hotkey mapping from config (with defaults fallback)
         self._hotkeys_paused: bool = False
@@ -331,6 +349,56 @@ class LiveOverlayWindow(QWidget):
         super().showEvent(event)
         self._apply_win32_styles()
 
+    def _set_capture_excluded(self, exclude: bool) -> None:
+        """Toggle Win32 display affinity (`WDA_EXCLUDEFROMCAPTURE` vs `WDA_NONE`) only when changed."""
+        if self._capture_excluded is exclude and (self.wda_ok != 0 or not exclude):
+            return
+        try:
+            hwnd = int(self.winId())
+            mode = WDA_EXCLUDEFROMCAPTURE if exclude else WDA_NONE
+            ok = int(_user32.SetWindowDisplayAffinity(hwnd, mode))
+            if ok:
+                self._capture_excluded = exclude
+            self.wda_ok = ok if exclude else 1
+        except Exception:
+            self.wda_ok = 0
+
+    def _is_screenshot_tool_active(self) -> bool:
+        """Detect PrtSc, Win+Shift+S, or active Windows snipping/screenshot windows."""
+        try:
+            if _user32.GetAsyncKeyState(VK_SNAPSHOT) & 0x8000:
+                return True
+            win_down = bool((_user32.GetAsyncKeyState(VK_LWIN) & 0x8000) or (_user32.GetAsyncKeyState(VK_RWIN) & 0x8000))
+            if win_down and (_user32.GetAsyncKeyState(VK_SHIFT) & 0x8000) and (_user32.GetAsyncKeyState(VK_S) & 0x8000):
+                return True
+            now = time.monotonic()
+            if (now - self._last_fg_snap_check) >= 0.18:
+                self._last_fg_snap_check = now
+                fg = _user32.GetForegroundWindow()
+                active = False
+                if fg:
+                    buf = ctypes.create_unicode_buffer(128)
+                    _user32.GetWindowTextW(fg, buf, 128)
+                    title_low = buf.value.lower()
+                    cls_buf = ctypes.create_unicode_buffer(128)
+                    _user32.GetClassNameW(fg, cls_buf, 128)
+                    cls_low = cls_buf.value.lower()
+                    hay = f"{title_low} {cls_low}"
+                    active = any(kw in hay for kw in _SCREENSHOT_FG_KEYWORDS)
+                self._fg_snap_active = active
+            return self._fg_snap_active
+        except Exception:
+            return False
+
+    def is_screenshot_reveal_active(self) -> bool:
+        """True whenever overlay is intentionally visible to capture/screenshot tools (`WDA_NONE`)."""
+        return bool(self.state.allow_overlay_screenshots) or (time.monotonic() < self._screenshot_reveal_until)
+
+    def _sync_capture_affinity(self) -> None:
+        want_exclude = not self.is_screenshot_reveal_active()
+        if self.isVisible():
+            self._set_capture_excluded(want_exclude)
+
     def _apply_win32_styles(self) -> None:
         try:
             hwnd = int(self.winId())
@@ -339,19 +407,23 @@ class LiveOverlayWindow(QWidget):
             _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
             # Chroma-key transparency: COLORKEY_RGB becomes 100% invisible
             self.lwa_ok = int(_user32.SetLayeredWindowAttributes(hwnd, COLORKEY_REF, 0, LWA_COLORKEY))
-            # Exclude our overlay from GPU/screen capture so detector ALWAYS sees clean Roblox!
-            self.wda_ok = int(_user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE))
+            self._capture_excluded = None
+            self._set_capture_excluded(not self.is_screenshot_reveal_active())
         except Exception:
             self.lwa_ok = 0
             self.wda_ok = 0
 
     def _poll_hotkeys(self) -> None:
-        """Poll global hotkeys with exact Ctrl/Alt/Shift modifier matching."""
+        """Poll global hotkeys with exact Ctrl/Alt/Shift modifier matching & screenshot auto-reveal."""
+        if self.state.auto_reveal_for_screenshots and self._is_screenshot_tool_active():
+            self._screenshot_reveal_until = time.monotonic() + 3.5
+        self._sync_capture_affinity()
+
         if self._hotkeys_paused:
             return
-        alt_down = bool(_user32.GetAsyncKeyState(0x12) & 0x8000)
-        ctrl_down = bool(_user32.GetAsyncKeyState(0x10) & 0x8000)
-        shift_down = bool(_user32.GetAsyncKeyState(0x11) & 0x8000)
+        alt_down = bool(_user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+        ctrl_down = bool(_user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+        shift_down = bool(_user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
 
         sig_map = {
             "type_next": self.hotkey_type_next,
@@ -500,6 +572,8 @@ class LiveOverlayWindow(QWidget):
             round(state.usdt_to_egp, 2),
             state.show_cash_on_overlay,
             state.avoid_roblox_chat,
+            state.allow_overlay_screenshots,
+            state.auto_reveal_for_screenshots,
             round(state.overlay_font_scale, 2),
             det_sig,
             verd_sig,
@@ -518,6 +592,10 @@ class LiveOverlayWindow(QWidget):
         self._font_hud_big = QFont("Segoe UI", max(8, round(12 * s)), QFont.Weight.Bold)
         self._font_hud_small = QFont("Segoe UI", max(6, round(8 * s)), QFont.Weight.Medium)
         self._font_tiny = QFont("Segoe UI", max(5, round(7 * s)), QFont.Weight.Bold)
+        self._fm_badge = QFontMetrics(self._font_badge)
+        self._fm_hud_big = QFontMetrics(self._font_hud_big)
+        self._fm_hud_small = QFontMetrics(self._font_hud_small)
+        self._fm_tiny = QFontMetrics(self._font_tiny)
 
     def update_state(self, state: OverlayState) -> None:
         self.state = state
@@ -606,9 +684,14 @@ class LiveOverlayWindow(QWidget):
         if sig != self._last_render_sig:
             if self.recorder and self._last_render_sig is not None:
                 sig_names = [
-                    "geom", "price_mode", "trade_split", "auto_trade", "split_x",
-                    "trade_box", "active_tab", "roblox_only", "sync_status",
-                    "trace_on", "inv_count", "alert", "dets", "verdict", "advice",
+                    "geom", "price_mode", "trade_split", "auto_trade", "upgrade_planner_on",
+                    "split_x", "trade_box", "active_tab", "roblox_only", "sync_status",
+                    "trace_on", "inv_count", "inv_bfv", "inv_unpriced", "treasure_scan_status",
+                    "your_ready", "their_ready", "their_offer_uncertain", "market_alert",
+                    "kitsune_bfv", "anchor_price_egp", "usdt_to_egp", "show_cash",
+                    "avoid_roblox_chat", "allow_screenshots", "auto_reveal_screenshots",
+                    "overlay_font_scale", "dets", "verdict", "advice", "fill_queue",
+                    "shield_alert", "quota_status",
                 ]
                 changed = [
                     sig_names[i]
@@ -840,7 +923,7 @@ class LiveOverlayWindow(QWidget):
             # NEVER hides the green fruit name at top and NEVER overlaps neighboring slots!
             main_txt = f"{target_prefix}{unit_txt}{trend_mark}"
             painter.setFont(self._font_badge)
-            fm = QFontMetrics(self._font_badge)
+            fm = self._fm_badge
             text_w = fm.horizontalAdvance(main_txt)
             show_two_rows = bool(cash_txt) and rh >= 66.0
             # Keep the BFV value (e.g. 25M) and its EGP / USDT conversion
@@ -875,7 +958,7 @@ class LiveOverlayWindow(QWidget):
             else:
                 main_txt = f"{unit_txt}{trend_mark}"
             painter.setFont(self._font_badge)
-            fm = QFontMetrics(self._font_badge)
+            fm = self._fm_badge
             text_w = fm.horizontalAdvance(main_txt)
             badge_w = max(min(rw - 4, text_w + 18), min(rw + 24, text_w + 18))
             badge_h = 24.0
@@ -895,7 +978,7 @@ class LiveOverlayWindow(QWidget):
 
             # Bottom EGP / USDT pill on Inventory / Treasure card (never covers fruit center!)
             if cash_txt and rh >= 56.0:
-                fm_cash = QFontMetrics(self._font_badge)
+                fm_cash = self._fm_badge
                 cw = fm_cash.horizontalAdvance(cash_txt)
                 cb_w = min(max(rw - 2.0, 56.0), max(64.0, cw + 12.0))
                 cb_h = 16.0
@@ -1010,7 +1093,7 @@ class LiveOverlayWindow(QWidget):
 
         painter.setFont(self._font_hud_big)
         painter.setPen(QColor(255, 215, 75))
-        fm_hb = QFontMetrics(self._font_hud_big)
+        fm_hb = self._fm_hud_big
         painter.drawText(
             QRectF(hx + 10, hy + 4, hud_w - 20, top_h),
             Qt.AlignmentFlag.AlignCenter,
@@ -1019,7 +1102,7 @@ class LiveOverlayWindow(QWidget):
 
         painter.setFont(self._font_hud_small)
         painter.setPen(QColor(185, 198, 215))
-        fm_hs = QFontMetrics(self._font_hud_small)
+        fm_hs = self._fm_hud_small
         painter.drawText(
             QRectF(hx + 10, hy + 4 + top_h, hud_w - 20, sub_h),
             Qt.AlignmentFlag.AlignCenter,
@@ -1084,7 +1167,7 @@ class LiveOverlayWindow(QWidget):
         painter.fillRect(top_bar, banner_bg)
         painter.setFont(self._font_hud_big)
         painter.setPen(title_col)
-        fm_big = QFontMetrics(self._font_hud_big)
+        fm_big = self._fm_hud_big
         hdr_raw = verdict.headline
         if bench.is_ready and verdict.diff != 0:
             diff_cash = format_cash_pair(verdict.diff, bench, signed=True)
@@ -1103,7 +1186,7 @@ class LiveOverlayWindow(QWidget):
         painter.setPen(QColor(95, 205, 255))
         y_rdy = " [READY ✓]" if self.state.your_ready else ""
         you_lbl = f"YOU ({self.state.account_label})" if self.state.account_label else "YOU"
-        fm_you = QFontMetrics(self._font_badge)
+        fm_you = self._fm_badge
         you_txt = fm_you.elidedText(
             f"{you_lbl}: {format_value(verdict.your_total)}{y_rdy}",
             Qt.TextElideMode.ElideMiddle,
@@ -1126,7 +1209,7 @@ class LiveOverlayWindow(QWidget):
             if (bench.is_ready and verdict.your_total > 0)
             else "BFV Value"
         )
-        fm_you_sub = QFontMetrics(self._font_hud_small)
+        fm_you_sub = self._fm_hud_small
         you_sub_el = fm_you_sub.elidedText(
             f"{y_cash_prefix} • {verdict.your_slots}/4{y_dem}{q_note}",
             Qt.TextElideMode.ElideRight,
@@ -1189,7 +1272,7 @@ class LiveOverlayWindow(QWidget):
             if (bench.is_ready and verdict.their_total > 0)
             else ""
         )
-        fm_them_sub = QFontMetrics(self._font_hud_small)
+        fm_them_sub = self._fm_hud_small
         them_sub_el = fm_them_sub.elidedText(
             f"{t_cash_prefix}{mood_txt} • {verdict.their_slots}/4{t_dem}{prof_note}",
             Qt.TextElideMode.ElideRight,
@@ -1246,13 +1329,13 @@ class LiveOverlayWindow(QWidget):
 
         painter.setFont(self._font_hud_big)
         painter.setPen(QColor(255, 235, 120))
-        fm_b = QFontMetrics(self._font_hud_big)
+        fm_b = self._fm_hud_big
         h_el = fm_b.elidedText(shield.headline, Qt.TextElideMode.ElideRight, int(sh_w - 20))
         painter.drawText(QRectF(sx + 10, sy + 4, sh_w - 20, 26), Qt.AlignmentFlag.AlignCenter, h_el)
 
         painter.setFont(self._font_hud_small)
         painter.setPen(QColor(255, 200, 200))
-        fm_s = QFontMetrics(self._font_hud_small)
+        fm_s = self._fm_hud_small
         d_el = fm_s.elidedText(shield.detail, Qt.TextElideMode.ElideRight, int(sh_w - 20))
         painter.drawText(QRectF(sx + 10, sy + 29, sh_w - 20, 20), Qt.AlignmentFlag.AlignCenter, d_el)
 
@@ -1397,7 +1480,7 @@ class LiveOverlayWindow(QWidget):
 
             painter.setFont(self._font_badge)
             painter.setPen(QColor(255, 255, 255))
-            fm1 = QFontMetrics(self._font_badge)
+            fm1 = self._fm_badge
             painter.drawText(
                 QRectF(tx_left, cur_y + 4, avail_w, 22),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1411,7 +1494,7 @@ class LiveOverlayWindow(QWidget):
                 else QColor(165, 225, 250)
             )
             painter.setPen(sub_col)
-            fm2 = QFontMetrics(self._font_tiny)
+            fm2 = self._fm_tiny
             painter.drawText(
                 QRectF(tx_left, cur_y + 26, avail_w, 18),
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -1474,7 +1557,7 @@ class LiveOverlayWindow(QWidget):
                 f"📦 DETECTED NO SPACE ✓  ({cap_part})",
             )
             full_list = ", ".join(rejected) if rejected else "Duplicate fruits blocked"
-            fm_f = QFontMetrics(self._font_tiny)
+            fm_f = self._fm_tiny
             painter.setPen(QColor(255, 170, 155))
             painter.drawText(
                 QRectF(px + 14, cur_y + 21, panel_w - 28, 18),
@@ -1512,7 +1595,7 @@ class LiveOverlayWindow(QWidget):
         painter.drawRect(rect)
         painter.setFont(self._font_hud_small)
         painter.setPen(QColor(225, 245, 255))
-        fm = QFontMetrics(self._font_hud_small)
+        fm = self._fm_hud_small
         elided = fm.elidedText(alert_text, Qt.TextElideMode.ElideRight, int(w - 20))
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, elided)
 
@@ -1704,7 +1787,7 @@ class LiveOverlayWindow(QWidget):
             painter.fillRect(QRectF(px + 2, py + 2, panel_w - 4, header_h - 2), QColor(18, 24, 36))
             painter.setFont(self._font_badge)
             painter.setPen(border_col)
-            fm_hdr = QFontMetrics(self._font_badge)
+            fm_hdr = self._fm_badge
             hdr_raw = advice.live_ai_verdict or advice.status_headline
             hdr_txt = fm_hdr.elidedText(hdr_raw, Qt.TextElideMode.ElideRight, int(panel_w - 18))
             painter.drawText(
@@ -1715,7 +1798,7 @@ class LiveOverlayWindow(QWidget):
             if has_tact:
                 painter.setFont(self._font_tiny)
                 painter.setPen(QColor(175, 220, 255))
-                fm_t = QFontMetrics(self._font_tiny)
+                fm_t = self._fm_tiny
                 t_el = fm_t.elidedText(tactical_sub, Qt.TextElideMode.ElideRight, int(panel_w - 18))
                 painter.drawText(
                     QRectF(px + 9, py + header_h, panel_w - 18, tact_h),
@@ -1804,7 +1887,7 @@ class LiveOverlayWindow(QWidget):
                         raw_t2 = f"Verified {fq.placed_count}/{fq.total_count} • [F1] or Ctrl+V"
                         c_t1 = QColor(115, 230, 255)
                     painter.setPen(c_t1)
-                    fm_q = QFontMetrics(self._font_badge)
+                    fm_q = self._fm_badge
                     t1 = fm_q.elidedText(
                         raw_t1,
                         Qt.TextElideMode.ElideRight,
@@ -1833,7 +1916,7 @@ class LiveOverlayWindow(QWidget):
                 painter.setPen(QColor(255, 215, 125))
                 cap_s = f" (Cap {advice.receiver_capacity})" if advice.receiver_capacity else ""
                 blk_s = ", ".join(advice.blocked_fruits) if advice.blocked_fruits else "Limited"
-                fm_blk = QFontMetrics(self._font_tiny)
+                fm_blk = self._fm_tiny
                 b_txt_el = fm_blk.elidedText(
                     f"⛔ THEY FULL{cap_s}: {blk_s} — Auto-swapped!",
                     Qt.TextElideMode.ElideRight,
@@ -1853,7 +1936,7 @@ class LiveOverlayWindow(QWidget):
                 painter.drawRect(w_rect)
                 painter.setFont(self._font_tiny)
                 painter.setPen(QColor(255, 228, 120))
-                fm_w = QFontMetrics(self._font_tiny)
+                fm_w = self._fm_tiny
                 w_el = fm_w.elidedText(f"⏳ {advice.worth_warning}", Qt.TextElideMode.ElideRight, int(panel_w - 26))
                 painter.drawText(
                     QRectF(px + 13, wy, panel_w - 26, worth_h - 3),
@@ -1869,7 +1952,7 @@ class LiveOverlayWindow(QWidget):
                 painter.drawRect(cx_rect)
                 painter.setFont(self._font_tiny)
                 painter.setPen(QColor(190, 238, 255))
-                fm_cx = QFontMetrics(self._font_tiny)
+                fm_cx = self._fm_tiny
                 cx_el = fm_cx.elidedText(advice.cross_account_tip, Qt.TextElideMode.ElideRight, int(panel_w - 26))
                 painter.drawText(
                     QRectF(px + 13, cxy, panel_w - 26, cross_h - 3),
@@ -1885,7 +1968,7 @@ class LiveOverlayWindow(QWidget):
                 painter.drawRect(trap_rect)
                 painter.setFont(self._font_hud_small)
                 painter.setPen(QColor(255, 155, 155))
-                fm_s = QFontMetrics(self._font_hud_small)
+                fm_s = self._fm_hud_small
                 w_txt = fm_s.elidedText("⚠ TRAP: " + ", ".join(advice.trap_warnings), Qt.TextElideMode.ElideRight, int(panel_w - 28))
                 painter.drawText(QRectF(px + 14, ty_w, panel_w - 28, trap_h - 4), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, w_txt)
 
@@ -1965,7 +2048,7 @@ class LiveOverlayWindow(QWidget):
 
                 painter.setFont(self._font_badge)
                 painter.setPen(QColor(90, 240, 155) if pat.profit > 0 else QColor(255, 210, 80))
-                fm_b = QFontMetrics(self._font_badge)
+                fm_b = self._fm_badge
                 p_elided = fm_b.elidedText(profit_txt, Qt.TextElideMode.ElideRight, int(panel_w - 170))
                 painter.drawText(
                     QRectF(px + 156, cy + 2, panel_w - 170, 17),
@@ -2020,7 +2103,7 @@ class LiveOverlayWindow(QWidget):
                 # Row 3: Compact fruit names + values subtitle right under the icons
                 painter.setFont(self._font_tiny)
                 painter.setPen(QColor(195, 206, 224))
-                fm_t = QFontMetrics(self._font_tiny)
+                fm_t = self._fm_tiny
                 cap_elided = fm_t.elidedText(caption_txt, Qt.TextElideMode.ElideRight, int(panel_w - 28))
                 painter.drawText(
                     QRectF(px + 14, cy + 51, panel_w - 28, 13),
@@ -2060,7 +2143,7 @@ class LiveOverlayWindow(QWidget):
         # Header headline
         painter.setFont(self._font_badge)
         painter.setPen(border_col)
-        fm_hdr = QFontMetrics(self._font_badge)
+        fm_hdr = self._fm_badge
         hdr_txt = fm_hdr.elidedText(advice.status_headline, Qt.TextElideMode.ElideRight, int(panel_w - 24))
         painter.drawText(
             QRectF(px + 12, py + 4, panel_w - 24, header_h - 2),
@@ -2177,7 +2260,7 @@ class LiveOverlayWindow(QWidget):
             mid_rect = QRectF(ix, ry, mid_w, row_h - 2)
             painter.setFont(self._font_hud_small)
             painter.setPen(QColor(235, 240, 248))
-            fm = QFontMetrics(self._font_hud_small)
+            fm = self._fm_hud_small
             combo_txt = fm.elidedText(
                 combo_line,
                 Qt.TextElideMode.ElideRight,

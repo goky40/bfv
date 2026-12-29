@@ -18,10 +18,8 @@ import httpx
 from PIL import Image
 
 from PySide6.QtCore import Qt, QTimer, QRectF, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QAction, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QSystemTrayIcon,
-    QMenu,
     QApplication,
     QButtonGroup,
     QCheckBox,
@@ -101,8 +99,6 @@ from .trade_ledger import TradeLedger
 
 DEFAULT_BLOX_FRUITS_URL = "https://www.roblox.com/games/2753915549/Blox-Fruits"
 INTERNAL_SANDBOX_MODE = "__internal__"
-WDA_EXCLUDEFROMCAPTURE = 0x00000011
-_u32 = ctypes.WinDLL("user32", use_last_error=True)
 
 
 def discover_browsers() -> list[tuple[str, str]]:
@@ -1498,6 +1494,14 @@ class AccountControlMenu(QWidget):
         self.chk_avoid_chat.toggled.connect(self._on_toggle_config_flags)
         self._i18n_bindings.append((self.chk_avoid_chat, "chk_avoid_chat"))
         toggles_r3.addWidget(self.chk_avoid_chat)
+        toggles_r3.addSpacing(10)
+        self.chk_allow_screenshots = QCheckBox(tr(self._ui_lang, "chk_allow_screenshots"))
+        self.chk_allow_screenshots.setToolTip(
+            "Keep overlay visible in ALL screenshot/recording tools (OBS, Discord, Snipping Tool). Auto-reveal on PrtSc / Win+Shift+S is always ON."
+        )
+        self.chk_allow_screenshots.toggled.connect(self._on_toggle_config_flags)
+        self._i18n_bindings.append((self.chk_allow_screenshots, "chk_allow_screenshots"))
+        toggles_r3.addWidget(self.chk_allow_screenshots)
         toggles_r3.addStretch(1)
         opt_lay.addLayout(toggles_grid)
         opt_lay.addLayout(toggles_r3)
@@ -4156,6 +4160,7 @@ class AccountControlMenu(QWidget):
             "menu_always_on_top": self.chk_always_on_top.isChecked(),
             "show_goal_step_hud": self.chk_goal_hud.isChecked(),
             "avoid_roblox_chat": self.chk_avoid_chat.isChecked(),
+            "allow_overlay_screenshots": self.chk_allow_screenshots.isChecked(),
         }
         update_config_values(self.cfg_path, updates)
         self._apply_always_on_top(updates["menu_always_on_top"])
@@ -4238,6 +4243,7 @@ class AccountControlMenu(QWidget):
             self.chk_show_cash.setChecked(cfg.show_cash_on_overlay)
             self.chk_goal_hud.setChecked(bool(getattr(cfg, "show_goal_step_hud", True)))
             self.chk_avoid_chat.setChecked(bool(getattr(cfg, "avoid_roblox_chat", True)))
+            self.chk_allow_screenshots.setChecked(bool(getattr(cfg, "allow_overlay_screenshots", False)))
             self.btn_copy_neg.setVisible(bool(cfg.chat_enabled))
             self.btn_copy_neg.setEnabled(bool(cfg.chat_enabled))
             self.spin_menu_font_pct.setValue(int(round(cfg.menu_font_scale * 100)))

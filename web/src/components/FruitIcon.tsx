@@ -91,7 +91,8 @@ export function FruitIcon({
       alt={name || slug}
       width={size}
       height={size}
-      loading="lazy"
+      loading="eager"
+      decoding="async"
       style={{ borderRadius: 5, objectFit: "contain", verticalAlign: "middle", flexShrink: 0 }}
       onError={() => {
         setAttemptIdx((prev) => prev + 1);

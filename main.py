@@ -17,7 +17,7 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.fonts=false")
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QTabWidget
-from PySide6.QtGui import QIcon, QAction
+from PySide6.QtGui import QAction
 
 from bfv.account_menu import AccountControlMenu
 from bfv.accounts import RobloxAccountManager
@@ -45,7 +45,7 @@ from bfv.overlay_recorder import OverlayRecorder
 from bfv.scraper import PriceCatalog
 from bfv.search_helper import PickerSearchAI, TradeFillQueue, copy_to_clipboard, stock_excluding_offer
 from bfv.smart_audio import SmartAudioCue
-from bfv.trade_awareness import AwarenessSnapshot, TradeAwarenessEngine
+from bfv.trade_awareness import TradeAwarenessEngine
 from bfv.trade_hunter import AITradeHunter
 from bfv.web_sync import WebSyncClient
 from bfv.trade_flight_recorder import TradeFlightRecorder
@@ -144,6 +144,8 @@ class LiveOverlayApp:
         self.show_cash_on_overlay = cfg.show_cash_on_overlay
         self.show_goal_step_hud = cfg.show_goal_step_hud
         self.avoid_roblox_chat = cfg.avoid_roblox_chat
+        self.allow_overlay_screenshots = cfg.allow_overlay_screenshots
+        self.auto_reveal_for_screenshots = cfg.auto_reveal_for_screenshots
         self._goal_step_cache_key: tuple | None = None
         self._goal_step_cache_val: str = ""
         self.overlay_font_scale = cfg.overlay_font_scale
@@ -352,14 +354,6 @@ class LiveOverlayApp:
         except Exception:
             pass
 
-        if self.trade_split:
-            pass
-        last = self._last_analysis
-#         return last is not None and (len(last.detections) > 0 or last.active_tab == "trade")
-
-    def _is_overlay_busy(self, *args, **kwargs):
-        return False
-
     def _open_calculator_from_tray(self) -> None:
         """Open Control Menu directly onto the W/F/L Trade Calculator tab."""
         self._open_account_menu()
@@ -379,6 +373,18 @@ class LiveOverlayApp:
             tw = win.findChild(QTabWidget)
             if tw is not None and tw.count() > 0:
                 tw.setCurrentIndex(tw.count() - 1)
+
+    def _toggle_allow_screenshots(self) -> None:
+        from bfv.config import update_config_values
+
+        self.allow_overlay_screenshots = not bool(getattr(self, "allow_overlay_screenshots", False))
+        update_config_values(self._config_path, {"allow_overlay_screenshots": self.allow_overlay_screenshots})
+        self._market_alert_text = (
+            "📸 Overlay visible in ALL screenshots (OCR paused until turned off)"
+            if self.allow_overlay_screenshots
+            else "🛡️ Screenshot capture shield restored (live OCR active; Win+Shift+S/PrtSc auto-reveal ON)"
+        )
+        self._market_alert_until = time.time() + 4.0
 
     def _build_tray_menu(self) -> QMenu:
         menu = QMenu()
@@ -413,6 +419,10 @@ class LiveOverlayApp:
         src_act.triggered.connect(self._toggle_source)
         menu.addAction(src_act)
 
+        snap_act = QAction("📸 Show Overlay in Screenshots: OFF", menu)
+        snap_act.triggered.connect(self._toggle_allow_screenshots)
+        menu.addAction(snap_act)
+
         menu.addSeparator()
 
         refresh_act = QAction("🔄 Refresh Prices (F9)", menu)
@@ -443,6 +453,9 @@ class LiveOverlayApp:
             mode_act.setText(f"💎 Price Mode: {pm} (F10)")
             src = "Roblox Window" if getattr(self, "roblox_only", True) else "Full Screen"
             src_act.setText(f"🖥️ Capture: {src} (F7)")
+            snap_act.setText(
+                f"📸 Show Overlay in Screenshots: {'ON' if getattr(self, 'allow_overlay_screenshots', False) else 'OFF'}"
+            )
 
         menu.aboutToShow.connect(_sync_labels)
         _sync_labels()
@@ -882,6 +895,8 @@ class LiveOverlayApp:
             self.show_cash_on_overlay = new_cfg.show_cash_on_overlay
             self.show_goal_step_hud = new_cfg.show_goal_step_hud
             self.avoid_roblox_chat = new_cfg.avoid_roblox_chat
+            self.allow_overlay_screenshots = new_cfg.allow_overlay_screenshots
+            self.auto_reveal_for_screenshots = new_cfg.auto_reveal_for_screenshots
             self._goal_step_cache_key = None
             self.overlay_font_scale = new_cfg.overlay_font_scale
             self.flight_recorder.enabled = new_cfg.record_trade_dataset
@@ -1093,6 +1108,11 @@ class LiveOverlayApp:
             picker_queue_watch = bool(
                 last_a is not None and last_a.left_picker_open and self.fill_queue.is_active()
             )
+
+            if self.overlay.is_screenshot_reveal_active():
+                # Keep current clean badges/HUD visible to screenshot tools without feeding overlay back into OCR
+                time.sleep(active_interval)
+                return
 
             frame, backend = self.capturer.grab_with_info(
                 region,
@@ -2124,6 +2144,8 @@ class LiveOverlayApp:
             usdt_to_egp=self.usdt_to_egp,
             show_cash_on_overlay=self.show_cash_on_overlay,
             avoid_roblox_chat=self.avoid_roblox_chat,
+            allow_overlay_screenshots=self.allow_overlay_screenshots,
+            auto_reveal_for_screenshots=self.auto_reveal_for_screenshots,
             overlay_font_scale=self.overlay_font_scale,
             goal_step_text=goal_step_text,
             awareness_status=self.awareness.last_snapshot.short_hud_status,
