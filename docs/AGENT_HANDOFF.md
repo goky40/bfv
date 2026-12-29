@@ -7,6 +7,10 @@
   - إجراء فحص AST شامل لكل الدوال والفئات والـ decorators في `account_menu`, `overlay`, `advisor`, `detector`, `main` مقابل `473d625` (النتيجة: `0` فروق أخرى).
   - تحديث `live_runner.py` لمراقبة `bfv_dir.rglob("*.py")` بدلاً من `glob("*.py")` ليشمل الحزم الفرعية الجديدة (`advisor/`, `detector/`, `ui/`).
   - إضافة `_check_detector_smoke()` إلى `scripts/smoke_check.py` والتحقق الحي عبر `python.exe -u main.py` لمدة `7s` (`STDERR_EMPTY=True`, التقط `dxcam` بنجاح عند `19.6ms`, بدون أي `CAPTURE_LOOP_ERROR`).
+- **Deep Soak Test & Bug Fix (2026-12-29 02:47):**
+  - اكتشاف وإصلاح عطل صامت حقيقي في `bfv/trade_ledger.py`: لم تكن الخاصية `TradeLedger.total_trades` معرّفة، فكان `main.py` و`bfv/account_menu.py` يرسلان `verified_trades_count=0` دائماً عند مزامنة الشنطة مع BFV Hub عبر `getattr(..., "total_trades", 0)`. تمت إضافة `@property def total_trades(self) -> int:` محمية بـ `self._lock`.
+  - اجتياز فحوصات Deep Soak (`6/6`) + Round 2: `calc_engine`, `advisor`, `detector` (`20` إطار مختلط), `overlay` (`5` سيناريوهات رسم تشمل `chat-safe`, `shield`, `screenshot reveal`, `960x600`), `account_menu` (`6` تبويبات + `EN/AR` + `CashPriceMenuDialog` + `AccountEconomyDialog`), `TradeCalculatorWidget` (`swap/AR/EN/clear`), `market_intel`, `economy`, `nl_commands`, `web_sync`, `config`, وتشغيل حي `15s` لـ `main.py --debug` (`MAIN_15S_ALIVE=True`, `STDERR_EMPTY=True`).
+  - **معلّق حتى إيقاف التيست:** إعادة بناء ورفع `dist\BFV-Overlay.exe v3.0.0` وتحديث `public.app_releases` على Supabase.
 
 - **ملخّص التحويل الكامل إلى معمارية معيارية نظيفة (Commits `473d625` → `2281594` + `v3.0.0`):**
   - **تم قبلها إغلاق `v2.3.0` بالكامل:** نشر GitHub Release `v2.3.0` (مع إصلاح `_is_overlay_busy`), حذف المسودة القديمة، تحديث `public.app_releases` (`id=4`), والتحقق الحي على الموقع (`111/111` أيقونات على `#/values` و`#/calculator`, `73/73` على `#/stock`, `0` أخطاء console/CSP, زر تحميل `v2.3.0`).

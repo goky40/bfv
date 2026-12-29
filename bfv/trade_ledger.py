@@ -165,6 +165,12 @@ class TradeLedger:
         self._records: list[dict] = []
         self._load()
 
+    @property
+    def total_trades(self) -> int:
+        """Total number of recorded trades loaded in this ledger."""
+        with self._lock:
+            return len(self._records)
+
     def switch_file(self, new_path: Path | str) -> None:
         """Hot-swap the active account's 5/8h trade ledger in ~0.1ms."""
         target = Path(new_path)
