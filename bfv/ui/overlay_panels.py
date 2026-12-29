@@ -288,27 +288,42 @@ class OverlayPanelsMixin:
         else:
             grand_total = sum(d.total_value(mode) for d in detections)
             total_qty = sum(max(1, d.quantity) for d in detections)
-            inv_txt = f" • Bag: {self.state.inventory_count}"
-            tab_tag = " [TREASURE]" if self.state.active_tab == "treasure" else ""
             bench = self._cash_benchmark()
-            cash_tot = f" ≈ {format_cash_pair(grand_total, bench)}" if (bench.is_ready and grand_total > 0) else ""
-            title_line = (
-                f"VISIBLE: {format_value(grand_total)}{cash_tot}   "
-                f"({len(detections)} cards / {total_qty} fruits)   [{mode_tag}]{tab_tag}"
-            )
             if self.state.active_tab == "treasure":
                 bag_value = format_value(self.state.inventory_bfv)
                 if self.state.inventory_unpriced:
                     bag_value += "+?"
-                title_line += f"   BAG: {bag_value} ({self.state.treasure_scan_status})"
-                hud_w = 960
+                bag_cash = (
+                    f" ≈ {format_cash_pair(self.state.inventory_bfv, bench)}"
+                    if (bench.is_ready and self.state.inventory_bfv > 0)
+                    else ""
+                )
+                units_txt = f" / {self.state.inventory_units} fruits" if self.state.inventory_units > 0 else ""
+                scan_tag = "Complete ✓" if self.state.treasure_scan_status == "Complete" else "Scroll ↓"
+                title_line = (
+                    f"BAG: {bag_value}{bag_cash}   "
+                    f"({self.state.inventory_count} types{units_txt})   [{mode_tag}]  [{scan_tag}]"
+                )
+                hud_w = 1040
+                vis_txt = f"On screen: {len(detections)} cards / {total_qty} fruits ({format_value(grand_total)}) • "
+                goal_tag = f"{self.state.goal_step_text} • " if self.state.goal_step_text else ""
+                sub_line = (
+                    f"{acc_prefix}{vis_txt}{goal_tag}{ms_txt} • {self.state.sync_status}{tr_tag} • "
+                    f"[Alt+A] Menu [F5] ResetBag [F8] Hide [F12] Quit"
+                )
             else:
+                inv_txt = f" • Bag: {self.state.inventory_count}"
+                cash_tot = f" ≈ {format_cash_pair(grand_total, bench)}" if (bench.is_ready and grand_total > 0) else ""
+                title_line = (
+                    f"VISIBLE: {format_value(grand_total)}{cash_tot}   "
+                    f"({len(detections)} cards / {total_qty} fruits)   [{mode_tag}]"
+                )
                 hud_w = 820
-            goal_tag = f"{self.state.goal_step_text} • " if self.state.goal_step_text else ""
-            sub_line = (
-                f"{acc_prefix}{goal_tag}{src_tag} • {ms_txt}{inv_txt} • {self.state.sync_status}{tr_tag} • "
-                f"[Alt+A] Menu & Prices [F2] Upgrades [F5] ResetBag [F8] Hide [F12] Quit"
-            )
+                goal_tag = f"{self.state.goal_step_text} • " if self.state.goal_step_text else ""
+                sub_line = (
+                    f"{acc_prefix}{goal_tag}{src_tag} • {ms_txt}{inv_txt} • {self.state.sync_status}{tr_tag} • "
+                    f"[Alt+A] Menu & Prices [F2] Upgrades [F5] ResetBag [F8] Hide [F12] Quit"
+                )
 
         fs = self._font_scale
         hud_w = min(hud_w, max(320, self.width() - 24))

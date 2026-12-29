@@ -1332,7 +1332,16 @@ class FruitDetector(TradeWindowMixin, ToastsMixin):
         self._in_treasure_mode = bool(in_treasure)
         if in_treasure and items_roi is not None:
             rx0, ry0, rx1, ry1 = items_roi
+            roi_h = ry1 - ry0
             sub_boxes = self.find_card_boxes(frame_bgr[ry0:ry1, rx0:rx1])
+            if len(sub_boxes) >= 3:
+                med_h = float(np.median([bh for (_, _, _, bh) in sub_boxes]))
+                # Skip cards clipped by the scroll viewport's top/bottom border (e.g. half-cut Spike x15 -> misread as x1)
+                sub_boxes = [
+                    (bx, by, bw, bh)
+                    for (bx, by, bw, bh) in sub_boxes
+                    if not ((by <= 4 or (by + bh) >= (roi_h - 4)) and bh < 0.90 * med_h)
+                ]
             boxes = [(bx + rx0, by + ry0, bw, bh) for (bx, by, bw, bh) in sub_boxes]
         elif not trade_mode and orig_w >= 1200 and orig_h >= 650:
             # Normal 3D gameplay (no Trade box, no Treasure tab, no manual F6 Trade Mode):

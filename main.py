@@ -1218,6 +1218,8 @@ class LiveOverlayApp:
                 self._treasure_saw_mid = True
             elif analysis.treasure_scroll_pos == "bottom":
                 self._treasure_saw_bottom = True
+            if self._treasure_saw_top and self._treasure_saw_mid and self._treasure_saw_bottom:
+                self._treasure_scan_complete = True
             if analysis.treasure_scroll_pos == "single_page":
                 stable_items = tuple(sorted(
                     (d.item.slug, max(1, int(d.quantity))) for d in analysis.detections
@@ -2026,6 +2028,7 @@ class LiveOverlayApp:
             sync_status=self.catalog.status_text,
             trace_on=self.tracer.enabled,
             inventory_count=self.inventory.count_distinct(),
+            inventory_units=self.inventory.count_total_units(),
             inventory_bfv=sum(
                 self.catalog.get_by_slug(slug).value_for_mode(self.price_mode) * qty
                 for slug, qty in self.inventory.snapshot_stock().items()

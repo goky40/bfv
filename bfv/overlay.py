@@ -138,6 +138,7 @@ class OverlayState:
     sync_status: str = "Syncing..."
     trace_on: bool = False
     inventory_count: int = 0
+    inventory_units: int = 0
     inventory_bfv: int = 0
     inventory_unpriced: int = 0
     treasure_scan_status: str = "Partial"
@@ -505,6 +506,7 @@ class LiveOverlayWindow(OverlayPanelsMixin, QWidget):
             state.sync_status,
             state.trace_on,
             state.inventory_count,
+            state.inventory_units,
             state.inventory_bfv,
             state.inventory_unpriced,
             state.treasure_scan_status,
@@ -631,7 +633,7 @@ class LiveOverlayWindow(OverlayPanelsMixin, QWidget):
                 sig_names = [
                     "geom", "price_mode", "trade_split", "auto_trade", "upgrade_planner_on",
                     "split_x", "trade_box", "active_tab", "roblox_only", "sync_status",
-                    "trace_on", "inv_count", "inv_bfv", "inv_unpriced", "treasure_scan_status",
+                    "trace_on", "inv_count", "inv_units", "inv_bfv", "inv_unpriced", "treasure_scan_status",
                     "your_ready", "their_ready", "their_offer_uncertain", "market_alert",
                     "kitsune_bfv", "anchor_price_egp", "usdt_to_egp", "show_cash",
                     "avoid_roblox_chat", "allow_screenshots", "auto_reveal_screenshots",
