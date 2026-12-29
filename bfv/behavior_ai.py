@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import threading
 import time
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from .models import DetectedFruit, FruitItem
+
+_log = logging.getLogger(__name__)
 
 LOGIC_FEATURE_NAMES: tuple[str, ...] = (
     "win_margin",
@@ -130,12 +133,12 @@ class TradeLogicModel:
         if isinstance(ws, list) and len(ws) == len(cls.PRIOR_WEIGHTS):
             try:
                 m.weights = [float(x) for x in ws]
-            except Exception:
+            except (ValueError, TypeError):
                 pass
         if "bias" in raw:
             try:
                 m.bias = float(raw["bias"])
-            except Exception:
+            except (ValueError, TypeError):
                 pass
         m.trained_samples = max(0, int(raw.get("trained_samples", 0) or 0))
         m.train_accuracy = float(raw.get("train_accuracy", 0.0) or 0.0)
@@ -340,8 +343,8 @@ class TradeBehaviorAI:
                     if str(k)
                 }
                 self.market_behavior_summary = str(raw.get("market_behavior_summary") or "")
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            _log.debug("Behavior AI load skipped: %s", exc)
 
     def save(self) -> None:
         with self._lock:
@@ -372,8 +375,8 @@ class TradeBehaviorAI:
             tmp = self.save_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.save_path)
-        except Exception:
-            pass
+        except OSError as exc:
+            _log.debug("Behavior AI save failed: %s", exc)
 
     # ------------------------------------------------------------------
     # Live Trade Observation Hooks (0.02ms per frame!)
@@ -1123,7 +1126,7 @@ class TradeBehaviorAI:
 
         try:
             lines = ep_path.read_text(encoding="utf-8").splitlines()
-        except Exception:
+        except OSError:
             return {"ok": False, "episodes_scanned": 0, "labeled_samples": 0, "new_sessions": 0}
 
         newly_seen_no_space: list[list[str]] = []
@@ -1135,7 +1138,7 @@ class TradeBehaviorAI:
                 continue
             try:
                 rec = json.loads(ln)
-            except Exception:
+            except (json.JSONDecodeError, ValueError):
                 continue
             if not isinstance(rec, dict):
                 continue

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import threading
 import time
@@ -13,6 +14,8 @@ import cv2
 import numpy as np
 
 from .models import DetectedFruit, format_value
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -128,8 +131,8 @@ class TradeFlightRecorder:
                 elif kind == "save_episode":
                     _, record = task
                     self._append_episode_and_rebuild_report(record)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.debug("Flight recorder worker error: %s", exc)
 
     def _prune_old_frames(self) -> None:
         try:
@@ -143,8 +146,8 @@ class TradeFlightRecorder:
                     old_p.unlink()
                 except OSError:
                     pass
-        except Exception:
-            pass
+        except OSError as exc:
+            _log.debug("Frame pruning failed: %s", exc)
 
     def _append_episode_and_rebuild_report(self, record: dict) -> None:
         lines: list[str] = []
@@ -155,7 +158,7 @@ class TradeFlightRecorder:
                     for ln in self.episodes_path.read_text(encoding="utf-8", errors="ignore").splitlines()
                     if ln.strip()
                 ]
-            except Exception:
+            except OSError:
                 lines = []
         lines.append(json.dumps(record, ensure_ascii=False))
         lines = lines[-self.max_episodes :]
@@ -169,7 +172,7 @@ class TradeFlightRecorder:
         for ln in lines:
             try:
                 parsed.append(json.loads(ln))
-            except Exception:
+            except (json.JSONDecodeError, ValueError):
                 continue
 
         outcomes = Counter(str(ep.get("outcome", "unknown")) for ep in parsed)
@@ -273,8 +276,8 @@ class TradeFlightRecorder:
             tmp = self.latest_diagnostics_path.with_suffix(".tmp")
             tmp.write_text(self.render_latest_diagnostics(record), encoding="utf-8")
             tmp.replace(self.latest_diagnostics_path)
-        except Exception:
-            pass
+        except OSError as exc:
+            _log.debug("Failed writing latest diagnostics: %s", exc)
 
     def _enqueue_keyframe(self, sess: _FlightSession, tag: str, frame_bgr: np.ndarray | None) -> None:
         if not self.enabled or frame_bgr is None or tag in sess.saved_tags:
@@ -546,7 +549,7 @@ class TradeFlightRecorder:
                     )
                     self._report_cache_mtime = mt
                 rep = dict(self._report_cache_data)
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError, TypeError):
             return set(), set(), "📡 Server Meta Radar: Ready"
 
         tot = int(rep.get("total_recorded_trades", 0))
@@ -581,7 +584,7 @@ class TradeFlightRecorder:
                     for ln in self.episodes_path.read_text(encoding="utf-8", errors="ignore").splitlines()
                     if ln.strip()
                 )
-            except Exception:
+            except OSError:
                 n_eps = 0
         n_jpg = len(list(self.frames_dir.glob("*.jpg")))
         state_s = "ON" if self.enabled else "OFF"

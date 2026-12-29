@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes
+import logging
 import threading
 from dataclasses import dataclass, field
 
@@ -10,6 +11,7 @@ import mss
 import numpy as np
 import win32gui
 
+_log = logging.getLogger(__name__)
 _u32 = ctypes.WinDLL("user32", use_last_error=True)
 
 
@@ -17,7 +19,7 @@ def _window_pid(hwnd: int) -> int:
     pid = ctypes.wintypes.DWORD(0)
     try:
         _u32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return 0
     return int(pid.value)
 
@@ -46,7 +48,8 @@ def find_roblox_window(preferred_hwnd: int = 0) -> CaptureRegion | None:
     found: list[tuple[int, int, CaptureRegion]] = []
     try:
         fg_hwnd = int(win32gui.GetForegroundWindow() or 0)
-    except Exception:
+    except Exception as exc:
+        _log.debug("GetForegroundWindow failed: %s", exc)
         fg_hwnd = 0
 
     def enum_cb(hwnd: int, _):
@@ -231,8 +234,8 @@ class LiveScreenCapturer:
                 old = getattr(self._tls, "sct", None)
                 if old is not None:
                     old.close()
-            except Exception:
-                pass
+            except OSError as exc:
+                _log.debug("MSS close on reset failed: %s", exc)
             self._tls.sct = None
             return None, "mss_error"
 
@@ -244,14 +247,14 @@ class LiveScreenCapturer:
         if self._dxcam is not None:
             try:
                 del self._dxcam
-            except Exception:
-                pass
+            except (AttributeError, OSError) as exc:
+                _log.debug("DXCam cleanup error: %s", exc)
             self._dxcam = None
             self.dxcam_ok = False
         try:
             old = getattr(self._tls, "sct", None)
             if old is not None:
                 old.close()
-        except Exception:
-            pass
+        except OSError as exc:
+            _log.debug("MSS close failed: %s", exc)
         self._tls.sct = None

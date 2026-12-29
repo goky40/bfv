@@ -96,7 +96,7 @@ class TraceLogger:
             try:
                 with self.log_path.open("a", encoding="utf-8") as f:
                     f.write(line + "\n")
-            except Exception:
+            except OSError:
                 pass
         if console and sys.stdout is not None:
             print(line)
@@ -332,8 +332,8 @@ class LiveOverlayApp:
                     f"acc={int(round(float(res.get('train_accuracy', 0.0)) * 100))}%",
                     console=False,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            self.tracer.log(f"LOGIC_AI_STARTUP_TRAIN_ERR {type(exc).__name__}: {exc}", console=False)
 
     def _record_hunter_trade_outcome(
         self, your_offer: list[DetectedFruit], their_offer: list[DetectedFruit]
@@ -352,8 +352,8 @@ class LiveOverlayApp:
             self.trade_hunter.weights.record_feedback(
                 top_their.item.slug, win_pct, top_their.item.trend, accepted=True
             )
-        except Exception:
-            pass
+        except (ValueError, TypeError, AttributeError, OSError) as exc:
+            self.tracer.log(f"HUNTER_FEEDBACK_ERR {type(exc).__name__}: {exc}", console=False)
 
     def _is_overlay_busy(self, *args, **kwargs) -> bool:
         return False
@@ -689,7 +689,7 @@ class LiveOverlayApp:
             return
         try:
             trades_cnt = int(getattr(self.ledger, "total_trades", 0) or 0)
-        except Exception:
+        except (ValueError, TypeError):
             trades_cnt = 0
 
         def _bg() -> None:
@@ -783,8 +783,8 @@ class LiveOverlayApp:
                 )
                 self._market_alert_text = f"🧠 Logic AI trained on {n_samp} trades ({acc_pct}% acc) • Retraining vision ML..."
                 self._market_alert_until = time.time() + 5.0
-        except Exception:
-            pass
+        except Exception as exc:
+            self.tracer.log(f"LIVE_ML_TRAIN_ERR {type(exc).__name__}: {exc}", console=False)
         self.auto_trainer.trigger_retrain_now()
 
     def _on_prices_updated(self, items, status: str) -> None:
@@ -2221,7 +2221,7 @@ class LiveOverlayApp:
         if self._account_menu_win is not None:
             try:
                 self._account_menu_win.close()
-            except Exception:
+            except RuntimeError:
                 pass
         self.auto_trainer.stop()
         self.detector.stop()
@@ -2238,7 +2238,7 @@ def _set_low_process_priority() -> None:
         BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
         k32 = ctypes.windll.kernel32
         k32.SetPriorityClass(k32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
-    except Exception:
+    except (OSError, AttributeError):
         pass
 
 
@@ -2266,7 +2266,7 @@ def _ensure_single_overlay_instance(base_dir: Path) -> None:
     try:
         pid_file.parent.mkdir(parents=True, exist_ok=True)
         pid_file.write_text(str(os.getpid()), encoding="utf-8")
-    except Exception:
+    except OSError:
         pass
 
 

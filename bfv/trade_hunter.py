@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 import threading
@@ -200,8 +201,8 @@ class AIHunterWeightsStore:
                     self.bucket_weights.pop("greedy_25_plus", None)
                 self.samples = max(0, int(raw.get("samples", 0) or 0))
                 self.last_validation_note = str(raw.get("last_validation_note") or "Insufficient history yet")
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            logging.getLogger(__name__).debug("Trade hunter weights load skipped: %s", exc)
 
     def save(self) -> None:
         with self._lock:
@@ -217,7 +218,8 @@ class AIHunterWeightsStore:
         try:
             tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             os.replace(str(tmp), str(self.path))
-        except Exception:
+        except OSError as exc:
+            logging.getLogger(__name__).debug("Trade hunter weights save failed: %s", exc)
             try:
                 if tmp.exists():
                     tmp.unlink()
@@ -1370,7 +1372,7 @@ def ask_local_ai_coach_ollama(
         formatted_lines: list[str] = []
         try:
             obj = json.loads(raw)
-        except Exception:
+        except (json.JSONDecodeError, ValueError):
             obj = None
         if isinstance(obj, dict):
             ads = [str(x).strip() for x in (obj.get("discord_ads") or []) if str(x).strip()]

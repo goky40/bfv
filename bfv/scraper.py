@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import html
 import json
+import logging
 import re
 import threading
 import time
@@ -17,6 +18,7 @@ from PIL import Image
 
 from .models import FruitItem, PriceChange, format_value, normalize_name, parse_value
 
+_log = logging.getLogger(__name__)
 BASE_URL = "https://bloxfruitsvalues.com"
 _KNOWN_SITE_BANNER_IMAGE = "a1/a1653fee76848028980835519727c777.webp"
 
@@ -100,8 +102,8 @@ def _decode_rsc(body: str) -> str:
     for c in chunks:
         try:
             parts.append(json.loads('"' + c + '"'))
-        except Exception:
-            pass
+        except (json.JSONDecodeError, ValueError):
+            continue
     return "".join(parts)
 
 
@@ -144,7 +146,7 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
         start = m.start()
         try:
             obj, _ = decoder.raw_decode(rsc, start)
-        except Exception:
+        except (json.JSONDecodeError, ValueError):
             continue
         if not isinstance(obj, dict):
             continue
@@ -173,7 +175,7 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
                     perm_int = parse_value(perm_str)
                 try:
                     perm_demand = int(perm_obj.get("demand") or 0)
-                except Exception:
+                except (ValueError, TypeError):
                     perm_demand = 0
                 perm_facts = perm_obj.get("facts")
                 if isinstance(perm_facts, list):
@@ -184,7 +186,7 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
         if perm_demand <= 0:
             try:
                 perm_demand = int(obj.get("permDemand") or obj.get("perm_demand") or 0)
-            except Exception:
+            except (ValueError, TypeError):
                 perm_demand = 0
 
         rarity = ""
@@ -200,8 +202,8 @@ def _extract_list_items_from_rsc(rsc: str, default_category: str) -> list[FruitI
         demand = 0
         try:
             demand = int(obj.get("demand") or 0)
-        except Exception:
-            pass
+        except (ValueError, TypeError):
+            demand = 0
 
         category = default_category
         beli_price = 0
@@ -405,8 +407,8 @@ def _normalize_iso_utc(raw_ts: str | None, fallback_dt: datetime) -> str:
         try:
             dt = datetime.fromisoformat(txt).astimezone(timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        except Exception:
-            pass
+        except (ValueError, TypeError):
+            return ""
     return fallback_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -500,7 +502,7 @@ def parse_stock_payload(body: str, fetched_at: datetime | None = None) -> dict[s
     for m in re.finditer(r'\{"id":"(blox-fruit-dealer|mirage-dealer)"', rsc):
         try:
             obj, _ = decoder.raw_decode(rsc, m.start())
-        except Exception:
+        except (json.JSONDecodeError, ValueError):
             continue
         if isinstance(obj, dict) and obj.get("id"):
             dealers[str(obj["id"])] = obj
@@ -549,7 +551,7 @@ async def fetch_live_stock_async(timeout: float = 15.0) -> dict[str, Any]:
                 if resp.status_code == 200 and resp.text:
                     return parse_stock_payload(resp.text)
                 last_err = RuntimeError(f"HTTP {resp.status_code} from {STOCK_URL}")
-            except Exception as exc:
+            except (httpx.HTTPError, OSError, ValueError) as exc:
                 last_err = exc
             await asyncio.sleep(0.4 * (attempt + 1))
     raise RuntimeError(f"Failed to fetch live stock from {STOCK_URL}: {last_err}")
@@ -611,7 +613,8 @@ class PriceCatalog:
                 self._save_cache(items, updated_ts)
             self._set_items(items, updated_ts, "Cached")
             return len(items)
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
+            _log.debug("Price cache load skipped: %s", exc)
             return 0
 
     def _save_cache(self, items: list[FruitItem], updated_at: float) -> None:
@@ -653,8 +656,8 @@ class PriceCatalog:
             from .market_intel import update_compact_price_history
 
             update_compact_price_history(self.cache_dir, items, updated_at)
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            _log.debug("Compact price history update failed: %s", exc)
         try:
             if changed:
                 records = [{"ts": round(updated_at, 3), "catalog_updated_at": round(updated_at, 3),
@@ -671,7 +674,7 @@ class PriceCatalog:
                         try:
                             last_date = str(json.loads(line).get("date", ""))
                             break
-                        except Exception:
+                        except (json.JSONDecodeError, ValueError, AttributeError):
                             continue
                 if last_date == now.strftime("%Y-%m-%d"):
                     return
@@ -709,8 +712,8 @@ class PriceCatalog:
         if self.on_updated:
             try:
                 self.on_updated(items, status)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.debug("Catalog on_updated callback failed: %s", exc)
 
     def all_items(self) -> list[FruitItem]:
         with self._lock:
@@ -739,8 +742,8 @@ class PriceCatalog:
                         r = await client.get(url)
                         if r.status_code == 200:
                             return r.text
-                    except Exception:
-                        pass
+                    except (httpx.HTTPError, OSError) as exc:
+                        _log.debug("Fetch retry %d failed for %s: %s", attempt + 1, url, exc)
                     await asyncio.sleep(0.4 * (attempt + 1))
                 return ""
 
@@ -802,7 +805,7 @@ class PriceCatalog:
                                 with Image.open(dest) as cached_im:
                                     if _is_banner_dimensions(cached_im.width, cached_im.height):
                                         is_bad_cached = True
-                            except Exception:
+                            except OSError:
                                 is_bad_cached = True
                         if is_bad_cached:
                             it.local_icon = ""
@@ -825,8 +828,8 @@ class PriceCatalog:
                                     return
                                 img.save(dest, format="PNG")
                                 it.local_icon = str(dest)
-                        except Exception:
-                            pass
+                        except (httpx.HTTPError, OSError, ValueError) as exc:
+                            _log.debug("Icon download failed for %s: %s", it.slug, exc)
 
                 await asyncio.gather(*(ensure_icon(it) for it in items_by_slug.values()))
 

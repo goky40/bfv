@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json
+import logging
 import os
 import platform
 import socket
@@ -15,6 +16,7 @@ from collections.abc import Callable
 
 import httpx
 
+_log = logging.getLogger(__name__)
 APP_VERSION = "2.3.0"
 DEFAULT_HUB_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co"
 DEFAULT_HUB_PUBLISHABLE_KEY = "sb_publishable_ScaUNbo0WPbOB0kTEWtiQQ_te-pAwsZ"
@@ -34,7 +36,7 @@ def _read_windows_machine_guid() -> str:
         ) as key:
             val, _ = winreg.QueryValueEx(key, "MachineGuid")
             return str(val or "").strip()
-    except Exception:
+    except (OSError, ImportError):
         return ""
 
 
@@ -48,7 +50,7 @@ def compute_machine_signature() -> str:
     host = ""
     try:
         host = socket.gethostname().strip().lower()
-    except Exception:
+    except OSError:
         host = ""
     seed = f"bfv-hub-v1|{guid or 'fallback'}|{host}"
     return hashlib.sha256(seed.encode("utf-8")).hexdigest()
@@ -58,7 +60,7 @@ def get_desktop_device_label() -> str:
     try:
         node = platform.node().strip() or "Windows-PC"
         return f"BFV App ({node})"[:60]
-    except Exception:
+    except (OSError, RuntimeError):
         return "BFV Windows App"
 
 
@@ -83,8 +85,8 @@ class WebSyncClient:
             try:
                 if self.token_path.exists():
                     return self.token_path.read_text(encoding="utf-8").strip()
-            except Exception:
-                pass
+            except OSError as exc:
+                _log.debug("Failed reading web sync token: %s", exc)
             return ""
 
     def save_token(self, token: str) -> None:
@@ -104,8 +106,8 @@ class WebSyncClient:
             try:
                 if self.state_path.exists():
                     return json.loads(self.state_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                _log.debug("Failed reading web sync state: %s", exc)
             return {}
 
     def save_state(self, state: dict[str, Any]) -> None:
@@ -173,7 +175,7 @@ class WebSyncClient:
                 err = str(data.get("error") or f"HTTP {resp.status_code}")
                 return False, data, f"BFV Hub error: {err}"
             return True, data, "OK"
-        except Exception as exc:
+        except (httpx.HTTPError, OSError, ValueError) as exc:
             return False, {}, f"Network error contacting BFV Hub: {exc}"
 
     def sync_bag(
@@ -325,7 +327,7 @@ class WebSyncClient:
                 raw = self.rfile.read(min(length, 16384))
                 try:
                     data = json.loads(raw.decode("utf-8"))
-                except Exception:
+                except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
                     data = {}
                 tok = str(data.get("sync_token") or "").strip()
                 email = str(data.get("email") or "").strip()
@@ -364,8 +366,8 @@ class WebSyncClient:
             finally:
                 try:
                     server_ref.server_close()
-                except Exception:
-                    pass
+                except OSError as exc:
+                    _log.debug("Callback server close error: %s", exc)
             res = server_ref._received or (False, "Timed out waiting for browser Gmail login")
             on_done(*res)
 

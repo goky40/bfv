@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import random
 import threading
 import time
@@ -22,6 +23,7 @@ from .ml_model import (
 from .scraper import PriceCatalog
 
 THREAD_PRIORITY_LOWEST = -2
+_log = logging.getLogger(__name__)
 ML_HOLDOUT_SEED = 73129
 
 
@@ -30,8 +32,8 @@ def _set_lowest_thread_priority() -> None:
     try:
         k32 = ctypes.windll.kernel32
         k32.SetThreadPriority(k32.GetCurrentThread(), THREAD_PRIORITY_LOWEST)
-    except Exception:
-        pass
+    except (OSError, AttributeError) as exc:
+        _log.debug("Could not lower trainer thread priority: %s", exc)
 
 
 def audit_ml_models(
@@ -309,8 +311,8 @@ class AutoMLTrainer:
                 for p in sdir.rglob("*.png"):
                     if p.stat().st_mtime > model_mtime + 1.0:
                         newer += 1
-            except Exception:
-                pass
+            except OSError as exc:
+                _log.debug("Failed scanning training dir %s: %s", sdir, exc)
         return newer
 
     def _load_ledger(self) -> set[str]:
@@ -319,7 +321,7 @@ class AutoMLTrainer:
         try:
             data = json.loads(self.ledger_path.read_text(encoding="utf-8"))
             return set(str(x) for x in data.get("files", []))
-        except Exception:
+        except (OSError, json.JSONDecodeError, ValueError, TypeError):
             return set()
 
     def _save_ledger(self) -> None:
@@ -331,8 +333,8 @@ class AutoMLTrainer:
                 encoding="utf-8",
             )
             tmp.replace(self.ledger_path)
-        except Exception:
-            pass
+        except OSError as exc:
+            _log.debug("Failed saving trainer ledger: %s", exc)
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -353,8 +355,8 @@ class AutoMLTrainer:
         if self.on_status:
             try:
                 self.on_status(msg)
-            except Exception:
-                pass
+            except Exception as exc:
+                _log.debug("Trainer status callback failed: %s", exc)
 
     def _scan_new_screenshots(self) -> int:
         if not self.shots_dir.exists():
@@ -455,8 +457,8 @@ class AutoMLTrainer:
                 tmp = self.audit_report_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(self.audit_report_path)
-            except Exception:
-                pass
+            except OSError as exc:
+                _log.debug("Failed writing trainer audit report: %s", exc)
             with self.detector._lock:
                 self.detector.new_samples_count = 0
             self._last_train_ts = time.monotonic()
