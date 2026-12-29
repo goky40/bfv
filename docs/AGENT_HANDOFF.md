@@ -1,6 +1,16 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
-## Backup, Full Clean-Code/Perf Pass, Screenshot Visibility & Final v2.3.0 Release — In Progress, 2026-12-29 02:06 Africa/Cairo (+02:00)
+## Hotfix: Restore `_is_overlay_busy` Fixing `run.bat` Startup Crash — Done, 2026-12-29 02:14 Africa/Cairo (+02:00)
+
+- **السبب الجذري:** أثناء تنظيف الكود في `579544d` تم حذف الدالة `_is_overlay_busy` من `main.py` بينما لا تزال تُمرّر إلى `AutoMLTrainer(..., is_busy_fn=self._is_overlay_busy)` في `main.py:227`، ما سبب `AttributeError` عند تشغيل `run.bat`.
+- **الإصلاح:** استعادة `_is_overlay_busy(self, *args, **kwargs) -> bool: return False` في `main.py`.
+- **الفحوصات المنفذة فعلياً:**
+  - `.\.venv\Scripts\python.exe -m py_compile main.py`: نجاح (`EXIT=0`).
+  - اختبار تشغيل حي عبر `main.py` لمدة `4.5s`: بقي يعمل بدون أخطاء (`PYTHON_MAIN_RC: None`).
+  - اختبار تشغيل حي عبر `.venv\Scripts\pythonw.exe live_runner.py` (نفس مسار `run.bat`) لمدة `5s`: `live_runner.py` والعملية الفرعية `main.py` عملا بثبات ثم أُغلِقا بـ `taskkill /T /F` لترك الجهاز نظيفاً.
+- **معلّق:** إعادة بناء `dist\BFV-Overlay.exe` بعد هذا الـ hotfix ثم رفع ونشر GitHub Release `v2.3.0` (المسودة الحالية غير منشورة) وتحديث جدول `public.app_releases` على Supabase ليظهر `v2.3.0` في زر التحميل على الموقع.
+
+## Backup, Full Clean-Code/Perf Pass, Screenshot Visibility & Final v2.3.0 Release — Code Deployed, EXE Rebuild Pending, 2026-12-29 02:06 Africa/Cairo (+02:00)
 
 - **النسخة الاحتياطية الكاملة (`backups/2026-12-29_pre_clean/` — مستبعدة عبر `.gitignore`):**
   - `bfv_git_all_branches_tags.bundle` (`32.96 MB`, تم التحقق عبر `git bundle verify`: سليم ويشمل كل الفروع والـ tags الـ 36).

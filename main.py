@@ -354,6 +354,9 @@ class LiveOverlayApp:
         except Exception:
             pass
 
+    def _is_overlay_busy(self, *args, **kwargs) -> bool:
+        return False
+
     def _open_calculator_from_tray(self) -> None:
         """Open Control Menu directly onto the W/F/L Trade Calculator tab."""
         self._open_account_menu()
