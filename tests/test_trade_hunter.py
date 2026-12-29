@@ -1033,7 +1033,7 @@ class TestTradeHunter(unittest.TestCase):
 
             win = AccountControlMenu(base_dir=tdir, catalog_getter=lambda: cat)
             try:
-                with patch("bfv.account_menu.httpx.get", return_value=_ImgResp()) as mock_get:
+                with patch("bfv.ui.tabs.hunter_tab.httpx.get", return_value=_ImgResp()) as mock_get:
                     # 1) Valid square local icon loads immediately with 0 HTTP calls
                     pm_yl = win._load_slot_pixmap(yl, size=24)
                     self.assertIsNotNone(pm_yl)
