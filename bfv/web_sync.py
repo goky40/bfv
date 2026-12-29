@@ -10,7 +10,8 @@ import socket
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import httpx
 

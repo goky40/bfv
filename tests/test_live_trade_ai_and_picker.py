@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from bfv.advisor import InventoryTracker, TradeAdvice, TradeAdvisor, TradePattern, evaluate_trade
+from bfv.advisor import InventoryTracker, TradeAdvisor, TradePattern, evaluate_trade
 from bfv.behavior_ai import TradeBehaviorAI
 from bfv.detector import DetectionStabilizer, FruitDetector
 from bfv.logic_auditor import LogicAuditor

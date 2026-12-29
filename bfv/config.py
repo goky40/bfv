@@ -5,7 +5,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
+from collections.abc import Iterable
 
 SCHEDULE_PRESETS_SEC: dict[str, int | None] = {
     "realtime": 300,           # 5 minutes

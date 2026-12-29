@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .models import DetectedFruit, FruitItem
 
@@ -45,7 +46,7 @@ class TradeLogicModel:
 
     def predict_prob(self, feats: list[float]) -> float:
         z = self.bias
-        for w, x in zip(self.weights, feats):
+        for w, x in zip(self.weights, feats, strict=False):
             z += w * float(x)
         return max(0.02, min(0.96, self._sigmoid(z)))
 
@@ -160,7 +161,7 @@ WIN_BUCKETS: tuple[tuple[str, float, float, float, float], ...] = (
 
 
 def _bucket_for_win_pct(win_pct: float) -> tuple[str, float, float]:
-    for bid, lo, hi, prior_p, pay_r in WIN_BUCKETS:
+    for bid, _lo, hi, prior_p, pay_r in WIN_BUCKETS:
         if win_pct < hi:
             return bid, prior_p, pay_r
     bid, _, _, prior_p, pay_r = WIN_BUCKETS[-1]
@@ -712,7 +713,7 @@ class TradeBehaviorAI:
                     weight = (2.0 if is_completed else 1.0) + fast_bonus
                     # Monotonic Bayesian update: if opponent accepted `win_pct`, they would ALSO accept
                     # even fairer/tighter offers (<= win_pct) with 0.5x spillover confidence!
-                    for b_name, b_lo, b_hi, _, _ in WIN_BUCKETS:
+                    for b_name, _b_lo, b_hi, _, _ in WIN_BUCKETS:
                         gb = self.bucket_stats.setdefault(b_name, {"pos": 0.0, "neg": 0.0})
                         tb = tb_map.setdefault(b_name, {"pos": 0.0, "neg": 0.0})
                         if b_name == bid:

@@ -104,7 +104,6 @@ def summarize_error_logs(base_dir: Path, max_trace_lines: int = 35) -> dict[str,
 
 
 def _resolve_fruit_slugs(text: str, catalog_items: list | None = None) -> list[str]:
-    low = text.lower()
     found: list[str] = []
     for ar, en in ARABIC_FRUIT_ALIASES.items():
         if ar in text and en not in {"perm"}:
@@ -115,9 +114,8 @@ def _resolve_fruit_slugs(text: str, catalog_items: list | None = None) -> list[s
         norm_txt = normalize_name(text)
         for it in catalog_items:
             nm = normalize_name(it.name)
-            if nm and len(nm) >= 3 and re.search(rf"\b{re.escape(nm)}\b", norm_txt):
-                if it.slug not in found:
-                    found.append(it.slug)
+            if nm and len(nm) >= 3 and re.search(rf"\b{re.escape(nm)}\b", norm_txt) and it.slug not in found:
+                found.append(it.slug)
     return found
 
 
@@ -212,27 +210,23 @@ def parse_natural_instruction(text: str, catalog_items: list | None = None) -> d
     # 4) Feature toggles (Autopilot, Audio, Chat, Quota Guard, Liquidity WIN)
     is_off = any(w in low for w in ("اقفل", "عطل", "أوقف", "اوقف", "off", "disable", "stop", "الغ"))
     is_on = any(w in low for w in ("شغل", "فعّل", "فعل", "افتح", "on", "enable", "start"))
-    if any(w in low for w in ("autopilot", "تلقائي", "اوتو")):
-        if is_off or is_on:
-            val = not is_off if is_off else True
-            cfg_updates["ai_autopilot"] = val
-            notes.append(f"AI Autopilot ← {'ON' if val else 'OFF'}")
-    if any(w in low for w in ("صوت", "audio", "نغمة")):
-        if is_off or is_on:
-            val = not is_off if is_off else True
-            cfg_updates["smart_audio_enabled"] = val
-            notes.append(f"الصوت الذكي ← {'ON' if val else 'OFF'}")
-    if any(w in low for w in ("شات", "chat")):
-        if is_off or is_on:
-            val = not is_off if is_off else True
-            cfg_updates["chat_enabled"] = val
-            notes.append(f"وضع الشات ← {'ON' if val else 'OFF'}")
-    if any(w in low for w in ("حصة", "quota", "كوتا")):
-        if is_off or is_on:
-            val = not is_off if is_off else True
-            cfg_updates["smart_quota_guard"] = val
-            acc_overrides["smart_quota_guard"] = val
-            notes.append(f"حماية الحصة ← {'ON' if val else 'OFF'}")
+    if any(w in low for w in ("autopilot", "تلقائي", "اوتو")) and (is_off or is_on):
+        val = not is_off if is_off else True
+        cfg_updates["ai_autopilot"] = val
+        notes.append(f"AI Autopilot ← {'ON' if val else 'OFF'}")
+    if any(w in low for w in ("صوت", "audio", "نغمة")) and (is_off or is_on):
+        val = not is_off if is_off else True
+        cfg_updates["smart_audio_enabled"] = val
+        notes.append(f"الصوت الذكي ← {'ON' if val else 'OFF'}")
+    if any(w in low for w in ("شات", "chat")) and (is_off or is_on):
+        val = not is_off if is_off else True
+        cfg_updates["chat_enabled"] = val
+        notes.append(f"وضع الشات ← {'ON' if val else 'OFF'}")
+    if any(w in low for w in ("حصة", "quota", "كوتا")) and (is_off or is_on):
+        val = not is_off if is_off else True
+        cfg_updates["smart_quota_guard"] = val
+        acc_overrides["smart_quota_guard"] = val
+        notes.append(f"حماية الحصة ← {'ON' if val else 'OFF'}")
 
     # 5) Soft Buy/Sell/Upgrade fruit targets
     slugs = _resolve_fruit_slugs(raw, catalog_items)

@@ -842,7 +842,6 @@ class FruitDetector:
             return None, 0.0
 
         with self._lock:
-            amap = self._alias_map
             choices = self._alias_choices
             alias_candidates = self._alias_candidates
 
@@ -918,10 +917,9 @@ class FruitDetector:
                 continue
             c = float(conf)
             val = int(digits)
-            if 1 <= val <= 999 and c >= 0.62 and (val <= 30 or c >= 0.88):
-                if c > best_conf:
-                    best_conf = c
-                    best_val = val
+            if 1 <= val <= 999 and c >= 0.62 and (val <= 30 or c >= 0.88) and c > best_conf:
+                best_conf = c
+                best_val = val
         return best_val
 
     def read_card_ocr(self, card_bgr: np.ndarray) -> tuple[FruitItem | None, float, int, str]:
@@ -1027,9 +1025,8 @@ class FruitDetector:
         for pf_c, pf_q, pf_hq in self._pending_feats:
             if pf_hq != has_qty:
                 continue
-            if float(np.dot(pf_c, card_feat)) >= 0.90:
-                if not has_qty or float(np.dot(pf_q, qty_feat)) >= 0.72:
-                    return True
+            if float(np.dot(pf_c, card_feat)) >= 0.90 and (not has_qty or float(np.dot(pf_q, qty_feat)) >= 0.72):
+                return True
         return False
 
     def drain_treasure_ocr_results(self) -> list[DetectedFruit]:
@@ -1354,9 +1351,7 @@ class FruitDetector:
                 y + int(bh * 0.70) : y + int(bh * 0.95),
                 x + int(bw * 0.28) : x + int(bw * 0.72),
             ]
-            if btn_zone.size == 0 or float(btn_zone.mean()) < 0.12:
-                return False
-            return True
+            return not (btn_zone.size == 0 or float(btn_zone.mean()) < 0.12)
 
         def _validate_box_chat_safe(x: int, y: int, bw: int, bh: int) -> bool:
             if bw < int(sw * 0.20) or bh < int(sh * 0.25):
@@ -1398,9 +1393,7 @@ class FruitDetector:
                 y + int(bh * 0.70) : y + int(bh * 0.95),
                 x + int(bw * 0.28) : x + int(bw * 0.72),
             ]
-            if btn_zone.size == 0 or float(btn_zone.mean()) < 0.12:
-                return False
-            return True
+            return not (btn_zone.size == 0 or float(btn_zone.mean()) < 0.12)
 
         best_box: tuple[int, int, int, int] | None = None
         best_area = 0
@@ -1812,9 +1805,12 @@ class FruitDetector:
         compact = re.sub(r"[^a-z]", "", full)
         if any(k in compact for k in ("tradecancel", "cancelled", "canceled")):
             return "cancelled"
-        if any(k in compact for k in ("tradecompleted", "tradecomplete", "tradesuccess", "completed")):
-            if "not" not in compact and "cancel" not in compact:
-                return "completed"
+        if (
+            any(k in compact for k in ("tradecompleted", "tradecomplete", "tradesuccess", "completed"))
+            and "not" not in compact
+            and "cancel" not in compact
+        ):
+            return "completed"
         return ""
 
     def detect_trade_outcome_toast(self, frame_bgr: np.ndarray, sync: bool = False) -> str:
@@ -2659,25 +2655,7 @@ class DetectionStabilizer:
                 prev_verified = prev.method in {"hybrid", "ocr"}
                 new_verified = det.method in {"hybrid", "ocr"}
 
-                if prev_verified and not new_verified and same_pixels:
-                    merged = DetectedFruit(
-                        bbox=stable_bbox,
-                        item=prev.item,
-                        quantity=prev.quantity,
-                        confidence=prev.confidence,
-                        method=prev.method,
-                        raw_ocr=prev.raw_ocr,
-                    )
-                    next_tracks.append(
-                        _TrackedCard(
-                            detection=merged,
-                            card_feat=tr.card_feat,
-                            qty_feat=tr.qty_feat,
-                            has_qty=tr.has_qty,
-                            missed_frames=0,
-                        )
-                    )
-                elif not prev_verified and not new_verified and same_pixels and prev.confidence >= det.confidence - 0.04:
+                if prev_verified and not new_verified and same_pixels or not prev_verified and not new_verified and same_pixels and prev.confidence >= det.confidence - 0.04:
                     merged = DetectedFruit(
                         bbox=stable_bbox,
                         item=prev.item,
@@ -2729,19 +2707,21 @@ class DetectionStabilizer:
         for idx, tr in enumerate(self._tracks):
             if idx in used_tracks:
                 continue
-            if tr.missed_frames + 1 <= self.grace_frames:
-                if all(_iou(tr.detection.bbox, nt.detection.bbox) < 0.35 for nt in next_tracks):
-                    cur_c, cur_q, cur_hq = self._extract_slot_feats(frame_bgr, tr.detection.bbox)
-                    if self._same_card_pixels(tr, cur_c, cur_q, cur_hq) or (diff < 12.0 and tr.missed_frames == 0):
-                        next_tracks.append(
-                            _TrackedCard(
-                                detection=tr.detection,
-                                card_feat=tr.card_feat,
-                                qty_feat=tr.qty_feat,
-                                has_qty=tr.has_qty,
-                                missed_frames=tr.missed_frames + 1,
-                            )
+            if (
+                tr.missed_frames + 1 <= self.grace_frames
+                and all(_iou(tr.detection.bbox, nt.detection.bbox) < 0.35 for nt in next_tracks)
+            ):
+                cur_c, cur_q, cur_hq = self._extract_slot_feats(frame_bgr, tr.detection.bbox)
+                if self._same_card_pixels(tr, cur_c, cur_q, cur_hq) or (diff < 12.0 and tr.missed_frames == 0):
+                    next_tracks.append(
+                        _TrackedCard(
+                            detection=tr.detection,
+                            card_feat=tr.card_feat,
+                            qty_feat=tr.qty_feat,
+                            has_qty=tr.has_qty,
+                            missed_frames=tr.missed_frames + 1,
                         )
+                    )
 
         self._tracks = next_tracks
         stable_dets = [t.detection for t in self._tracks]

@@ -455,21 +455,31 @@ class AITradeHunter:
             if sum(e[2] * e[1] for e in sub[:max_slots]) < min_offer:
                 continue
 
-            # Bounded DFS (up to 180 combos per target)
+            # Bounded DFS (up to 180 combos per target) — explicit args avoid loop-closure capture (B023)
             found_cands: list[tuple[list[tuple[FruitItem, int]], int, int]] = []
 
-            def _dfs(idx: int, slots_left: int, cur_val: int, cur_beli: int, chosen: list[tuple[FruitItem, int]]) -> None:
-                if len(found_cands) >= 180:
+            def _dfs(
+                idx: int,
+                slots_left: int,
+                cur_val: int,
+                cur_beli: int,
+                chosen: list[tuple[FruitItem, int]],
+                _sub=sub,
+                _found=found_cands,
+                _min_o=min_offer,
+                _max_o=max_offer,
+            ) -> None:
+                if len(_found) >= 180:
                     return
-                if chosen and min_offer <= cur_val <= max_offer:
-                    found_cands.append((list(chosen), cur_val, cur_beli))
-                if slots_left <= 0 or idx >= len(sub):
+                if chosen and _min_o <= cur_val <= _max_o:
+                    _found.append((list(chosen), cur_val, cur_beli))
+                if slots_left <= 0 or idx >= len(_sub):
                     return
-                it, max_q, val, beli = sub[idx]
+                it, max_q, val, beli = _sub[idx]
                 max_take = min(max_q, slots_left)
                 for cnt in range(max_take, 0, -1):
                     nv = cur_val + val * cnt
-                    if nv > max_offer:
+                    if nv > _max_o:
                         continue
                     chosen.append((it, cnt))
                     _dfs(idx + 1, slots_left - cnt, nv, cur_beli + beli * cnt, chosen)

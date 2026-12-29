@@ -1,7 +1,6 @@
 """Unit tests for Economy & Catalog in Patch 5 - no Roblox/GUI required."""
 
 import sys
-import os
 import unittest
 from pathlib import Path
 

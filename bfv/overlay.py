@@ -5,7 +5,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING
+from collections.abc import Callable
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -27,6 +28,9 @@ from .models import (
 from .overlay_recorder import OverlayRecorder
 from .search_helper import FillQueueSnapshot
 from .config import DEFAULT_HOTKEYS, format_hotkey_spec, parse_hotkey_spec
+
+if TYPE_CHECKING:
+    from .trade_ledger import QuotaStatus, ShieldAlert
 
 # Windows Extended Style flags for click-through transparent overlay
 GWL_EXSTYLE = -20
@@ -457,10 +461,13 @@ class LiveOverlayWindow(QWidget):
 
         for action, (vk, need_ctrl, need_alt, need_shift) in self._hotkey_specs.items():
             # Bare number keys (1..9) only swap trade suggestions while in a trade and not typing in +Search
-            if action in select_idx and not (need_ctrl or need_alt or need_shift):
-                if not in_trade_ctx or typing_search:
-                    self._last_key_state[action] = False
-                    continue
+            if (
+                action in select_idx
+                and not (need_ctrl or need_alt or need_shift)
+                and (not in_trade_ctx or typing_search)
+            ):
+                self._last_key_state[action] = False
+                continue
             mods_ok = (
                 ctrl_down == need_ctrl
                 and alt_down == need_alt

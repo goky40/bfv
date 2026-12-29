@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import re
@@ -12,7 +11,7 @@ import threading
 import time
 from io import BytesIO
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 
 import httpx
 from PIL import Image
@@ -103,8 +102,8 @@ INTERNAL_SANDBOX_MODE = "__internal__"
 
 def discover_browsers() -> list[tuple[str, str]]:
     """Return list of (label, exe_path) for installed official Chromium browsers on Windows."""
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    pfx86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    pf = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    pfx86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
     local = os.environ.get("LOCALAPPDATA", "")
 
     candidates = [
@@ -724,9 +723,7 @@ class CashPriceMenuDialog(QDialog):
         filtered: list[FruitItem] = []
         for it in items:
             qty = int(stock.get(it.slug, 0) or 0)
-            if cat_filter == "My Active Bag" and qty <= 0:
-                continue
-            elif cat_filter in {"Fruits", "Skins", "Limiteds", "Gamepasses"} and it.category != cat_filter:
+            if cat_filter == "My Active Bag" and qty <= 0 or cat_filter in {"Fruits", "Skins", "Limiteds", "Gamepasses"} and it.category != cat_filter:
                 continue
             if not self._matches_search(it, query):
                 continue
@@ -2469,15 +2466,7 @@ class AccountControlMenu(QWidget):
         shown = []
         for r in all_rows:
             qty = int(stock.get(r.item.slug, 0) or 0)
-            if flt == "My Active Bag" and qty <= 0:
-                continue
-            elif flt == "Movers (Changed)" and not (r.last_delta_bfv or r.delta_7d_bfv):
-                continue
-            elif flt == "🔥 Likely Rising" and "Likely Rising" not in r.forecast_signal:
-                continue
-            elif flt == "⚠️ Drop Risk" and "Drop Risk" not in r.forecast_signal:
-                continue
-            elif flt in {"Fruits", "Skins", "Limiteds", "Gamepasses"} and r.item.category != flt:
+            if flt == "My Active Bag" and qty <= 0 or flt == "Movers (Changed)" and not (r.last_delta_bfv or r.delta_7d_bfv) or flt == "🔥 Likely Rising" and "Likely Rising" not in r.forecast_signal or flt == "⚠️ Drop Risk" and "Drop Risk" not in r.forecast_signal or flt in {"Fruits", "Skins", "Limiteds", "Gamepasses"} and r.item.category != flt:
                 continue
             if not self._matches_item_query(r.item, q):
                 continue
@@ -3183,7 +3172,7 @@ class AccountControlMenu(QWidget):
             tmp.replace(dest)
             if item is not None and hasattr(item, "local_icon"):
                 try:
-                    setattr(item, "local_icon", str(dest))
+                    item.local_icon = str(dest)
                 except Exception:
                     pass
             self._icon_cached.emit(clean_slug)
@@ -4415,18 +4404,10 @@ class AccountControlMenu(QWidget):
         """Open a clean dialog showing every fruit & cash value inside this account's bag."""
         uid = str(entry.get("user_id") or "").strip()
         uname = str(entry.get("username") or entry.get("key") or "Account")
-        stock = self._get_stock_for_uid(uid)
-        cat = self._get_catalog()
         cfg = load_config(self.cfg_path)
         mode = cfg.default_price_mode
         if self.state_getter is not None:
             mode = str(self.state_getter().get("price_mode") or mode)
-        kit = cat.get_by_slug("kitsune")
-        bench = CashBenchmark(
-            kitsune_bfv=kit.physical_value if kit else 0,
-            anchor_price_egp=float(cfg.anchor_price_egp),
-            usdt_to_egp=float(cfg.usdt_to_egp),
-        )
 
         dlg = QDialog(self)
         dlg.setWindowTitle(f"🎒 Saved Bag — @{uname}")

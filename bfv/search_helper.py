@@ -154,7 +154,7 @@ def _edit_distance_le1(a: str, b: str) -> bool:
     if abs(la - lb) > 1:
         return False
     if la == lb:
-        diffs = sum(1 for ca, cb in zip(a, b) if ca != cb)
+        diffs = sum(1 for ca, cb in zip(a, b, strict=True) if ca != cb)
         return diffs <= 1
     # Ensure la < lb (1 insertion in b)
     if la > lb:
@@ -1496,7 +1496,7 @@ class TradeFillQueue:
                     s_sub = f"Already visible under '{nxt.search_text}' — NO extra typing!"
                 else:
                     s_title = f"📋 Ctrl+V [{placed_n + 1}/{len(steps_copy)}]: '{nxt.search_text}' → {nxt.item.name}"
-                    s_sub = nxt.collision_hint or f"Paste Ctrl+V or press [F1] (auto-clears & types!)"
+                    s_sub = nxt.collision_hint or "Paste Ctrl+V or press [F1] (auto-clears & types!)"
             else:
                 a_state = "READY"
                 s_title = ""

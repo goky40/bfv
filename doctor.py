@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 import tempfile
 import threading
 import time
@@ -389,7 +388,7 @@ def run_doctor(base_dir: Path, auto_fix: bool = False) -> int:
         store.set_overrides({"anchor_price_egp": 95.0})
         store.set_targets(["kitsune"], ["dragon"], "kitsune")
         stock_test = {"kitsune": 1, "dragon": 2}
-        basis = store.capture_baseline(stock_test, cat, "physical", "estimated_first_scan")
+        store.capture_baseline(stock_test, cat, "physical", "estimated_first_scan")
         summary = compute_account_economy_summary(stock_test, [], store.data, cat, "physical", CashBenchmark(kitsune_bfv=100_000_000))
         if summary["current_inventory_bfv"] > 0 and summary["baseline_status"] == "estimated":
             _ok(f"Economy summary computed successfully (Inventory BFV: {summary['current_inventory_bfv']})")

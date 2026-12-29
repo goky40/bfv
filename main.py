@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.fonts=false")
 
@@ -309,7 +310,7 @@ class LiveOverlayApp:
         self._apply_active_account_economy()
         threading.Thread(target=self._startup_train_logic_ai, daemon=True).start()
         self.tracer.log(
-            f"TRADE_COMPLETED_HUNTER_SYNC",
+            "TRADE_COMPLETED_HUNTER_SYNC",
             console=False,
         )
 
@@ -1579,7 +1580,6 @@ class LiveOverlayApp:
                     # Keep overlays and trade logic in sync with the same live offer snapshot.
                     # Filter out retained offers from _last_their_offer to preserve
                     # confidence 0.74..0.79 eligibility; only keep non-retained copies.
-                    retained = [d for d in their_offer if d.is_retained]
                     non_retained = [d for d in their_offer if not d.is_retained]
                     analysis.detections = [
                         d for d in analysis.detections

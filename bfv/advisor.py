@@ -9,11 +9,18 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .models import DetectedFruit, FruitItem, classify_trend_risk, format_value
+from .models import (
+    CashBenchmark,
+    DetectedFruit,
+    FruitItem,
+    classify_trend_risk,
+    compute_cash_valuation,
+    format_value,
+)
 from .scraper import PriceCatalog
 
 if TYPE_CHECKING:
@@ -726,7 +733,7 @@ class TradeAdvisor:
 
         def score(p: TradePattern) -> float:
             s = 0.0
-            for it, cnt in p.items:
+            for it, _cnt in p.items:
                 slug = it.slug.lower()
                 if slug in buy_set:
                     s += 2.0
@@ -739,16 +746,14 @@ class TradeAdvisor:
                         s += 2.0
                     if inv_stock.get(it.slug, 0) >= 2:
                         s += 1.2
-                elif strat == "guaranteed_win":
-                    if it.is_weak():
-                        s += 0.6
+                elif strat == "guaranteed_win" and it.is_weak():
+                    s += 0.6
             if strat == "sell_liquidate" and sum(c for _, c in p.items) >= 2:
                 s += 1.0
             if strat == "upgrade_ladder" and p.target_item is not None and p.target_item.slug.lower() == goal:
                 s += 4.0
-            if strat == "buy_accumulate" and their_list:
-                if any((d.item.slug.lower() in buy_set) or d.item.is_hot() for d in their_list):
-                    s += 1.5
+            if strat == "buy_accumulate" and their_list and any((d.item.slug.lower() in buy_set) or d.item.is_hot() for d in their_list):
+                s += 1.5
             return s
 
         scored = [(score(p), i, p) for i, p in enumerate(out_patterns)]
@@ -2020,7 +2025,6 @@ class TradeAdvisor:
             used_slots = 0
             add_val = 0
             add_beli = 0
-            has_spec = False
             for it, avail, val, beli in ordered:
                 if used_slots >= k:
                     break
@@ -2034,8 +2038,6 @@ class TradeAdvisor:
                 used_slots += cap_this
                 add_val += val * cap_this
                 add_beli += beli * cap_this
-                if _is_special_item(it):
-                    has_spec = True
             if not chosen:
                 return None
             return TradePattern(
@@ -2841,7 +2843,7 @@ class TradeAdvisor:
                 )
                 if openers:
                     headline = (
-                        f"YOUR OPENING OFFERS (Chat OFF • Put first, see theirs):"
+                        "YOUR OPENING OFFERS (Chat OFF • Put first, see theirs):"
                         if your_total == 0
                         else f"ADD TO YOUR OFFER ({format_value(your_total)} • Chat OFF):"
                     )

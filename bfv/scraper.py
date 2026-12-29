@@ -9,7 +9,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import httpx
 from PIL import Image
@@ -746,7 +747,7 @@ class PriceCatalog:
             tasks = [get_text(u) for _, u in LIST_ENDPOINTS] + [get_text(SITEMAP_URL)]
             results = await asyncio.gather(*tasks)
 
-            for (cat, _), html_body in zip(LIST_ENDPOINTS, results[:-1]):
+            for (cat, _), html_body in zip(LIST_ENDPOINTS, results[:-1], strict=True):
                 if not html_body:
                     continue
                 rsc = _decode_rsc(html_body)

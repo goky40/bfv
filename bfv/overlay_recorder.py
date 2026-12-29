@@ -64,13 +64,12 @@ class OverlayRecorder:
         try:
             mode = "w" if truncate else "a"
             with self._lock:
-                if not truncate and self._event_count >= self.max_events:
+                if not truncate and self._event_count >= self.max_events and self.log_path.exists():
                     # Keep log compact by trimming older half
-                    if self.log_path.exists():
-                        lines = self.log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-                        keep = lines[-(self.max_events // 2) :]
-                        self.log_path.write_text("\n".join(keep) + "\n", encoding="utf-8")
-                        self._event_count = len(keep)
+                    lines = self.log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    keep = lines[-(self.max_events // 2) :]
+                    self.log_path.write_text("\n".join(keep) + "\n", encoding="utf-8")
+                    self._event_count = len(keep)
                 with self.log_path.open(mode, encoding="utf-8") as f:
                     f.write(json.dumps(payload, ensure_ascii=False) + "\n")
                 self._event_count = 1 if truncate else (self._event_count + 1)
