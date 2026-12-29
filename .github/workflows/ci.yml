@@ -1,0 +1,56 @@
+name: CI Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-quality:
+    name: Python Lint, Smoke & Unit Tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies + ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff
+      - name: Ruff static check (critical rules)
+        run: ruff check main.py live_runner.py doctor.py bfv scripts tests
+      - name: Compile check
+        run: python -m compileall -q main.py live_runner.py doctor.py bfv scripts
+      - name: Offscreen smoke check
+        run: python scripts/smoke_check.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+  web-quality:
+    name: Web TypeScript Strict & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+      - run: npm run build
+      - name: Verify no unsafe-eval CSP and clean bundle
+        run: |
+          grep -q "Content-Security-Policy" dist/index.html
+          ! grep -q "unsafe-eval" dist/index.html
+          ! grep -rnE "new Function\(|service_role" dist/assets/ --exclude="vendor-*"
