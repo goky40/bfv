@@ -1286,7 +1286,9 @@ class FruitDetector(TradeWindowMixin, ToastsMixin):
         top_frac = float(thumb_rows[0]) / th_h
         bot_frac = float(thumb_rows[-1]) / th_h
         if top_frac <= 0.10 and bot_frac >= 0.88:
-            return "single_page"
+            # Bright rails/borders can span the full track height on scrollable bags;
+            # only treat as single_page when <= 4 cards are visible.
+            return "single_page" if 0 < visible_cards <= 4 else ""
         if top_frac <= 0.10:
             return "top"
         if bot_frac >= 0.88:
@@ -1332,6 +1334,16 @@ class FruitDetector(TradeWindowMixin, ToastsMixin):
             rx0, ry0, rx1, ry1 = items_roi
             sub_boxes = self.find_card_boxes(frame_bgr[ry0:ry1, rx0:rx1])
             boxes = [(bx + rx0, by + ry0, bw, bh) for (bx, by, bw, bh) in sub_boxes]
+        elif not trade_mode and orig_w >= 1200 and orig_h >= 650:
+            # Normal 3D gameplay (no Trade box, no Treasure tab, no manual F6 Trade Mode):
+            # skip expensive full-4K card contour scan to cut idle CPU dramatically.
+            self.last_raw_box_count = 0
+            return FrameAnalysis(
+                detections=[],
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                frame_size=(orig_w, orig_h),
+                active_tab=active_tab,
+            )
         else:
             boxes = self.find_card_boxes(frame_bgr)
         detections: list[DetectedFruit] = []

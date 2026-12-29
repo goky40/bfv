@@ -474,8 +474,9 @@ class AutoMLTrainer:
 
     def _loop(self) -> None:
         _set_lowest_thread_priority()
-        # Small initial delay so startup stays instant
-        self._manual_event.wait(timeout=4.0)
+        cv2.setNumThreads(1)
+        # Initial delay so startup & Roblox launch stay instant and cool
+        self._manual_event.wait(timeout=15.0)
 
         while not self._stop_event.is_set():
             manual = self._manual_event.is_set()
@@ -511,7 +512,7 @@ class AutoMLTrainer:
             elif new_from_shots > 0:
                 should_train = True
                 reason = f"+{new_from_shots} screenshot crops"
-            elif disk_newer >= 4 and cooldown_ready and not self.is_busy_fn():
+            elif disk_newer >= 25 and cooldown_ready and not self.is_busy_fn():
                 should_train = True
                 reason = f"+{disk_newer} untrained real crops"
             elif live_new >= self.auto_threshold and cooldown_ready and not self.is_busy_fn():

@@ -14,8 +14,15 @@ from pathlib import Path
 from typing import Any
 
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.fonts=false")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
+import cv2
 import numpy as np
+
+cv2.setNumThreads(1)
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QMenu, QTabWidget
 from PySide6.QtGui import QAction
@@ -1267,7 +1274,10 @@ class LiveOverlayApp:
                     self._treasure_saw_top or self._treasure_saw_mid or self._treasure_saw_bottom
                 )
                 single_page_complete = (
-                    self._treasure_single_page_streak >= 3 and not saw_multipage_scroll
+                    self._treasure_single_page_streak >= 8
+                    and not saw_multipage_scroll
+                    and 1 <= len(self._treasure_sweep_seen) <= 4
+                    and self.inventory.count_distinct() <= 6
                 )
                 multipage_complete = (
                     self._treasure_saw_top and self._treasure_saw_mid
@@ -2197,8 +2207,7 @@ class LiveOverlayApp:
         is_active = (
             self.trade_split
             or self.completion.is_watching_outcome()
-            or (analysis is not None and len(analysis.detections) > 0)
-            or (getattr(self.detector, "last_raw_box_count", 0) >= 2)
+            or (analysis is not None and (len(analysis.detections) > 0 or analysis.active_tab == "treasure"))
         )
         target_interval = active_interval if is_active else idle_interval
         elapsed = time.perf_counter() - t0

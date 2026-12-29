@@ -11,6 +11,14 @@
   - اكتشاف وإصلاح عطل صامت حقيقي في `bfv/trade_ledger.py`: لم تكن الخاصية `TradeLedger.total_trades` معرّفة، فكان `main.py` و`bfv/account_menu.py` يرسلان `verified_trades_count=0` دائماً عند مزامنة الشنطة مع BFV Hub عبر `getattr(..., "total_trades", 0)`. تمت إضافة `@property def total_trades(self) -> int:` محمية بـ `self._lock`.
   - اجتياز فحوصات Deep Soak (`6/6`) + Round 2: `calc_engine`, `advisor`, `detector` (`20` إطار مختلط), `overlay` (`5` سيناريوهات رسم تشمل `chat-safe`, `shield`, `screenshot reveal`, `960x600`), `account_menu` (`6` تبويبات + `EN/AR` + `CashPriceMenuDialog` + `AccountEconomyDialog`), `TradeCalculatorWidget` (`swap/AR/EN/clear`), `market_intel`, `economy`, `nl_commands`, `web_sync`, `config`, وتشغيل حي `15s` لـ `main.py --debug` (`MAIN_15S_ALIVE=True`, `STDERR_EMPTY=True`).
   - **معلّق حتى إيقاف التيست:** إعادة بناء ورفع `dist\BFV-Overlay.exe v3.0.0` وتحديث `public.app_releases` على Supabase.
+- **Treasure Bag Protection & Massive CPU/RAM Optimization (2026-12-29 03:04):**
+  - **حماية الشنطة من الحذف الخاطئ:** في `bfv/detector/core.py::_detect_treasure_scroll_pos()` كان شريط الإطار/الإضاءة الساطع يُرجِع `"single_page"` حتى مع وجود `>= 5` فواكه في حقيبة قابلة للـ scroll (`21 → 8` حذف `13` نوع). تم قصر `"single_page"` على `0 < visible_cards <= 4` فقط، وتشديد `single_page_complete` في `main.py::_tick_treasure_sweep()` ليشترط `streak >= 8` و`1 <= seen <= 4` و`count_distinct() <= 6`. عادت الشنطة وحُفظت وتزامنت بالكامل (`40` نوع / `401` فاكهة) بدون أي حذف خاطئ.
+  - **خفض الـ CPU من `14.3%–44.7%` إلى `0.81%`:**
+    1. إزالة `last_raw_box_count >= 2` من `is_active` في `main.py` وتخطي `find_card_boxes()` على `4K` كامل برّه `Trade` و`Treasure` و`F6` (`145–175 ms` → **`13.2–26.9 ms`**).
+    2. إضافة `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `NUMEXPR_NUM_THREADS=1`, و`cv2.setNumThreads(1)` في `main.py` و`bfv/auto_trainer.py`.
+    3. رفع عتبة إعادة التدريب التلقائي في `bfv/auto_trainer.py` من `disk_newer >= 4` إلى `>= 25` مع تأخير بداية `15s` (ويبقى `F4` فوري دائماً).
+  - **القياس الحي بعد الـ hot-reload (دلتا `4s` على `12` cores):** `main.py` هبط من **`14.3%–44.7%` CPU / `432–616 MB` / `52–59` threads** إلى **`0.81%` CPU / `296.3 MB` / `26` threads**؛ `live_runner.py`: **`0.03%` CPU**!
+  - **الفحوصات:** `ruff=0`, `compileall=0`, `smoke_check=0`, `unittest`: `110/110 OK`.
 
 - **ملخّص التحويل الكامل إلى معمارية معيارية نظيفة (Commits `473d625` → `2281594` + `v3.0.0`):**
   - **تم قبلها إغلاق `v2.3.0` بالكامل:** نشر GitHub Release `v2.3.0` (مع إصلاح `_is_overlay_busy`), حذف المسودة القديمة، تحديث `public.app_releases` (`id=4`), والتحقق الحي على الموقع (`111/111` أيقونات على `#/values` و`#/calculator`, `73/73` على `#/stock`, `0` أخطاء console/CSP, زر تحميل `v2.3.0`).
