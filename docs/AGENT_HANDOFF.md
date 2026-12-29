@@ -1,5 +1,27 @@
 # سجل التسليم والحالة الجارية (`AGENT_HANDOFF`)
 
+## Release v3.0.0 — Phased Clean-Code Refactor Complete (Phases 0–7) — Done (EXE Publishing), 2026-12-29 02:35 Africa/Cairo (+02:00)
+
+- **ملخّص التحويل الكامل إلى معمارية معيارية نظيفة (Commits `473d625` → `2281594` + `v3.0.0`):**
+  - **تم قبلها إغلاق `v2.3.0` بالكامل:** نشر GitHub Release `v2.3.0` (مع إصلاح `_is_overlay_busy`), حذف المسودة القديمة، تحديث `public.app_releases` (`id=4`), والتحقق الحي على الموقع (`111/111` أيقونات على `#/values` و`#/calculator`, `73/73` على `#/stock`, `0` أخطاء console/CSP, زر تحميل `v2.3.0`).
+  - **Phase 0 (`473d625`):** أرشفة `19` ملفاً قديماً من الجذر إلى `backups/legacy_root/`، إضافة `pyproject.toml` (`ruff`), `scripts/smoke_check.py`, و`.github/workflows/ci.yml`. خط الأساس: `87` خطأ Ruff و`104` اختباراً.
+  - **Phase 1 (`f271536`):** فصل محرك الحاسبة النقي `bfv/calc_engine.py` عن واجهة `bfv/ui/calculator_tab.py` (مع واجهة توافق `bfv/calculator_widget.py`)، إضافة `tests/test_calculator_and_chat_layout.py` (+6 اختبارات → `110`)، إصلاح `NameError` فعلي في `advisor.py` (`compute_cash_valuation`, `CashBenchmark`, `Any`) و`7` أخطاء `B023` في `trade_hunter.py`، والوصول إلى **`0` أخطاء Ruff** (من `87` → `0`).
+  - **Phase 2 (`9881388`):** تقسيم `bfv/account_menu.py` (`4,805L` → `1,545L`) إلى `bfv/ui/{launcher_store.py, theme.py, cash_dialog.py, economy_dialog.py}` و`bfv/ui/tabs/{strategy_tab.py, market_tab.py, hotkeys_tab.py, hunter_tab.py}` مع الحفاظ على 100% من الواجهة العامة وإعادة التصدير.
+  - **Phase 3 (`a331a2a`):** استخراج `bfv/platform_win32.py` (`92L`) و`bfv/ui/overlay_panels.py` (`1,511L`) وتقليص `bfv/overlay.py` (`2,280L` → `819L`) مع إصلاح ثوابت `DEFAULT_HOTKEY_MAPPING`، وتقسيم `main.py::_capture_tick()` (`1,226L` → `158L`) وإزالة التكرار عبر `_reset_trade_session_state` و`_tick_record_completed_trade`. اختبار حي لـ `live_runner.py` (`5s`): يعمل بثبات.
+  - **Phase 4 (`39785e5`):** تحويل `bfv/advisor.py` (`3,356L`) إلى حزمة `bfv/advisor/` (`beli_rules.py`, `inventory.py`, `roadmap.py`, `tactical_ai.py`, `core.py`, `__init__.py`) وتحويل `bfv/detector.py` (`2,739L`) إلى حزمة `bfv/detector/` (`features.py`, `stabilizer.py`, `toasts.py`, `trade_window.py`, `core.py`, `__init__.py`).
+  - **Phase 5 (`95d9418`):** تضييق **`52`** كتلة `except Exception:` واسعة (`152` → `100`) وتقليص `silent pass` (`94` → `67`) عبر `scraper.py`, `web_sync.py`, `trade_flight_recorder.py`, `behavior_ai.py`, `auto_trainer.py`, `trade_hunter.py`, `capture.py`, و`main.py` مع إضافة تسجيل تشخيصي `logging` / `self.tracer.log`.
+  - **Phase 6 (`2281594`, deployed `gh-pages` `498a1f0`):** تقسيم `web/src/App.tsx` (`2,826L` → `2,211L`) إلى صفحات كسولة (`BagsPage.tsx`, `GlobalChatPanel.tsx`, `SafetyPage.tsx`, `AdminPage.tsx`) واستخراج `CreateTradeModal.tsx` من `TradesPage.tsx` (`1,527L` → `1,262L`). هبطت الحزمة الرئيسية `index.js` من **`2,892 KB` → `1,386 KB` مشوّشة (`333.68 KB` خام / `105.03 KB` gzip)** مع CSP صارم بدون `'unsafe-eval'` والحفاظ على `111/111` أيقونة.
+  - **Phase 7 (`v3.0.0`):** رفع `APP_VERSION` إلى `"3.0.0"` في `bfv/web_sync.py` و`pyproject.toml`، تحديث `docs/modules.md` و`docs/AGENT_HANDOFF.md`، إعادة بناء `dist\BFV-Overlay.exe`، ونشر GitHub Release `v3.0.0` وتحديث Supabase `public.app_releases`.
+- **الفحوصات المنفذة فعلياً (بعد موافقة المستخدم الصريحة على تشغيل الاختبارات في كل مرحلة):**
+  - `ruff check main.py live_runner.py doctor.py bfv scripts tests`: `All checks passed!` (`EXIT=0`).
+  - `compileall`: `EXIT=0`.
+  - `scripts/smoke_check.py`: `SMOKE_OK: 58 modules imported, main refs & offscreen Qt windows OK`.
+  - `python -m unittest discover -s tests`: `Ran 110 tests — OK`.
+  - `web/`: `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` (`EXIT=0`) + `npm run build` (`vite build 1.57s` + `obfuscate.mjs` `EXIT=0`, `NO_EVAL_OR_SERVICE_ROLE_OK`, `111` أيقونة).
+- **غير مفحوص تلقائياً (يُنصح بتجربته يدوياً داخل Roblox):**
+  - فتح صندوق الشات داخل Roblox للتأكد من موضع لوحة `Ctrl+V` وعدم تغطية الشات (`avoid_roblox_chat=True`).
+  - تجربة التقاط صورة (`PrtSc` أو `Win+Shift+S`) للتأكد من ظهور الأوفرلاي تلقائياً (`auto_reveal_for_screenshots=True`).
+
 ## Hotfix: Restore `_is_overlay_busy` Fixing `run.bat` Startup Crash — Done, 2026-12-29 02:14 Africa/Cairo (+02:00)
 
 - **السبب الجذري:** أثناء تنظيف الكود في `579544d` تم حذف الدالة `_is_overlay_busy` من `main.py` بينما لا تزال تُمرّر إلى `AutoMLTrainer(..., is_busy_fn=self._is_overlay_busy)` في `main.py:227`، ما سبب `AttributeError` عند تشغيل `run.bat`.

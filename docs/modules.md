@@ -19,14 +19,15 @@
 | الوحدة | المسؤولية |
 |---|---|
 | `accounts.py` | ربط عملية Roblox بمعرّف حسابها من سجلات Roblox وإدارة ملفات تعريف الحساب. |
-| `account_menu.py` | واجهة الحسابات والتحكم، تشغيل متصفح/حساب، وتبديل بعض الإعدادات. |
-| `advisor.py` | تقييم التداول (القيمة، فارق الربح، قيود Beli)، تتبع المخزون، توليد عروض وخطط ترقية. |
+| `account_menu.py` | المنسّق الرئيسي لواجهة الحسابات والتحكم، يجمع تبويبات `bfv/ui/tabs/` ونوافذ `bfv/ui/` مع إبقاء إعادة التصدير المتوافقة مع الاختبارات. |
+| `advisor/` | حزمة تقييم التداول (`beli_rules.py`, `inventory.py`, `roadmap.py`, `tactical_ai.py`, `core.py`) مع واجهة إعادة تصدير كاملة عبر `__init__.py`. |
 | `auto_trainer.py` | مراقبة العينات الجديدة وتشغيل إعادة التدريب في الخلفية وإعادة تحميل النماذج. |
 | `behavior_ai.py` | حفظ ملخصات تعلّم سلوك التداول، مثل استجابة الخصم وتفضيلات اختيار العروض. |
-| `calculator_widget.py` | حاسبة التداول W/F/L الأصلية داخل سطح المكتب (`TradeCalculatorWidget` + منطق `40% Beli` وتقييم الكاش وروابط المشاركة المطابقة لصفحة `#/calculator` على الموقع). |
+| `calc_engine.py` | محرك حاسبة التداول النقي (`W/F/L` و`40% Beli` ومقترحات الإضافات وتقييم الكاش وروابط المشاركة) بدون أي اعتمادية على PySide6. |
+| `calculator_widget.py` | واجهة توافق رقيقة تعيد تصدير `bfv/calc_engine.py` و`bfv/ui/calculator_tab.py`. |
 | `capture.py` | اكتشاف نافذة Roblox والتقاط الإطار عبر DXCam/MSS. |
 | `config.py` | القيم الافتراضية، قراءة/تطبيع الإعدادات، وتحويل جدول تحديث الأسعار إلى مدة. |
-| `detector.py` | اكتشاف بطاقات الفاكهة وخانات التداول وقراءة OCR، دمج النتائج والمطابقة مع الكتالوج. |
+| `detector/` | حزمة اكتشاف بطاقات الفاكهة وخانات التداول (`features.py`, `stabilizer.py`, `toasts.py`, `trade_window.py`, `core.py`) مع واجهة إعادة تصدير كاملة عبر `__init__.py`. |
 | `diagnostics.py` | مراقبة الصحة والاستثناءات وإحصاءات الإطارات وحفظ حالة الصحة. |
 | `economy.py` | مخزن الاقتصاد المعزول لكل حساب (`economy_<uid>.json`: تجاوزات الإعدادات، أهداف الشراء/البيع، أساس التكلفة، وملخص المقاييس الأربعة). |
 | `i18n.py` | قاموس الترجمة الموحّد (`en` / `ar`) لواجهة التحكم بدون خلط لغات (`tr` / `normalize_lang`). |
@@ -36,9 +37,10 @@
 | `ml_model.py` | استخراج السمات، توليد/زيادة بيانات التدريب، ومصنفات الفاكهة والكمية والخانات. |
 | `models.py` | نماذج البيانات المشتركة والتحويلات بين القيمة الرقمية والنصية. |
 | `nl_commands.py` | محلل أوامر اللغة الطبيعية (عربي/إنجليزي) وملخّص الأخطاء البشرية من السجلات الآمنة (`summarize_error_logs` / `explain_error_message`). |
-| `overlay.py` | نافذة HUD الشفافة، الرسم، الاختصارات، وعرض الاقتراحات والتنبيهات. |
+| `overlay.py` | نافذة HUD الشفافة، إدارة الاختصارات، توقيع الرسم، وربط `bfv/platform_win32.py` و`bfv/ui/overlay_panels.py`. |
 | `overlay_recorder.py` | تسجيل أحداث الواجهة ولقطات تصحيح التخطيط. |
-| `sandbox_browser.py` | متصفح `QtWebEngine` داخلي معزول لكل جلسة لاعتراض بروتوكول `roblox-player:` (الوضع الافتراضي لفتح الحسابات من قائمة `account_menu.py`، وليس نقطة تشغيل الـOverlay). |
+| `platform_win32.py` | استدعاءات Win32 المعزولة (`SetWindowDisplayAffinity`, `GetAsyncKeyState`, كشف أدوات التصوير، أنماط النافذة الشفافة). |
+| `sandbox_browser.py` | متصفح `QtWebEngine` داخلي معزول لكل جلسة لاعتراض بروتوكول `roblox-player:` (يظهر بشكل طبيعي في لقطات الشاشة). |
 | `scraper.py` | جلب كتالوج الأسعار والصور من `bloxfruitsvalues.com`، قراءة الكاش وتحديثه. |
 | `search_helper.py` | اختيار نصوص بحث مناسبة داخل اللعبة وإدارة قائمة ملء عناصر العرض. |
 | `smart_audio.py` | إشارات صوتية خفيفة للحالات المحددة في المنطق. |
@@ -47,7 +49,14 @@
 | `trades_browser.py` | متصفح تداول ودردشة مدمج داخل التطبيق (`TradesBrowserWindow` عبر `QtWebEngine` بملف تعريف دائم لتسجيل الدخول، العروض، والدردشة على `/trades` و`BFV Hub`). |
 | `trade_flight_recorder.py` | حفظ أحداث جلسة التداول وبعض الإطارات المفتاحية والتقرير المجمع للتعلّم والتحليل. |
 | `trade_ledger.py` | سجل التداول، حد الاستخدام، حارس تبدّل العرض، وتتبع تأكيد إتمام التداول. |
+| `ui/` | مكونات PySide6 المقسمة: `launcher_store.py`, `theme.py`, `cash_dialog.py`, `economy_dialog.py`, `calculator_tab.py`, `overlay_panels.py`, و`tabs/{strategy_tab, market_tab, hotkeys_tab, hunter_tab}.py`. |
 | `web_sync.py` | جسر المزامنة الاختياري (`WebSyncClient` و`compute_machine_signature`) لرفع لقطة الشنطة المنقّحة وبصمة الجهاز المشفّرة (`SHA-256` -> HMAC) إلى موقع BFV Hub على Supabase. |
+
+## الجودة والأتمتة (`pyproject.toml`, `scripts/`, `.github/`)
+
+- `pyproject.toml`: إعدادات المشروع و`ruff` (`E9`, `F`, `B`, `UP`, `SIM`).
+- `scripts/smoke_check.py`: فحص استيراد كل وحدات `bfv/` وتشغيل النوافذ الأساسية بوضع `offscreen`.
+- `.github/workflows/ci.yml`: فحص آلي (`ruff`, `compileall`, `smoke_check`, `unittest`) عند كل push/PR.
 
 ## موقع الويب والمزامنة (`web/` + Supabase + GitHub Actions)
 
@@ -56,10 +65,10 @@
 | المسار | الدور |
 |---|---|
 | [web/](../web) | تطبيق الويب (React 19 + TypeScript + Vite + `@supabase/supabase-js`) المنشور على `gh-pages`. البناء عبر `npm run build` (`tsc && vite build && node scripts/obfuscate.mjs`). |
-| `web/src/pages/` | الصفحات الرئيسية: `CalculatorPage.tsx`، `StockPage.tsx`، `TradesPage.tsx`، `ValueListPage.tsx`. |
+| `web/src/pages/` | الصفحات الرئيسية (مع تحميل كسول عبر `React.lazy`): `ValueListPage.tsx`، `StockPage.tsx`، `CalculatorPage.tsx`، `TradesPage.tsx`، `BagsPage.tsx`، `SafetyPage.tsx`، `AdminPage.tsx`. |
 | `web/src/hooks/` | خطافات الحالة والبيانات: `useHashRoute.ts`، `useStock.ts`، `useTradesHub.ts`. |
 | `web/src/lib/` | المنطق والاتصال: `bfvMath.ts`، `antiScam.ts`، `tradeIntents.ts`، `ranks.ts` (رتب وألوان RSPS)، `supabase.ts`، `i18n.ts`، `geoLang.ts`، `types.ts`. |
-| `web/src/components/` | المكوّنات المشتركة: `CommandSearch.tsx`، `FruitIcon.tsx` (`StyledUserName` + أيقونات RSPS)، `AdminPriceAndRanksPanel.tsx`، `ItemPickerModal.tsx`، `MakeOfferModal.tsx`، `RateTraderModal.tsx`، `TradeListingCard.tsx`. |
+| `web/src/components/` | المكوّنات المشتركة: `CommandSearch.tsx`، `FruitIcon.tsx` (`StyledUserName` + أيقونات RSPS)، `GlobalChatPanel.tsx`، `CreateTradeModal.tsx`، `AdminPriceAndRanksPanel.tsx`، `ItemPickerModal.tsx`، `MakeOfferModal.tsx`، `RateTraderModal.tsx`، `TradeListingCard.tsx`. |
 | [supabase/functions/hub-api/index.ts](../supabase/functions/hub-api/index.ts) | دالة Supabase Edge Function المسؤولة عن عمليات الكتابة المحمية وواجهات Hub API. |
 | [scripts/sync_market_to_supabase.py](../scripts/sync_market_to_supabase.py) | سكربت المزامنة (`--mode stock \| catalog \| both`) لرفع الستوك الحي وقيم الكتالوج وتاريخ 7 أيام إلى Supabase. |
 | [.github/workflows/sync-bfv.yml](../.github/workflows/sync-bfv.yml) | جدولة GitHub Actions التلقائية لتشغيل `sync_market_to_supabase.py` (`4,19,34,49 * * * *` للستوك و`7 * * * *` للكتالوج، أو يدوياً عبر `workflow_dispatch`). |

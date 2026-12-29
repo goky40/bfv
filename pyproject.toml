@@ -1,6 +1,6 @@
 [project]
 name = "bfv-overlay"
-version = "2.3.0"
+version = "3.0.0"
 requires-python = ">=3.10"
 
 [tool.ruff]

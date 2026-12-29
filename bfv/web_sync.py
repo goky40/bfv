@@ -17,7 +17,7 @@ from collections.abc import Callable
 import httpx
 
 _log = logging.getLogger(__name__)
-APP_VERSION = "2.3.0"
+APP_VERSION = "3.0.0"
 DEFAULT_HUB_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co"
 DEFAULT_HUB_PUBLISHABLE_KEY = "sb_publishable_ScaUNbo0WPbOB0kTEWtiQQ_te-pAwsZ"
 DEFAULT_WEB_PAGE_URL = "https://goky40.github.io/bfv/"
