@@ -21,6 +21,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -92,6 +93,19 @@ class MainActivity : AppCompatActivity() {
         setContentView(buildRootView())
         observeState()
         refreshAll()
+        autoSyncIfStale()
+    }
+
+    private fun autoSyncIfStale() {
+        val anyStale = GameId.entries.any { runtime.catalog.isStale(it) }
+        if (!anyStale) return
+        uiScope.launch {
+            val count = runtime.catalog.syncGame(gameId = null)
+            if (count > 0) {
+                statusLine.text = "✓ Prices synced from site ($count items)"
+                renderTabContent()
+            }
+        }
     }
 
     private fun requestNotifPermissionIfNeeded() {
@@ -112,11 +126,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildRootView(): View {
+        val outer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0E131D"))
+        }
+        val maxW = dp(720)
+        val screenW = resources.displayMetrics.widthPixels
+        val colW = if (screenW > maxW) maxW else LinearLayout.LayoutParams.MATCH_PARENT
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0E131D"))
-            setPadding(dp(12), dp(12), dp(12), dp(8))
+            setPadding(dp(12), dp(8), dp(12), dp(6))
+            layoutParams = FrameLayout.LayoutParams(colW, FrameLayout.LayoutParams.MATCH_PARENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
+        outer.addView(root)
 
         headerTitle = TextView(this).apply {
             text = "Blox Fruits Live Value Overlay"
@@ -274,7 +298,7 @@ class MainActivity : AppCompatActivity() {
         contentContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(contentContainer)
         root.addView(scroll)
-        return root
+        return outer
     }
 
     private fun observeState() {
@@ -661,12 +685,11 @@ class MainActivity : AppCompatActivity() {
         btnSync.isEnabled = false
         statusLine.text = "Syncing ${game.displayName} live prices..."
         uiScope.launch {
-            val count = runtime.catalog.syncGame(game, maxItems = 80) { done, total ->
-                runOnUiThread { statusLine.text = "Syncing ${game.shortTag}: $done/$total..." }
-            }
+            val count = runtime.catalog.syncGame(gameId = null)
             btnSync.isEnabled = true
             statusLine.text = if (count > 0) {
-                "✓ Synced $count ${game.shortTag} items!"
+                val gameCount = runtime.catalog.items(game).size
+                "✓ Synced $gameCount ${game.shortTag} ($count total) from site!"
             } else {
                 val err = runtime.catalog.lastSyncError.ifBlank { "check internet" }
                 "Sync failed: $err"
