@@ -283,7 +283,12 @@ class CatalogRepository(private val filesDir: File) {
         val gt = body.indexOf('>', idx)
         if (gt < 0 || gt - idx > 200) return ""
         val slice = body.substring(gt + 1, min(body.length, gt + 420))
-        val cleaned = unescapeHtml(slice.substringBefore("</dd>").substringBefore("</div>").replace(tagRe, " "))
+        val cleaned = unescapeHtml(
+            slice.substringBefore("</dd>")
+                .substringBefore("</div>")
+                .substringBefore("</span>")
+                .replace(tagRe, " "),
+        )
         return cleaned.replace(Regex("\\s+"), " ").trim().take(32)
     }
 
