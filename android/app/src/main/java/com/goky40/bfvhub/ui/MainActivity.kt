@@ -661,11 +661,16 @@ class MainActivity : AppCompatActivity() {
         btnSync.isEnabled = false
         statusLine.text = "Syncing ${game.displayName} live prices..."
         uiScope.launch {
-            val count = runtime.catalog.syncGame(game, maxItems = 120) { done, total ->
+            val count = runtime.catalog.syncGame(game, maxItems = 80) { done, total ->
                 runOnUiThread { statusLine.text = "Syncing ${game.shortTag}: $done/$total..." }
             }
             btnSync.isEnabled = true
-            statusLine.text = if (count > 0) "✓ Synced $count ${game.shortTag} items!" else "Sync failed (check internet)."
+            statusLine.text = if (count > 0) {
+                "✓ Synced $count ${game.shortTag} items!"
+            } else {
+                val err = runtime.catalog.lastSyncError.ifBlank { "check internet" }
+                "Sync failed: $err"
+            }
             renderTabContent()
         }
     }

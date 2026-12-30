@@ -224,8 +224,8 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
-            y = dp(140)
+            x = (resources.displayMetrics.widthPixels - dp(72)).coerceAtLeast(dp(12))
+            y = dp(200)
         }
 
         // Draggable bubble (tap toggles expanded panel).

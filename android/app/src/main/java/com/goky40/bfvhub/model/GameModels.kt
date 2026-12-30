@@ -23,7 +23,7 @@ enum class GameId(
         unitLabel = "BFV",
         accentHex = "#FFD666",
         valueListUrl = "https://bloxfruitsvalues.com/value-list",
-        itemUrlPrefix = "https://bloxfruitsvalues.com/value-list/",
+        itemUrlPrefix = "https://bloxfruitsvalues.com/items/",
         hasBeliRule = true,
         supportsVariants = false,
     ),
