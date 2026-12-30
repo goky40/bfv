@@ -428,6 +428,18 @@ class OverlayService : Service() {
         setStroke(3, Color.parseColor(strokeHex))
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val lp = params ?: return
+        val sw = resources.displayMetrics.widthPixels
+        val sh = resources.displayMetrics.heightPixels
+        val pad = (8 * resources.displayMetrics.density).toInt()
+        lp.x = lp.x.coerceIn(pad, (sw - (68 * resources.displayMetrics.density).toInt()).coerceAtLeast(pad))
+        lp.y = lp.y.coerceIn(pad, (sh - (68 * resources.displayMetrics.density).toInt()).coerceAtLeast(pad))
+        runCatching { wm.updateViewLayout(rootView, lp) }
+        hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         runtime.panelExclusionRect = null

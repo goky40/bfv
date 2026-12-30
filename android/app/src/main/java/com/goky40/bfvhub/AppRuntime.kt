@@ -33,6 +33,9 @@ class AppRuntime private constructor(context: Context) {
     // Normalized (0..1) rectangle of the expanded overlay panel so OCR ignores its own text.
     @Volatile var panelExclusionRect: android.graphics.RectF? = null
 
+    // Pause scanning/badges while our own MainActivity is visible so it never scans its own Values list.
+    @Volatile var selfAppVisible: Boolean = false
+
     fun setActiveGame(gameId: GameId) {
         _activeGame.value = gameId
     }

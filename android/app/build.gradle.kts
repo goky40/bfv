@@ -11,8 +11,8 @@ android {
         applicationId = "com.goky40.bfvhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0-live-badges"
+        versionCode = 4
+        versionName = "1.2.1-live-badges"
     }
 
     buildTypes {

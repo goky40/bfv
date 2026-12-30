@@ -140,6 +140,7 @@ class ScreenCaptureService : Service() {
         val image = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
         try {
             val now = System.currentTimeMillis()
+            if (runtime.selfAppVisible) return
             if (ocrBusy || (now - lastOcrAtMs) < 900L) return
             lastOcrAtMs = now
             ocrBusy = true

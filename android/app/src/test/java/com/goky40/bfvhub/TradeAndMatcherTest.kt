@@ -167,4 +167,19 @@ class TradeAndMatcherTest {
         assertEquals("YOU", res.items.first { it.item.slug == "kitsune" }.side)
         assertEquals("THEM", res.items.first { it.item.slug == "buddha" }.side)
     }
+
+    @Test
+    fun overlappingSubMatchIsDroppedInFavorOfFullItemName() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("rabid-dog-blade", "Rabid Dog Blade", GameId.BFV, value = 25_560_000_000.0),
+            com.goky40.bfvhub.model.CatalogItem("blade", "Blade", GameId.BFV, value = 50_000.0),
+        )
+        val tokens = listOf(
+            OcrToken("Rabid Dog Blade", 220f, 575f, 130f, 560f, 310f, 590f),
+            OcrToken("Blade", 280f, 575f, 250f, 560f, 310f, 590f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, false) { cat }
+        assertEquals(1, res.items.size)
+        assertEquals("rabid-dog-blade", res.items.single().item.slug)
+    }
 }

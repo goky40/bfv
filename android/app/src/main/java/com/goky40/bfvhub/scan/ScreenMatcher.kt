@@ -152,7 +152,8 @@ object ScreenMatcher {
             )
         }
 
-        val detected = attachStackQuantities(rawHits, qtyCandidates, fw, fh, inTrade)
+        val deduped = dropOverlappingSubMatches(rawHits)
+        val detected = attachStackQuantities(deduped, qtyCandidates, fw, fh, inTrade)
 
         val youItems = detected.filter { it.side == "YOU" }
         val themItems = detected.filter { it.side == "THEM" }
@@ -205,6 +206,22 @@ object ScreenMatcher {
             statusText = status,
             unmatchedLabels = unmatched.distinct().take(6),
         )
+    }
+
+    /** Drops shorter overlapping word hits when a longer multi-word item matched the same region (e.g. `Blade` inside `Rabid Dog Blade`). */
+    private fun dropOverlappingSubMatches(items: List<DetectedItem>): List<DetectedItem> {
+        if (items.size <= 1) return items
+        val sorted = items.sortedByDescending { it.item.name.length }
+        val kept = mutableListOf<DetectedItem>()
+        for (cand in sorted) {
+            val overlaps = kept.any { k ->
+                val xOverlap = minOf(cand.right, k.right) - maxOf(cand.left, k.left)
+                val yOverlap = minOf(cand.bottom, k.bottom) - maxOf(cand.top, k.top)
+                xOverlap > 0.005f && yOverlap > 0.005f
+            }
+            if (!overlaps) kept.add(cand)
+        }
+        return kept
     }
 
     /** Pairs dark bottom-left stack badges (e.g. `4` next to `Shadow`) onto their fruit card in Inventory mode. */

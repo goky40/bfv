@@ -704,6 +704,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        runtime.selfAppVisible = true
+    }
+
+    override fun onPause() {
+        runtime.selfAppVisible = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         uiScope.cancel()
         super.onDestroy()
