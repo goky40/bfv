@@ -4,18 +4,22 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.goky40.bfvhub.data.IconLoader
 import com.goky40.bfvhub.model.CatalogItem
 import com.goky40.bfvhub.model.GameId
 import com.goky40.bfvhub.model.formatGameValue
 
-/** Fast recycled list adapter for the Values tab — eliminates 150–300ms ScrollView rebuild hitches. */
+/** Fast recycled list adapter for Values with lazy disk-cached BFV fruit icons. */
 class CatalogAdapter(
     private val density: Float,
+    private val iconLoader: IconLoader,
     private val onAddBag: (CatalogItem, String, Boolean) -> Unit,
 ) : RecyclerView.Adapter<CatalogAdapter.RowHolder>() {
     private var items: List<CatalogItem> = emptyList()
@@ -44,12 +48,24 @@ class CatalogAdapter(
                 setColor(Color.parseColor("#161E2E"))
                 setStroke(2, Color.parseColor("#283650"))
             }
-            setPadding(dp(10), dp(8), dp(8), dp(8))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
             layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(6) }
+            ).apply { bottomMargin = dp(5) }
         }
+        val icon = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(8).toFloat()
+                setColor(Color.parseColor("#0E131D"))
+            }
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(8) }
+        }
+        row.addView(icon)
+
         val info = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -84,13 +100,19 @@ class CatalogAdapter(
             layoutParams = LinearLayout.LayoutParams(dp(58), dp(34))
         }
         row.addView(addBtn)
-        return RowHolder(row, title, meta, value, addBtn)
+        return RowHolder(row, icon, title, meta, value, addBtn)
     }
 
     override fun onBindViewHolder(holder: RowHolder, position: Int) {
         val item = items[position]
         val v = effVariant
         val p = permMode
+        if (item.gameId == GameId.BFV) {
+            holder.icon.visibility = View.VISIBLE
+            iconLoader.loadInto(holder.icon, item.gameId, item.slug)
+        } else {
+            holder.icon.visibility = View.GONE
+        }
         holder.title.text = item.name
         val extra = buildString {
             if (item.rarity.isNotEmpty()) append(item.rarity)
@@ -108,6 +130,7 @@ class CatalogAdapter(
 
     class RowHolder(
         root: LinearLayout,
+        val icon: ImageView,
         val title: TextView,
         val meta: TextView,
         val value: TextView,

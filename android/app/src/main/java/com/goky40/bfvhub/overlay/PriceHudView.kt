@@ -13,7 +13,7 @@ import com.goky40.bfvhub.model.formatGameValue
 
 /**
  * Click-through full-screen transparent layer that draws compact 2-line floating price pills
- * above every detected fruit/item card plus a slim top HUD summary bar.
+ * above every detected fruit/item card plus a slim top HUD summary bar with VISIBLE + TOTAL bag stats.
  * Zero object allocations inside onDraw().
  */
 class PriceHudView(context: Context) : View(context) {
@@ -31,7 +31,7 @@ class PriceHudView(context: Context) : View(context) {
     }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FFD666")
-        textSize = dp(12.5f)
+        textSize = dp(12f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
@@ -63,12 +63,26 @@ class PriceHudView(context: Context) : View(context) {
     private var activeGame: GameId = GameId.BFV
     private var scanning: Boolean = false
     private var showBadges: Boolean = true
+    private var bagTotalValue: Double = 0.0
+    private var bagTypes: Int = 0
+    private var bagUnits: Int = 0
 
-    fun updateState(game: GameId, scan: ScanSummary?, isScanning: Boolean, badgesEnabled: Boolean) {
+    fun updateState(
+        game: GameId,
+        scan: ScanSummary?,
+        isScanning: Boolean,
+        badgesEnabled: Boolean,
+        totalBagVal: Double = bagTotalValue,
+        totalBagTypes: Int = bagTypes,
+        totalBagUnits: Int = bagUnits,
+    ) {
         activeGame = game
         summary = scan
         scanning = isScanning
         showBadges = badgesEnabled
+        bagTotalValue = totalBagVal
+        bagTypes = totalBagTypes
+        bagUnits = totalBagUnits
         invalidate()
     }
 
@@ -91,7 +105,6 @@ class PriceHudView(context: Context) : View(context) {
         val inTrade = s.screenKind == "trade"
         for (i in s.items.indices) {
             val d = s.items[i]
-            // Compact price-only pill (no fruit name echoed) prevents OCR self-feedback & neighbor overlap.
             val topLine = formatGameValue(d.totalValue, gid)
             val botLine = if (d.qty > 1) "${d.qty}× ${formatGameValue(d.value, gid)}" else ""
             val hasTwoLines = botLine.isNotEmpty()
@@ -103,8 +116,6 @@ class PriceHudView(context: Context) : View(context) {
             val boxW = textW + dp(14f)
             val boxH = if (hasTwoLines) dp(29f) else dp(21f)
 
-            // In Inventory, float cleanly over upper-middle of card clear of the bottom white italic label.
-            // In Trade, float right above the green fruit name bar.
             val cx = ((d.left + d.right) * 0.5f * w).coerceIn(boxW * 0.5f + dp(6f), w - boxW * 0.5f - dp(6f))
             val gap = if (inTrade) dp(6f) else dp(26f)
             val bottom = (d.top * h - gap).coerceAtLeast(boxH + dp(52f))
@@ -131,8 +142,15 @@ class PriceHudView(context: Context) : View(context) {
     }
 
     private fun drawTopHud(canvas: Canvas, w: Float, gid: GameId, s: ScanSummary?) {
+        val totalStr = formatGameValue(bagTotalValue, gid)
         val mainText = when {
-            s == null || s.screenKind == "idle" -> "[${gid.shortTag}] Scanning screen…"
+            s == null || s.screenKind == "idle" -> {
+                if (bagUnits > 0) {
+                    "[${gid.shortTag}] TOTAL: $totalStr ($bagTypes types / $bagUnits fruits) • Scanning…"
+                } else {
+                    "[${gid.shortTag}] Scanning screen…"
+                }
+            }
             s.screenKind == "adoptme_icon_only" -> "[ADOPT] Icons only — use bubble search / calc"
             s.screenKind == "trade" -> {
                 val you = formatGameValue(s.youTotal, gid)
@@ -140,20 +158,20 @@ class PriceHudView(context: Context) : View(context) {
                 "YOU: $you   vs   THEM: $them   •   ${s.verdictText}"
             }
             else -> {
-                val sum = s.items.sumOf { it.totalValue }
-                "VISIBLE: ${formatGameValue(sum, gid)}   (${s.items.size} cards / ${s.unitCount} items)   [${gid.shortTag}]"
+                val visSum = s.items.sumOf { it.totalValue }
+                "VISIBLE: ${formatGameValue(visSum, gid)} (${s.items.size}/${s.unitCount})  |  TOTAL: $totalStr ($bagTypes/$bagUnits)  [${gid.shortTag}]"
             }
         }
         val subText = if (s != null && s.screenKind == "trade" && s.beliWarning.isNotEmpty()) {
             s.beliWarning
-        } else if (s != null && s.items.isNotEmpty()) {
-            "${gid.displayName} • Local on-device OCR"
+        } else if (s != null && s.screenKind == "inventory") {
+            "${gid.displayName} • Scroll down to auto-record full bag"
         } else {
             "Open Trade or Inventory inside Roblox"
         }
         val isWarn = s != null && s.beliWarning.isNotEmpty()
         val textW = maxOf(hudTextPaint.measureText(mainText), subTextPaint.measureText(subText))
-        val pillW = (textW + dp(28f)).coerceAtMost(w - dp(24f))
+        val pillW = (textW + dp(28f)).coerceAtMost(w - dp(20f))
         val pillH = dp(40f)
         val cx = w * 0.5f
         val top = dp(4f)

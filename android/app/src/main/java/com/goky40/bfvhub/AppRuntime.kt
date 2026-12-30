@@ -3,6 +3,7 @@ package com.goky40.bfvhub
 import android.content.Context
 import com.goky40.bfvhub.data.BagStore
 import com.goky40.bfvhub.data.CatalogRepository
+import com.goky40.bfvhub.data.IconLoader
 import com.goky40.bfvhub.model.GameId
 import com.goky40.bfvhub.model.ScanSummary
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 class AppRuntime private constructor(context: Context) {
     private val appCtx = context.applicationContext
     val catalog = CatalogRepository(appCtx.filesDir)
+    val iconLoader = IconLoader(appCtx.filesDir)
     val bags: Map<GameId, BagStore> = mapOf(
         GameId.BFV to BagStore(appCtx.filesDir, GameId.BFV),
         GameId.MM2 to BagStore(appCtx.filesDir, GameId.MM2),
@@ -28,6 +30,12 @@ class AppRuntime private constructor(context: Context) {
 
     private val _alwaysBubble = MutableStateFlow(prefs.getBoolean("always_bubble", true))
     val alwaysBubble: StateFlow<Boolean> = _alwaysBubble
+
+    private val _autoBag = MutableStateFlow(prefs.getBoolean("auto_bag", true))
+    val autoBag: StateFlow<Boolean> = _autoBag
+
+    private val _bagRevision = MutableStateFlow(0)
+    val bagRevision: StateFlow<Int> = _bagRevision
 
     @Volatile var bubbleDismissedManually: Boolean = false
 
@@ -55,6 +63,15 @@ class AppRuntime private constructor(context: Context) {
         _alwaysBubble.value = enabled
         prefs.edit().putBoolean("always_bubble", enabled).apply()
         if (enabled) bubbleDismissedManually = false
+    }
+
+    fun setAutoBag(enabled: Boolean) {
+        _autoBag.value = enabled
+        prefs.edit().putBoolean("auto_bag", enabled).apply()
+    }
+
+    fun notifyBagChanged() {
+        _bagRevision.value = _bagRevision.value + 1
     }
 
     fun publishScan(summary: ScanSummary) {

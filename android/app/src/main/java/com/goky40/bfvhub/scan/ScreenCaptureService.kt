@@ -279,6 +279,20 @@ class ScreenCaptureService : Service() {
                         }
                     }
                     runtime.publishScan(published)
+                    // Auto-record every seen Inventory fruit cleanly (max qty merge — never double-counts across scrolls!).
+                    if (runtime.autoBag.value && published.screenKind == "inventory" && published.items.isNotEmpty()) {
+                        val bag = runtime.bagFor(published.gameId)
+                        var changed = false
+                        published.items.forEach { d ->
+                            if (bag.mergeSeen(d.item.slug, d.item.name, d.qty, unitValue = d.value, persist = false)) {
+                                changed = true
+                            }
+                        }
+                        if (changed) {
+                            bag.flush()
+                            runtime.notifyBagChanged()
+                        }
+                    }
                     if (summary.gameId == GameId.MM2 && summary.unmatchedLabels.isNotEmpty()) {
                         serviceScope.launch {
                             summary.unmatchedLabels.take(2).forEach { lbl ->

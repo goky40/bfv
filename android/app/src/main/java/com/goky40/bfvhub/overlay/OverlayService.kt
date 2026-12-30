@@ -235,7 +235,7 @@ class OverlayService : Service() {
                 badgesEnabled = !badgesEnabled
                 text = if (badgesEnabled) "Badges" else "Hidden"
                 setBackgroundColor(Color.parseColor(if (badgesEnabled) "#334155" else "#475569"))
-                hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
+                pushHudState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value)
             }
         }
         val scanBtn = Button(this).apply {
@@ -375,12 +375,25 @@ class OverlayService : Service() {
 
     private fun observeRuntime() {
         scope.launch {
-            combine(runtime.activeGame, runtime.lastScan, runtime.scanningActive) { game, scan, scanning ->
+            combine(runtime.activeGame, runtime.lastScan, runtime.scanningActive, runtime.bagRevision) { game, scan, scanning, _ ->
                 Triple(game, scan, scanning)
             }.collect { (game, scan, scanning) ->
                 applyThemeAndState(game, scan, scanning)
             }
         }
+    }
+
+    private fun pushHudState(game: GameId, scan: ScanSummary?, scanning: Boolean) {
+        val bag = runtime.bagFor(game)
+        hudView?.updateState(
+            game = game,
+            scan = scan,
+            isScanning = scanning,
+            badgesEnabled = badgesEnabled,
+            totalBagVal = bag.totalValue(runtime.catalog),
+            totalBagTypes = bag.typeCount(),
+            totalBagUnits = bag.totalUnits(),
+        )
     }
 
     private fun applyThemeAndState(game: GameId, scan: ScanSummary?, scanning: Boolean) {
@@ -389,7 +402,7 @@ class OverlayService : Service() {
         bubbleView?.background = circleBg(game.accentHex)
         panelView?.background = roundedBg("#E60E131D", game.accentHex, (12 * density).toInt())
         statusView?.setTextColor(Color.parseColor(game.accentHex))
-        hudView?.updateState(game, scan, scanning, badgesEnabled)
+        pushHudState(game, scan, scanning)
         btnScanToggle?.apply {
             text = if (scanning) "Stop" else "Scan"
             setBackgroundColor(Color.parseColor(if (scanning) "#E11D48" else "#2563EB"))
@@ -449,9 +462,11 @@ class OverlayService : Service() {
         if (scan.items.isEmpty()) return
         val bag = runtime.bagFor(scan.gameId)
         scan.items.forEach { d ->
-            bag.add(d.item.slug, d.item.name, delta = d.qty, unitValue = d.value)
+            bag.mergeSeen(d.item.slug, d.item.name, d.qty, unitValue = d.value, persist = false)
         }
-        statusView?.text = "✓ Saved ${scan.unitCount} unit(s) to ${scan.gameId.shortTag} bag!"
+        bag.flush()
+        runtime.notifyBagChanged()
+        statusView?.text = "✓ Bag synced: ${bag.typeCount()} types / ${bag.totalUnits()} fruits!"
     }
 
     private fun circleBg(hex: String) = GradientDrawable().apply {

@@ -191,4 +191,25 @@ class TradeAndMatcherTest {
         assertEquals(1, res.items.size)
         assertEquals("rabid-dog-blade", res.items.single().item.slug)
     }
+
+    @Test
+    fun bagStoreMergeSeenNeverDoubleCountsAcrossScrolls() {
+        val tmp = Files.createTempDirectory("bfv_bag_merge").toFile()
+        try {
+            val bfvBag = com.goky40.bfvhub.data.BagStore(tmp, GameId.BFV)
+            val mm2Bag = com.goky40.bfvhub.data.BagStore(tmp, GameId.MM2)
+            assertTrue(bfvBag.mergeSeen("shadow", "Shadow", seenQty = 1, unitValue = 6_500_000.0))
+            assertTrue(bfvBag.mergeSeen("shadow", "Shadow", seenQty = 4, unitValue = 6_500_000.0))
+            // Re-scanning lower/equal qty must NOT double-count or shrink the higher verified stack!
+            org.junit.Assert.assertFalse(bfvBag.mergeSeen("shadow", "Shadow", seenQty = 1, unitValue = 6_500_000.0))
+            org.junit.Assert.assertFalse(bfvBag.mergeSeen("shadow", "Shadow", seenQty = 4, unitValue = 6_500_000.0))
+            assertEquals(1, bfvBag.typeCount())
+            assertEquals(4, bfvBag.totalUnits())
+            assertEquals(26_000_000.0, bfvBag.totalValue(), 1.0)
+            // MM2 bag stays strictly isolated.
+            assertEquals(0, mm2Bag.totalUnits())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

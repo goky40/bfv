@@ -22,6 +22,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -279,15 +280,23 @@ class MainActivity : AppCompatActivity() {
         }
         val swAuto = Switch(this).apply {
             text = "Auto Game"
-            textSize = 11f
+            textSize = 10.5f
             setTextColor(Color.parseColor("#E6EDF7"))
             isChecked = runtime.autoSwitch.value
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, checked -> runtime.setAutoSwitch(checked) }
         }
+        val swAutoBag = Switch(this).apply {
+            text = "Auto-Bag"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#65F2A8"))
+            isChecked = runtime.autoBag.value
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnCheckedChangeListener { _, checked -> runtime.setAutoBag(checked) }
+        }
         val swAlwaysBubble = Switch(this).apply {
-            text = "Always Bubble"
-            textSize = 11f
+            text = "Bubble"
+            textSize = 10.5f
             setTextColor(Color.parseColor("#FFD666"))
             isChecked = runtime.alwaysBubble.value
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -304,6 +313,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         togglesRow.addView(swAuto)
+        togglesRow.addView(swAutoBag)
         togglesRow.addView(swAlwaysBubble)
         autoRow.addView(statusLine)
         autoRow.addView(togglesRow)
@@ -386,7 +396,7 @@ class MainActivity : AppCompatActivity() {
         valuesHeader.addView(permToggleBtn)
         root.addView(valuesHeader)
 
-        catalogAdapter = CatalogAdapter(resources.displayMetrics.density) { item, effVar, isPerm ->
+        catalogAdapter = CatalogAdapter(resources.displayMetrics.density, runtime.iconLoader) { item, effVar, isPerm ->
             runtime.bagFor(item.gameId).add(
                 slug = item.slug,
                 name = item.name,
@@ -394,6 +404,7 @@ class MainActivity : AppCompatActivity() {
                 variant = effVar,
                 unitValue = item.valueFor(effVar, isPerm),
             )
+            runtime.notifyBagChanged()
             Toast.makeText(this@MainActivity, "+1 ${item.name} → ${item.gameId.shortTag} bag", Toast.LENGTH_SHORT).show()
         }
         valuesRecycler = RecyclerView(this).apply {
@@ -428,6 +439,11 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             runtime.lastScan.collect { scan ->
                 if (scan != null) statusLine.text = scan.statusText
+            }
+        }
+        uiScope.launch {
+            runtime.bagRevision.collect {
+                if (activeTab == 2) renderTabContent()
             }
         }
     }
@@ -542,6 +558,14 @@ class MainActivity : AppCompatActivity() {
                     bottomMargin = dp(4)
                 }
             }
+            if (game == GameId.BFV) {
+                val ic = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
+                }
+                runtime.iconLoader.loadInto(ic, game, item.slug)
+                r.addView(ic)
+            }
             r.addView(TextView(this).apply {
                 text = "${item.name} (${item.displayValue(effVar, permMode)})"
                 textSize = 12f
@@ -650,6 +674,7 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("Only your ${game.displayName} bag will be cleared. Other games are untouched.")
                     .setPositiveButton("Clear") { _, _ ->
                         bag.clear()
+                        runtime.notifyBagChanged()
                         renderTabContent()
                     }
                     .setNegativeButton("Cancel", null)
@@ -679,6 +704,14 @@ class MainActivity : AppCompatActivity() {
                     bottomMargin = dp(5)
                 }
             }
+            if (game == GameId.BFV) {
+                val ic = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
+                }
+                runtime.iconLoader.loadInto(ic, game, e.slug)
+                row.addView(ic)
+            }
             row.addView(TextView(this).apply {
                 text = "${e.name}$varTag ×${e.qty}\n${formatGameValue(unit * e.qty, game)}"
                 textSize = 12.5f
@@ -690,6 +723,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(dp(44), dp(34))
                 setOnClickListener {
                     bag.add(e.slug, e.name, delta = -1, variant = e.variant, unitValue = unit)
+                    runtime.notifyBagChanged()
                     renderTabContent()
                 }
             })

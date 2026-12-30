@@ -24,6 +24,9 @@ class BagStore(private val filesDir: File, val gameId: GameId) {
         entriesMap.values.sortedWith(compareBy({ it.name.lowercase(Locale.US) }, { it.variant }))
 
     @Synchronized
+    fun typeCount(): Int = entriesMap.size
+
+    @Synchronized
     fun totalUnits(): Int = entriesMap.values.sumOf { it.qty }
 
     @Synchronized
@@ -44,6 +47,40 @@ class BagStore(private val filesDir: File, val gameId: GameId) {
         } else {
             entriesMap[key] = BagEntry(normSlug, name, normVar, nextQty, unitValue)
         }
+        save()
+    }
+
+    /**
+     * Smart non-duplicating merge used by Auto-Bag while scrolling Inventory.
+     * Keeps max(existingQty, seenQty) so scrolling twice never double-counts the same fruit.
+     * Returns true when a new fruit or higher quantity was recorded.
+     */
+    @Synchronized
+    fun mergeSeen(
+        slug: String,
+        name: String,
+        seenQty: Int,
+        variant: String = "default",
+        unitValue: Double = 0.0,
+        persist: Boolean = true,
+    ): Boolean {
+        val q = seenQty.coerceAtLeast(1)
+        val normVar = normalizedVariant(variant)
+        val normSlug = slug.trim().lowercase(Locale.US)
+        if (normSlug.isEmpty()) return false
+        val key = "$normSlug::$normVar"
+        val prev = entriesMap[key]
+        val nextQty = if (prev == null) q else maxOf(prev.qty, q)
+        val nextVal = if (unitValue > 0.0) unitValue else (prev?.unitValue ?: 0.0)
+        val changed = prev == null || nextQty != prev.qty || (prev.unitValue <= 0.0 && nextVal > 0.0)
+        if (!changed) return false
+        entriesMap[key] = BagEntry(normSlug, name, normVar, nextQty, nextVal)
+        if (persist) save()
+        return true
+    }
+
+    @Synchronized
+    fun flush() {
         save()
     }
 
