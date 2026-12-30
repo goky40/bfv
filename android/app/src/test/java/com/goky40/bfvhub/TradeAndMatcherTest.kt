@@ -116,4 +116,55 @@ class TradeAndMatcherTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun bfvInventoryPairsStackQuantityAndNormalizedCoords() {
+        val tokens = listOf(
+            OcrToken("Inventory", 640f, 80f, 560f, 60f, 720f, 100f),
+            OcrToken("Blox Fruit", 340f, 220f, 260f, 200f, 420f, 240f),
+            OcrToken("Venom", 400f, 460f, 340f, 440f, 460f, 480f),
+            OcrToken("Spirit", 660f, 460f, 600f, 440f, 720f, 480f),
+            OcrToken("4", 770f, 465f, 750f, 445f, 790f, 485f),
+            OcrToken("Shadow", 920f, 460f, 860f, 440f, 980f, 480f),
+            OcrToken("Lv. 2990", 60f, 540f, 10f, 520f, 110f, 560f),
+            OcrToken("42", 110f, 70f, 95f, 55f, 125f, 85f),
+        )
+        val res = ScreenMatcher.analyze(
+            tokens = tokens,
+            frameWidth = 1280,
+            frameHeight = 720,
+            activeGame = GameId.BFV,
+            autoSwitchGame = true,
+            catalogProvider = { SeedCatalog.forGame(it) },
+        )
+        assertEquals("inventory", res.screenKind)
+        assertEquals(3, res.items.size)
+        val shadow = res.items.first { it.item.slug == "shadow" }
+        assertEquals(4, shadow.qty)
+        assertTrue(shadow.left in 0.60f..0.75f)
+        assertEquals(6, res.unitCount)
+    }
+
+    @Test
+    fun bfvTradeSplitsSidesCalculatesVerdictAndFlagsBeliGap() {
+        val tokens = listOf(
+            OcrToken("TREASURE TRADE", 640f, 140f, 480f, 120f, 800f, 160f),
+            OcrToken("Value difference: 85%", 640f, 650f, 480f, 635f, 800f, 665f),
+            OcrToken("Kitsune", 340f, 320f, 270f, 300f, 410f, 340f),
+            OcrToken("Buddha", 900f, 320f, 830f, 300f, 970f, 340f),
+        )
+        val res = ScreenMatcher.analyze(
+            tokens = tokens,
+            frameWidth = 1280,
+            frameHeight = 720,
+            activeGame = GameId.BFV,
+            autoSwitchGame = true,
+            catalogProvider = { SeedCatalog.forGame(it) },
+        )
+        assertEquals("trade", res.screenKind)
+        assertTrue(res.verdictText.startsWith("LOSS"))
+        assertTrue(res.beliWarning.contains("40%"))
+        assertEquals("YOU", res.items.first { it.item.slug == "kitsune" }.side)
+        assertEquals("THEM", res.items.first { it.item.slug == "buddha" }.side)
+    }
 }

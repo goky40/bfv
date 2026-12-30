@@ -26,6 +26,7 @@ import androidx.core.app.NotificationCompat
 import com.goky40.bfvhub.AppRuntime
 import com.goky40.bfvhub.R
 import com.goky40.bfvhub.model.GameId
+import com.goky40.bfvhub.model.ScanSummary
 import com.goky40.bfvhub.ui.MainActivity
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -36,7 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** Android 14+ compliant MediaProjection + on-device ML Kit OCR service (throttled ~1.2s). */
+/** Android 14+ compliant MediaProjection + full-res 720p ML Kit OCR service (~900ms throttle). */
 class ScreenCaptureService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
@@ -49,6 +50,8 @@ class ScreenCaptureService : Service() {
 
     @Volatile private var lastOcrAtMs: Long = 0L
     @Volatile private var ocrBusy: Boolean = false
+    private var lastGoodSummary: ScanSummary? = null
+    private var emptyFrameStreak: Int = 0
     private lateinit var runtime: AppRuntime
 
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -104,9 +107,10 @@ class ScreenCaptureService : Service() {
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-        // Downscale by 2x to keep RAM, battery, and ML Kit latency comfortable on phones.
-        val width = (metrics.widthPixels / 2).coerceAtLeast(360)
-        val height = (metrics.heightPixels / 2).coerceAtLeast(360)
+        // Keep full resolution up to 1280px wide so white-outlined Roblox text (Spirit, Dough, Shadow) reads sharply!
+        val scale = if (metrics.widthPixels > 1280) 1280f / metrics.widthPixels else 1f
+        val width = (metrics.widthPixels * scale).toInt().coerceAtLeast(480)
+        val height = (metrics.heightPixels * scale).toInt().coerceAtLeast(320)
         val density = metrics.densityDpi
 
         val thread = HandlerThread("bfv-screen-capture").apply { start() }
@@ -136,7 +140,7 @@ class ScreenCaptureService : Service() {
         val image = runCatching { ir.acquireLatestImage() }.getOrNull() ?: return
         try {
             val now = System.currentTimeMillis()
-            if (ocrBusy || (now - lastOcrAtMs) < 1200L) return
+            if (ocrBusy || (now - lastOcrAtMs) < 900L) return
             lastOcrAtMs = now
             ocrBusy = true
 
@@ -149,23 +153,73 @@ class ScreenCaptureService : Service() {
             val bmp = Bitmap.createBitmap(bufBmp, 0, 0, frameW, frameH)
             if (bmp !== bufBmp) bufBmp.recycle()
 
+            val exclusion = runtime.panelExclusionRect
             val input = InputImage.fromBitmap(bmp, 0)
             recognizer.process(input)
                 .addOnSuccessListener { visionText ->
-                    val tokens = visionText.textBlocks.flatMap { block ->
-                        block.lines.mapNotNull { line ->
-                            val box = line.boundingBox ?: return@mapNotNull null
-                            OcrToken(line.text, box.exactCenterX(), box.exactCenterY())
+                    val tokens = ArrayList<OcrToken>(48)
+                    for (block in visionText.textBlocks) {
+                        for (line in block.lines) {
+                            val box = line.boundingBox ?: continue
+                            val nx = box.exactCenterX() / frameW
+                            val ny = box.exactCenterY() / frameH
+                            // Skip the top HUD pill band and any expanded overlay panel so OCR ignores itself.
+                            if (ny < 0.065f) continue
+                            if (exclusion != null && exclusion.contains(nx, ny)) continue
+                            tokens.add(
+                                OcrToken(
+                                    text = line.text,
+                                    centerX = box.exactCenterX(),
+                                    centerY = box.exactCenterY(),
+                                    left = box.left.toFloat(),
+                                    top = box.top.toFloat(),
+                                    right = box.right.toFloat(),
+                                    bottom = box.bottom.toFloat(),
+                                ),
+                            )
+                            // Also expose standalone short numeric/word elements inside multi-token lines (e.g. "4 Shadow").
+                            if (line.elements.size > 1) {
+                                for (el in line.elements) {
+                                    val eb = el.boundingBox ?: continue
+                                    val enx = eb.exactCenterX() / frameW
+                                    val eny = eb.exactCenterY() / frameH
+                                    if (exclusion != null && exclusion.contains(enx, eny)) continue
+                                    tokens.add(
+                                        OcrToken(
+                                            text = el.text,
+                                            centerX = eb.exactCenterX(),
+                                            centerY = eb.exactCenterY(),
+                                            left = eb.left.toFloat(),
+                                            top = eb.top.toFloat(),
+                                            right = eb.right.toFloat(),
+                                            bottom = eb.bottom.toFloat(),
+                                        ),
+                                    )
+                                }
+                            }
                         }
                     }
+
                     val summary = ScreenMatcher.analyze(
                         tokens = tokens,
                         frameWidth = frameW,
+                        frameHeight = frameH,
                         activeGame = runtime.activeGame.value,
                         autoSwitchGame = runtime.autoSwitch.value,
                         catalogProvider = { gid -> runtime.catalog.items(gid) },
                     )
-                    runtime.publishScan(summary)
+                    // 1-frame anti-flicker hold so badges don't blink on transient OCR misses.
+                    if (summary.items.isNotEmpty() || summary.screenKind == "adoptme_icon_only") {
+                        lastGoodSummary = summary
+                        emptyFrameStreak = 0
+                        runtime.publishScan(summary)
+                    } else {
+                        emptyFrameStreak++
+                        if (emptyFrameStreak >= 2 || lastGoodSummary == null) {
+                            lastGoodSummary = null
+                            runtime.publishScan(summary)
+                        }
+                    }
                     if (summary.gameId == GameId.MM2 && summary.unmatchedLabels.isNotEmpty()) {
                         serviceScope.launch {
                             summary.unmatchedLabels.take(2).forEach { lbl ->
@@ -196,6 +250,8 @@ class ScreenCaptureService : Service() {
         captureThread?.quitSafely()
         captureThread = null
         captureHandler = null
+        lastGoodSummary = null
+        emptyFrameStreak = 0
         runtime.setScanningActive(false)
     }
 
@@ -210,8 +266,9 @@ class ScreenCaptureService : Service() {
 
     private fun ensureChannel() {
         val mgr = getSystemService(NotificationManager::class.java)
-        val ch = NotificationChannel(CHANNEL_ID, "Live Screen Scanner", NotificationManager.IMPORTANCE_LOW)
-        mgr.createNotificationChannel(ch)
+        mgr.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Live Screen Scanner", NotificationManager.IMPORTANCE_LOW)
+        )
     }
 
     private fun buildNotification(): Notification {
@@ -224,7 +281,7 @@ class ScreenCaptureService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_app_logo)
             .setContentTitle("BFV Trade Scanner Active")
-            .setContentText("Reading visible items locally (on-device ML Kit).")
+            .setContentText("Drawing live prices above every fruit & trade.")
             .setContentIntent(openIntent)
             .addAction(0, "Stop", stopIntent)
             .setOngoing(true)

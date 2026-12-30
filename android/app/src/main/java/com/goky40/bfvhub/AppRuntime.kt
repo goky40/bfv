@@ -30,6 +30,9 @@ class AppRuntime private constructor(context: Context) {
     private val _scanningActive = MutableStateFlow(false)
     val scanningActive: StateFlow<Boolean> = _scanningActive
 
+    // Normalized (0..1) rectangle of the expanded overlay panel so OCR ignores its own text.
+    @Volatile var panelExclusionRect: android.graphics.RectF? = null
+
     fun setActiveGame(gameId: GameId) {
         _activeGame.value = gameId
     }

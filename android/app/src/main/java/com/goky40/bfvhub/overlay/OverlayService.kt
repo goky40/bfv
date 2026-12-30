@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -38,13 +39,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-/** Draggable floating bubble & compact multi-game overlay drawn above Roblox. */
+/**
+ * Dual-layer overlay over Roblox:
+ *  1) Click-through full-screen [PriceHudView] (top slim HUD bar + price badges above every card).
+ *  2) Compact draggable bubble (tucked on the right edge so it never covers fruit names) + expandable panel.
+ */
 class OverlayService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var runtime: AppRuntime
     private lateinit var wm: WindowManager
 
+    private var hudView: PriceHudView? = null
     private var rootView: LinearLayout? = null
     private var panelView: LinearLayout? = null
     private var bubbleView: TextView? = null
@@ -52,8 +59,10 @@ class OverlayService : Service() {
     private var resultListView: TextView? = null
     private var searchEdit: EditText? = null
     private var btnAddBag: Button? = null
+    private var btnToggleBadges: Button? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
+    private var badgesEnabled = true
 
     override fun onCreate() {
         super.onCreate()
@@ -73,73 +82,104 @@ class OverlayService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
+        if (hudView == null) createHudLayer()
         if (rootView == null) {
-            createOverlayView()
+            createBubbleLayer()
             observeRuntime()
+        }
+        if (intent?.action == ACTION_COLLAPSE && expanded) {
+            toggleExpanded(false)
         }
         return START_STICKY
     }
 
+    private fun overlayWindowType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+    private fun createHudLayer() {
+        val view = PriceHudView(this)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        hudView = view
+        runCatching { wm.addView(view, lp) }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
-    private fun createOverlayView() {
+    private fun createBubbleLayer() {
         val density = resources.displayMetrics.density
         fun dp(v: Int): Int = (v * density).toInt()
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val bubble = TextView(this).apply {
             text = "BFV"
-            textSize = 12f
+            textSize = 10.5f
+            maxLines = 1
+            includeFontPadding = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#0E131D"))
             gravity = Gravity.CENTER
             background = circleBg("#FFD666")
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            width = dp(54)
-            height = dp(54)
+            width = dp(60)
+            height = dp(60)
         }
 
+        val panelW = dp(268).coerceAtMost((screenW - dp(20)).coerceAtLeast(dp(200)))
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(dp(10), dp(10), dp(10), dp(10))
             background = roundedBg("#E60E131D", "#FFD666", dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(275), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(panelW, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
 
-        // Game Switcher Row
         val switchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         GameId.entries.forEach { gid ->
-            val btn = Button(this).apply {
+            switchRow.addView(Button(this).apply {
                 text = gid.shortTag
-                textSize = 11f
+                textSize = 10.5f
                 setTextColor(Color.parseColor(gid.accentHex))
                 setBackgroundColor(Color.parseColor("#1F2B40"))
-                setPadding(dp(6), dp(2), dp(6), dp(2))
+                setPadding(dp(4), dp(2), dp(4), dp(2))
                 layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) }
                 setOnClickListener {
                     runtime.setAutoSwitch(false)
                     runtime.setActiveGame(gid)
                 }
-            }
-            switchRow.addView(btn)
+            })
         }
-        val btnMin = Button(this).apply {
+        switchRow.addView(Button(this).apply {
             text = "—"
             textSize = 12f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#283650"))
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
+            layoutParams = LinearLayout.LayoutParams(dp(36), dp(34))
             setOnClickListener { toggleExpanded(false) }
-        }
-        switchRow.addView(btnMin)
+        })
         panel.addView(switchRow)
 
         val status = TextView(this).apply {
-            text = "Ready — open a Trade or search below"
-            textSize = 12f
+            text = "Ready — tap Live Scan or search below"
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD666"))
             setPadding(0, dp(6), 0, dp(4))
@@ -147,7 +187,7 @@ class OverlayService : Service() {
         panel.addView(status)
 
         val results = TextView(this).apply {
-            textSize = 11.5f
+            textSize = 11f
             setTextColor(Color.parseColor("#E6EDF7"))
             setPadding(0, 0, 0, dp(6))
         }
@@ -176,35 +216,46 @@ class OverlayService : Service() {
             setPadding(0, dp(6), 0, 0)
         }
         val addBtn = Button(this).apply {
-            text = "+ Save Scan to Bag"
-            textSize = 10.5f
+            text = "+ Bag"
+            textSize = 10f
             setTextColor(Color.parseColor("#0E131D"))
             setBackgroundColor(Color.parseColor("#65F2A8"))
             layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) }
             setOnClickListener { saveLatestScanToBag() }
         }
-        actions.addView(addBtn)
-
+        val badgeBtn = Button(this).apply {
+            text = "Badges ON"
+            textSize = 9.5f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.2f).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                badgesEnabled = !badgesEnabled
+                text = if (badgesEnabled) "Badges ON" else "Badges OFF"
+                hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
+            }
+        }
         val openBtn = Button(this).apply {
             text = "App"
-            textSize = 10.5f
+            textSize = 10f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#2563EB"))
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(34)).apply { marginEnd = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(34)).apply { marginEnd = dp(4) }
             setOnClickListener {
                 startActivity(Intent(this@OverlayService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
-        actions.addView(openBtn)
-
         val closeBtn = Button(this).apply {
             text = "✕"
             textSize = 11f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#9F1239"))
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
             setOnClickListener { stopSelf() }
         }
+        actions.addView(addBtn)
+        actions.addView(badgeBtn)
+        actions.addView(openBtn)
         actions.addView(closeBtn)
         panel.addView(actions)
 
@@ -214,21 +265,15 @@ class OverlayService : Service() {
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            },
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (resources.displayMetrics.widthPixels - dp(70)).coerceAtLeast(dp(12))
-            y = (resources.displayMetrics.heightPixels / 3).coerceIn(dp(72), dp(220))
+            x = (screenW - dp(68)).coerceAtLeast(dp(8))
+            y = (screenH / 5).coerceIn(dp(60), dp(180))
         }
 
-        // Draggable bubble (tap toggles expanded panel).
         var startX = 0
         var startY = 0
         var touchX = 0f
@@ -245,8 +290,9 @@ class OverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - touchX).toInt()
                     val dy = (ev.rawY - touchY).toInt()
-                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) moved = true
-                    lp.x = startX + dx; lp.y = startY + dy
+                    if (abs(dx) > 8 || abs(dy) > 8) moved = true
+                    lp.x = (startX + dx).coerceIn(0, (resources.displayMetrics.widthPixels - dp(60)).coerceAtLeast(0))
+                    lp.y = (startY + dy).coerceIn(0, (resources.displayMetrics.heightPixels - dp(60)).coerceAtLeast(0))
                     runCatching { wm.updateViewLayout(root, lp) }
                     true
                 }
@@ -265,12 +311,17 @@ class OverlayService : Service() {
         resultListView = results
         searchEdit = search
         btnAddBag = addBtn
+        btnToggleBadges = badgeBtn
         params = lp
         wm.addView(root, lp)
     }
 
     private fun toggleExpanded(show: Boolean) {
         expanded = show
+        val density = resources.displayMetrics.density
+        val pad = (10 * density).toInt()
+        val sw = resources.displayMetrics.widthPixels
+        val sh = resources.displayMetrics.heightPixels
         bubbleView?.visibility = if (show) View.GONE else View.VISIBLE
         panelView?.visibility = if (show) View.VISIBLE else View.GONE
         val lp = params ?: return
@@ -278,6 +329,19 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         } else {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        if (show) {
+            val estW = (268 * density).toInt().coerceAtMost((sw - 2 * pad).coerceAtLeast(180))
+            lp.x = lp.x.coerceIn(pad, (sw - estW - pad).coerceAtLeast(pad))
+            lp.y = lp.y.coerceIn(pad, (sh - (220 * density).toInt()).coerceAtLeast(pad))
+            runtime.panelExclusionRect = RectF(
+                (lp.x / sw.toFloat()).coerceIn(0f, 1f),
+                (lp.y / sh.toFloat()).coerceIn(0f, 1f),
+                ((lp.x + estW) / sw.toFloat()).coerceIn(0f, 1f),
+                ((lp.y + 210 * density) / sh.toFloat()).coerceIn(0f, 1f),
+            )
+        } else {
+            runtime.panelExclusionRect = null
         }
         runCatching { wm.updateViewLayout(rootView, lp) }
     }
@@ -298,6 +362,7 @@ class OverlayService : Service() {
         bubbleView?.background = circleBg(game.accentHex)
         panelView?.background = roundedBg("#E60E131D", game.accentHex, (12 * density).toInt())
         statusView?.setTextColor(Color.parseColor(game.accentHex))
+        hudView?.updateState(game, scan, scanning, badgesEnabled)
 
         val q = searchEdit?.text?.toString().orEmpty()
         if (q.isNotBlank()) {
@@ -306,9 +371,10 @@ class OverlayService : Service() {
         }
         if (scan != null && scan.gameId == game) {
             statusView?.text = scan.statusText
-            val lines = scan.items.take(6).joinToString("\n") {
+            val lines = scan.items.take(8).joinToString("\n") {
                 val side = if (it.side == "BAG") "" else "[${it.side}] "
-                "$side${it.item.name}: ${formatGameValue(it.value, game)}"
+                val qTag = if (it.qty > 1) "${it.qty}× " else ""
+                "$side$qTag${it.item.name}: ${formatGameValue(it.totalValue, game)}"
             }
             resultListView?.text = lines.ifEmpty { "No items detected yet." }
             btnAddBag?.isEnabled = scan.items.isNotEmpty()
@@ -316,7 +382,7 @@ class OverlayService : Service() {
             val bag = runtime.bagFor(game)
             val tot = formatGameValue(bag.totalValue(runtime.catalog), game)
             statusView?.text = if (scanning) "[${game.shortTag}] Scanning screen..." else "[${game.shortTag}] Bag: $tot (${bag.totalUnits()})"
-            resultListView?.text = "Tap search to check any ${game.shortTag} price instantly."
+            resultListView?.text = "Tap search to check any ${game.shortTag} price."
             btnAddBag?.isEnabled = false
         }
     }
@@ -328,13 +394,13 @@ class OverlayService : Service() {
         resultListView?.text = if (hits.isEmpty()) {
             "No matches for \"$query\"."
         } else {
-            hits.joinToString("\n") { it ->
-                val extra = if (game == GameId.ADOPTME && it.variants.isNotEmpty()) {
-                    val nfr = it.variants["NFR"]?.let { v -> " | NFR ${formatGameValue(v, game)}" }.orEmpty()
-                    val mfr = it.variants["MFR"]?.let { v -> " | MFR ${formatGameValue(v, game)}" }.orEmpty()
+            hits.joinToString("\n") { item ->
+                val extra = if (game == GameId.ADOPTME && item.variants.isNotEmpty()) {
+                    val nfr = item.variants["NFR"]?.let { v -> " | NFR ${formatGameValue(v, game)}" }.orEmpty()
+                    val mfr = item.variants["MFR"]?.let { v -> " | MFR ${formatGameValue(v, game)}" }.orEmpty()
                     "$nfr$mfr"
                 } else ""
-                "${it.name}: ${it.displayValue()}$extra"
+                "${item.name}: ${item.displayValue()}$extra"
             }
         }
     }
@@ -344,9 +410,9 @@ class OverlayService : Service() {
         if (scan.items.isEmpty()) return
         val bag = runtime.bagFor(scan.gameId)
         scan.items.forEach { d ->
-            bag.add(d.item.slug, d.item.name, delta = 1, unitValue = d.value)
+            bag.add(d.item.slug, d.item.name, delta = d.qty, unitValue = d.value)
         }
-        statusView?.text = "✓ Saved ${scan.items.size} item(s) to ${scan.gameId.shortTag} bag!"
+        statusView?.text = "✓ Saved ${scan.unitCount} unit(s) to ${scan.gameId.shortTag} bag!"
     }
 
     private fun circleBg(hex: String) = GradientDrawable().apply {
@@ -364,6 +430,9 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        runtime.panelExclusionRect = null
+        hudView?.let { runCatching { wm.removeView(it) } }
+        hudView = null
         rootView?.let { runCatching { wm.removeView(it) } }
         rootView = null
         super.onDestroy()
@@ -388,7 +457,7 @@ class OverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_app_logo)
             .setContentTitle("BFV Floating Overlay Running")
-            .setContentText("Tap bubble over Roblox for live values & scanner.")
+            .setContentText("Live price badges active over Roblox.")
             .setContentIntent(openIntent)
             .addAction(0, "Close", stopIntent)
             .setOngoing(true)
@@ -397,6 +466,7 @@ class OverlayService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.goky40.bfvhub.STOP_OVERLAY"
+        const val ACTION_COLLAPSE = "com.goky40.bfvhub.COLLAPSE_OVERLAY"
         private const val CHANNEL_ID = "bfv_overlay_channel"
         private const val NOTIF_ID = 2001
     }

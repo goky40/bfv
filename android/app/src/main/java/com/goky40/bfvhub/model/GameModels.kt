@@ -113,7 +113,15 @@ data class DetectedItem(
     val side: String, // "YOU" | "THEM" | "BAG"
     val rawText: String,
     val value: Double,
-)
+    val qty: Int = 1,
+    // Normalized 0..1 coordinates from OCR bounding box.
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 0f,
+    val bottom: Float = 0f,
+) {
+    val totalValue: Double get() = value * qty.coerceAtLeast(1)
+}
 
 data class ScanSummary(
     val gameId: GameId,
@@ -122,6 +130,13 @@ data class ScanSummary(
     val items: List<DetectedItem> = emptyList(),
     val youTotal: Double = 0.0,
     val themTotal: Double = 0.0,
+    val youBeli: Long = 0L,
+    val themBeli: Long = 0L,
+    val verdictText: String = "",
+    val beliWarning: String = "",
+    val unitCount: Int = 0,
+    val frameWidth: Int = 0,
+    val frameHeight: Int = 0,
     val statusText: String = "Ready",
     val unmatchedLabels: List<String> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),

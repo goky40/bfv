@@ -72,11 +72,17 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
         if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            if (Settings.canDrawOverlays(this)) {
+                ContextCompat.startForegroundService(
+                    this,
+                    Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_COLLAPSE),
+                )
+            }
             val svc = Intent(this, ScreenCaptureService::class.java)
                 .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, res.resultCode)
                 .putExtra(ScreenCaptureService.EXTRA_DATA, res.data)
             ContextCompat.startForegroundService(this, svc)
-            Toast.makeText(this, "Live OCR Scanner started!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Live Price Badges started! Open Roblox.", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "Screen capture cancelled.", Toast.LENGTH_SHORT).show()
         }
