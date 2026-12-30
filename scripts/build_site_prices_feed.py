@@ -240,6 +240,7 @@ def sync_supabase_external(items: list[GameItem], supabase_url: str, service_key
             "apikey": service_key,
             "Authorization": f"Bearer {service_key}",
             "Content-Type": "application/json",
+            "User-Agent": "BFV-Site-Feed/1.0",
             "Prefer": "resolution=merge-duplicates,return=minimal",
         },
     )
@@ -409,8 +410,11 @@ def main() -> int:
                     else []
                 ),
             ]
-            pushed = sync_supabase_external(to_push, supa_url, supa_key)
-            print(f"SUPABASE_SYNC_OK rows={pushed}")
+            try:
+                pushed = sync_supabase_external(to_push, supa_url, supa_key)
+                print(f"SUPABASE_SYNC_OK rows={pushed}")
+            except (OSError, urllib.error.URLError, ValueError, RuntimeError) as exc:
+                print(f"WARN supabase backup sync skipped: {type(exc).__name__}: {exc}")
         else:
             print("SUPABASE_SYNC_SKIPPED missing env vars")
     return 0

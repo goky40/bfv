@@ -46,7 +46,8 @@ jobs:
 
       - name: Publish data/prices.json & external icons to gh-pages
         run: |
-          git worktree add /tmp/gh-pages-feed gh-pages
+          git fetch origin gh-pages --depth=1
+          git worktree add /tmp/gh-pages-feed -B gh-pages origin/gh-pages
           mkdir -p /tmp/gh-pages-feed/data /tmp/gh-pages-feed/icons/mm2 /tmp/gh-pages-feed/icons/adoptme
           cp web/public/data/prices.json /tmp/gh-pages-feed/data/prices.json
           cp -r web/public/icons/mm2/. /tmp/gh-pages-feed/icons/mm2/ 2>/dev/null || true
