@@ -73,6 +73,7 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            runtime.bubbleDismissedManually = true
             stopSelf()
             return START_NOT_STICKY
         }
@@ -251,7 +252,10 @@ class OverlayService : Service() {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#9F1239"))
             layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
-            setOnClickListener { stopSelf() }
+            setOnClickListener {
+                runtime.bubbleDismissedManually = true
+                stopSelf()
+            }
         }
         actions.addView(addBtn)
         actions.addView(badgeBtn)

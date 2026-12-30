@@ -11,8 +11,8 @@ android {
         applicationId = "com.goky40.bfvhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.2.2-rock-solid-badges"
+        versionCode = 6
+        versionName = "1.2.3-always-bubble"
     }
 
     buildTypes {

@@ -100,6 +100,15 @@ class MainActivity : AppCompatActivity() {
         observeState()
         refreshAll()
         autoSyncIfStale()
+        ensureAlwaysBubble(collapse = false)
+    }
+
+    private fun ensureAlwaysBubble(collapse: Boolean) {
+        if (!runtime.alwaysBubble.value || runtime.bubbleDismissedManually) return
+        if (!Settings.canDrawOverlays(this)) return
+        val intent = Intent(this, OverlayService::class.java)
+        if (collapse) intent.action = OverlayService.ACTION_COLLAPSE
+        runCatching { ContextCompat.startForegroundService(this, intent) }
     }
 
     private fun autoSyncIfStale() {
@@ -221,25 +230,50 @@ class MainActivity : AppCompatActivity() {
         ctrlCard.addView(ctrlRow)
 
         val autoRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             setPadding(dp(2), dp(6), dp(2), 0)
         }
         statusLine = TextView(this).apply {
             text = "Ready • Offline starter values loaded"
             textSize = 11.5f
             setTextColor(Color.parseColor("#9BB0CC"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val togglesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
         }
         val swAuto = Switch(this).apply {
             text = "Auto Game"
-            textSize = 11.5f
+            textSize = 11f
             setTextColor(Color.parseColor("#E6EDF7"))
             isChecked = runtime.autoSwitch.value
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, checked -> runtime.setAutoSwitch(checked) }
         }
+        val swAlwaysBubble = Switch(this).apply {
+            text = "Always Bubble"
+            textSize = 11f
+            setTextColor(Color.parseColor("#FFD666"))
+            isChecked = runtime.alwaysBubble.value
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnCheckedChangeListener { _, checked ->
+                runtime.setAlwaysBubble(checked)
+                if (checked) {
+                    if (!Settings.canDrawOverlays(this@MainActivity)) {
+                        Toast.makeText(this@MainActivity, "Allow 'Display over other apps' first!", Toast.LENGTH_LONG).show()
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    } else {
+                        ensureAlwaysBubble(collapse = false)
+                    }
+                }
+            }
+        }
+        togglesRow.addView(swAuto)
+        togglesRow.addView(swAlwaysBubble)
         autoRow.addView(statusLine)
-        autoRow.addView(swAuto)
+        autoRow.addView(togglesRow)
         ctrlCard.addView(autoRow)
         root.addView(ctrlCard)
 
@@ -673,6 +707,7 @@ class MainActivity : AppCompatActivity() {
             )
             return
         }
+        runtime.bubbleDismissedManually = false
         ContextCompat.startForegroundService(this, Intent(this, OverlayService::class.java))
         Toast.makeText(this, "Overlay bubble launched! Open Roblox anytime.", Toast.LENGTH_SHORT).show()
     }
@@ -711,6 +746,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         runtime.selfAppVisible = false
+        // Auto-show collapsed bubble when switching away to Roblox if Always Bubble is enabled.
+        ensureAlwaysBubble(collapse = true)
         super.onPause()
     }
 

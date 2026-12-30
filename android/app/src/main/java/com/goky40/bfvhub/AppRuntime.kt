@@ -21,8 +21,15 @@ class AppRuntime private constructor(context: Context) {
     private val _activeGame = MutableStateFlow(GameId.BFV)
     val activeGame: StateFlow<GameId> = _activeGame
 
+    private val prefs = appCtx.getSharedPreferences("bfv_overlay_prefs", Context.MODE_PRIVATE)
+
     private val _autoSwitch = MutableStateFlow(true)
     val autoSwitch: StateFlow<Boolean> = _autoSwitch
+
+    private val _alwaysBubble = MutableStateFlow(prefs.getBoolean("always_bubble", true))
+    val alwaysBubble: StateFlow<Boolean> = _alwaysBubble
+
+    @Volatile var bubbleDismissedManually: Boolean = false
 
     private val _lastScan = MutableStateFlow<ScanSummary?>(null)
     val lastScan: StateFlow<ScanSummary?> = _lastScan
@@ -42,6 +49,12 @@ class AppRuntime private constructor(context: Context) {
 
     fun setAutoSwitch(enabled: Boolean) {
         _autoSwitch.value = enabled
+    }
+
+    fun setAlwaysBubble(enabled: Boolean) {
+        _alwaysBubble.value = enabled
+        prefs.edit().putBoolean("always_bubble", enabled).apply()
+        if (enabled) bubbleDismissedManually = false
     }
 
     fun publishScan(summary: ScanSummary) {
