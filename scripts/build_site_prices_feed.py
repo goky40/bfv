@@ -101,10 +101,29 @@ def fetch_bfv_compact(endpoint: str = DEFAULT_BFV_ENDPOINT, timeout: float = 15.
     return [r for r in rows if isinstance(r, dict) and r.get("s")]
 
 
+def _fetch_item_polite(url: str, timeout: float = 15.0) -> tuple[str | None, str]:
+    import time
+
+    for attempt in range(3):
+        try:
+            return _http_get(url, timeout=timeout), ""
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 502, 503, 504) and attempt < 2:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            return None, f"HTTP_{exc.code}"
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            if attempt < 1:
+                time.sleep(0.5)
+                continue
+            return None, type(exc).__name__
+    return None, "RETRY_EXHAUSTED"
+
+
 def scrape_external_game(
     game_id: str,
     max_items: int = 200,
-    max_workers: int = 12,
+    max_workers: int = 6,
     timeout: float = 15.0,
     existing_slugs: set[str] | None = None,
     refresh_top: int = 0,
@@ -134,25 +153,36 @@ def scrape_external_game(
         target_slugs = slugs
 
     items_by_slug: dict[str, GameItem] = {}
+    err_counts: dict[str, int] = {}
+    unpriced = 0
     total = len(target_slugs)
     done = 0
-    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 14))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 8))) as pool:
         futs = {
-            pool.submit(_http_get, f"{spec.item_url_prefix}{slug}", timeout): slug
+            pool.submit(_fetch_item_polite, f"{spec.item_url_prefix}{slug}", timeout): slug
             for slug in target_slugs
         }
         for fut in as_completed(futs):
             slug = futs[fut]
             done += 1
-            try:
-                body = fut.result()
-                item = parse_item_page(game_id, slug, body)
-                if item is not None and item.value > 0:
-                    items_by_slug[item.slug] = item
-            except (OSError, urllib.error.URLError, ValueError):
-                continue
+            body, err = fut.result()
+            if body is None:
+                err_counts[err] = err_counts.get(err, 0) + 1
+            else:
+                try:
+                    item = parse_item_page(game_id, slug, body)
+                    if item is not None and item.value > 0:
+                        items_by_slug[item.slug] = item
+                    else:
+                        unpriced += 1
+                except ValueError:
+                    err_counts["PARSE_ERR"] = err_counts.get("PARSE_ERR", 0) + 1
             if done == total or done % 200 == 0:
-                print(f"[{game_id}] {done}/{total} checked ({len(items_by_slug)} priced)", flush=True)
+                print(
+                    f"[{game_id}] {done}/{total} checked ({len(items_by_slug)} priced, "
+                    f"{unpriced} unpriced, errs={err_counts})",
+                    flush=True,
+                )
 
     return sorted(items_by_slug.values(), key=lambda x: (-x.value, x.name.lower()))
 
@@ -376,7 +406,7 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="When >0, refresh only top N ranked items plus any newly discovered missing slugs",
     )
-    ap.add_argument("--workers", type=int, default=10, help="Concurrent HTTP workers per game")
+    ap.add_argument("--workers", type=int, default=6, help="Concurrent HTTP workers per game")
     ap.add_argument("--bfv-url", default=DEFAULT_BFV_ENDPOINT, help="Public BFV prices endpoint")
     ap.add_argument(
         "--mirror-icons-only",
