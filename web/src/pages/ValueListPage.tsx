@@ -1,5 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ExternalGameValuesView } from "../components/ExternalGameValuesView";
 import { FruitIcon, StyledUserName } from "../components/FruitIcon";
+import { ActiveCatalogGame, useMultiGamePrices } from "../hooks/useMultiGamePrices";
 import { TabId } from "../hooks/useHashRoute";
 import {
   formatValue,
@@ -57,9 +59,36 @@ export function ValueListPage({
   ) => void;
   onFindInTrades: (item: CatalogItem) => void;
 }) {
+  const [activeGame, setActiveGame] = useState<ActiveCatalogGame>(() => {
+    const raw = window.location.hash || "";
+    const qIdx = raw.indexOf("?");
+    if (qIdx >= 0) {
+      const g = new URLSearchParams(raw.slice(qIdx + 1)).get("game")?.toLowerCase();
+      if (g === "mm2" || g === "adoptme") return g;
+    }
+    return "bfv";
+  });
+  const extFeed = useMultiGamePrices(activeGame !== "bfv");
   const [catFilter, setCatFilter] = useState<string>("ALL");
   const [trendFilter, setTrendFilter] = useState<string>("ALL");
   const [sortBy, setSortBy] = useState<SortKey>("val_desc");
+
+  useEffect(() => {
+    const onHash = () => {
+      const raw = window.location.hash || "";
+      const qIdx = raw.indexOf("?");
+      const g = qIdx >= 0 ? new URLSearchParams(raw.slice(qIdx + 1)).get("game")?.toLowerCase() : null;
+      if (g === "mm2" || g === "adoptme") setActiveGame(g);
+      else if (g === "bfv" || raw.startsWith("#/value-list")) setActiveGame("bfv");
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const switchGame = (gid: ActiveCatalogGame) => {
+    setActiveGame(gid);
+    onNavigate("/value-list", gid === "bfv" ? undefined : { game: gid });
+  };
 
   const filteredCatalog = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -122,6 +151,40 @@ export function ValueListPage({
 
   return (
     <>
+      <div className="game-switcher-bar" role="tablist" aria-label={lang === "ar" ? "اختر اللعبة" : "Select game"}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeGame === "bfv"}
+          className={`game-tab-btn ${activeGame === "bfv" ? "active-bfv" : ""}`}
+          onClick={() => switchGame("bfv")}
+        >
+          🍇 Blox Fruits ({catalog.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeGame === "mm2"}
+          className={`game-tab-btn ${activeGame === "mm2" ? "active-mm2" : ""}`}
+          onClick={() => switchGame("mm2")}
+        >
+          🔪 MM2 {extFeed.mm2.length > 0 ? `(${extFeed.mm2.length})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeGame === "adoptme"}
+          className={`game-tab-btn ${activeGame === "adoptme" ? "active-adoptme" : ""}`}
+          onClick={() => switchGame("adoptme")}
+        >
+          🐾 Adopt Me {extFeed.adoptme.length > 0 ? `(${extFeed.adoptme.length})` : ""}
+        </button>
+      </div>
+
+      {activeGame !== "bfv" ? (
+        <ExternalGameValuesView lang={lang} gameId={activeGame} feed={extFeed} />
+      ) : (
+      <>
       <section className="card">
         <h4 style={{ margin: "0 0 8px 0" }} className="green">
           {t(lang, "risingStripTitle")}
@@ -438,6 +501,8 @@ export function ValueListPage({
           </div>
         )}
       </section>
+      </>
+      )}
     </>
   );
 }

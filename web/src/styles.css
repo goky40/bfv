@@ -1551,3 +1551,168 @@ tr:hover td {
 .intent-green .intent-label {
   color: #bbf7d0;
 }
+
+/* Multi-game switcher & MM2 / Adopt Me value lists */
+.game-switcher-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.game-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: 0.15s;
+}
+
+.game-tab-btn:hover {
+  border-color: var(--blue);
+  color: var(--text);
+}
+
+.game-tab-btn.active-bfv {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: rgba(255, 214, 102, 0.12);
+}
+
+.game-tab-btn.active-mm2 {
+  border-color: #fb7185;
+  color: #fb7185;
+  background: rgba(251, 113, 133, 0.12);
+}
+
+.game-tab-btn.active-adoptme {
+  border-color: #38bdf8;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.ext-price-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0d1421;
+  margin-bottom: 12px;
+}
+
+.ext-price-banner.mm2 {
+  border-color: rgba(251, 113, 133, 0.45);
+}
+
+.ext-price-banner.adoptme {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.ext-banner-title {
+  margin: 0 0 4px 0;
+  font-size: 1.05rem;
+}
+
+.ext-banner-meta,
+.ext-banner-note {
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.ext-banner-note {
+  margin-top: 3px;
+}
+
+.ext-source-link {
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+.ext-variant-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.ext-icon-img,
+.ext-icon-fallback {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: #0b1019;
+  border: 1px solid #223049;
+  flex-shrink: 0;
+}
+
+.ext-icon-img {
+  object-fit: contain;
+  padding: 2px;
+}
+
+.ext-icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: var(--gold);
+}
+
+.ext-mm2-val {
+  color: #fb7185;
+}
+
+.ext-adopt-val {
+  color: #38bdf8;
+}
+
+.ext-card-mm2:hover {
+  border-color: #fb7185;
+}
+
+.ext-card-adoptme:hover {
+  border-color: #38bdf8;
+}
+
+.ext-variant-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ext-mini-pill {
+  font-size: 0.71rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #26354f;
+  background: #0b1019;
+  color: var(--muted);
+}
+
+.ext-mini-pill.selected {
+  border-color: #38bdf8;
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+.ext-empty-state {
+  text-align: center;
+  padding: 24px;
+}
+
+
+
