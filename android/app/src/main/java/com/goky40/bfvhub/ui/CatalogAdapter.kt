@@ -107,12 +107,8 @@ class CatalogAdapter(
         val item = items[position]
         val v = effVariant
         val p = permMode
-        if (item.gameId == GameId.BFV) {
-            holder.icon.visibility = View.VISIBLE
-            iconLoader.loadInto(holder.icon, item.gameId, item.slug)
-        } else {
-            holder.icon.visibility = View.GONE
-        }
+        holder.icon.visibility = View.VISIBLE
+        iconLoader.loadInto(holder.icon, item.gameId, item.slug, item.imageUrl)
         holder.title.text = item.name
         val extra = buildString {
             if (item.rarity.isNotEmpty()) append(item.rarity)
@@ -120,7 +116,9 @@ class CatalogAdapter(
             if (item.gameId == GameId.MM2 && (item.valueLow > 0 || item.valueHigh > 0)) {
                 append(" • ${formatGameValue(item.valueLow, GameId.MM2)}–${formatGameValue(item.valueHigh, GameId.MM2)}")
             }
-            if (item.gameId == GameId.ADOPTME) append(" • $v")
+            if (item.gameId == GameId.ADOPTME) {
+                append(if (item.variants.containsKey(v)) " • $v" else " • Base")
+            }
         }
         holder.meta.text = extra.trimStart(' ', '•')
         holder.value.text = item.displayValue(v, p)

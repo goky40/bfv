@@ -140,8 +140,15 @@ class BagStore(private val filesDir: File, val gameId: GameId) {
             .put("game_id", gameId.id)
             .put("updated_at", System.currentTimeMillis())
             .put("items", arr)
+        val text = payload.toString()
         val tmp = File(bagsDir, "${gameId.id}_bag.tmp")
-        tmp.writeText(payload.toString())
-        tmp.renameTo(file)
+        tmp.writeText(text)
+        if (!tmp.renameTo(file)) {
+            file.delete()
+            if (!tmp.renameTo(file)) {
+                file.writeText(text)
+                tmp.delete()
+            }
+        }
     }
 }

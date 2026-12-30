@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             val count = runtime.catalog.syncGame(gameId = null)
             if (count > 0) {
-                statusLine.text = "✓ Prices synced from site ($count items)"
+                statusLine.text = "✓ Synced $count items (${runtime.catalog.lastSyncSource})"
                 renderTabContent()
             }
         }
@@ -217,7 +217,6 @@ class MainActivity : AppCompatActivity() {
                     getLines.clear()
                     permMode = false
                     runtime.setActiveGame(gid)
-                    refreshAll()
                 }
             }
             gMap[gid] = btn
@@ -438,7 +437,9 @@ class MainActivity : AppCompatActivity() {
         }
         uiScope.launch {
             runtime.lastScan.collect { scan ->
-                if (scan != null) statusLine.text = scan.statusText
+                if (scan != null && runtime.scanningActive.value) {
+                    statusLine.text = scan.statusText
+                }
             }
         }
         uiScope.launch {
@@ -484,10 +485,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formatCacheAge(tsMs: Long): String {
+        if (tsMs <= 0L) return "offline seed"
+        val mins = ((System.currentTimeMillis() - tsMs) / 60_000L).coerceAtLeast(0L)
+        return when {
+            mins < 1L -> "${runtime.catalog.lastSyncSource} • just now"
+            mins < 60L -> "${runtime.catalog.lastSyncSource} • ${mins}m ago"
+            else -> "${runtime.catalog.lastSyncSource} • ${mins / 60L}h ago"
+        }
+    }
+
     private fun renderValuesTab(game: GameId) {
         val items = runtime.catalog.search(game, searchBox.text.toString(), limit = 150)
         val effVar = if (game.supportsVariants) selectedVariant else "default"
-        valuesCountText.text = "${items.size} items shown • ${runtime.catalog.items(game).size} cached (${game.unitLabel})"
+        val ageTag = formatCacheAge(runtime.catalog.updatedAt(game))
+        valuesCountText.text = "${items.size}/${runtime.catalog.items(game).size} items • ${game.unitLabel} • $ageTag"
         permToggleBtn.visibility = if (game == GameId.BFV) View.VISIBLE else View.GONE
         if (game == GameId.BFV) {
             permToggleBtn.text = if (permMode) "Showing: PERM values (Tap for Physical)" else "Showing: PHYSICAL values (Tap for Perm)"
@@ -558,14 +570,12 @@ class MainActivity : AppCompatActivity() {
                     bottomMargin = dp(4)
                 }
             }
-            if (game == GameId.BFV) {
-                val ic = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
-                }
-                runtime.iconLoader.loadInto(ic, game, item.slug)
-                r.addView(ic)
+            val ic = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) }
             }
+            runtime.iconLoader.loadInto(ic, game, item.slug, item.imageUrl)
+            r.addView(ic)
             r.addView(TextView(this).apply {
                 text = "${item.name} (${item.displayValue(effVar, permMode)})"
                 textSize = 12f
@@ -693,7 +703,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         entries.forEach { e ->
-            val unit = runtime.catalog.get(game, e.slug)?.valueFor(e.variant) ?: e.unitValue
+            val catItem = runtime.catalog.get(game, e.slug)
+            val unit = catItem?.valueFor(e.variant) ?: e.unitValue
             val varTag = if (e.variant == "default") "" else " [${e.variant}]"
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -704,14 +715,12 @@ class MainActivity : AppCompatActivity() {
                     bottomMargin = dp(5)
                 }
             }
-            if (game == GameId.BFV) {
-                val ic = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
-                }
-                runtime.iconLoader.loadInto(ic, game, e.slug)
-                row.addView(ic)
+            val ic = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
             }
+            runtime.iconLoader.loadInto(ic, game, e.slug, catItem?.imageUrl.orEmpty())
+            row.addView(ic)
             row.addView(TextView(this).apply {
                 text = "${e.name}$varTag ×${e.qty}\n${formatGameValue(unit * e.qty, game)}"
                 textSize = 12.5f
@@ -762,7 +771,7 @@ class MainActivity : AppCompatActivity() {
             btnSync.isEnabled = true
             statusLine.text = if (count > 0) {
                 val gameCount = runtime.catalog.items(game).size
-                "✓ Synced $gameCount ${game.shortTag} ($count total) from site!"
+                "✓ Synced $gameCount ${game.shortTag} ($count total) via ${runtime.catalog.lastSyncSource}"
             } else {
                 val err = runtime.catalog.lastSyncError.ifBlank { "check internet" }
                 "Sync failed: $err"

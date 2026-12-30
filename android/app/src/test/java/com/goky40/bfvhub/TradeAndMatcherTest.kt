@@ -291,4 +291,61 @@ class TradeAndMatcherTest {
         val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, true) { cat }
         assertTrue(res.beliWarning.contains("40%"))
     }
+
+    @Test
+    fun siteFeedParsesCategoryHttpsImgPersistsCacheAndGuardsTruncation() {
+        val tmp = Files.createTempDirectory("bfv_site_feed").toFile()
+        try {
+            val repo = CatalogRepository(tmp)
+            val payload = """
+                {
+                  "schema": 1,
+                  "updated_at": "2026-12-31T00:00:00Z",
+                  "game": "all",
+                  "games": {
+                    "mm2": [
+                      {"s":"harvester","n":"Harvester","c":"Weapon","r":"Ancient","v":343,"lo":270,"hi":343,"d":"3/10","t":"Stable","img":"https://gameful.com/media/1a/harvester.webp"},
+                      {"s":"bad-img","n":"BadImg","c":"Weapon","r":"Godly","v":10,"lo":9,"hi":11,"d":"1/10","t":"Stable","img":"http://evil.example/x.png"}
+                    ],
+                    "adoptme": [
+                      {"s":"shadow-dragon","n":"Shadow Dragon","c":"Pet","r":"Legendary","v":632.5,"d":"7/10","t":"Stable","vs":{"FR":632.5,"NFR":1196.25},"img":"https://adoptmevalues.gg/media/ed/shadow.webp"}
+                    ]
+                  }
+                }
+            """.trimIndent()
+            val parsed = repo.parsePricesPayload(payload)
+            val applied = repo.applyParsedPayload(parsed, 1_798_670_000_000L, "site")
+            assertEquals(3, applied)
+            assertEquals("site", repo.lastSyncSource)
+
+            val reloaded = CatalogRepository(tmp)
+            val harv = reloaded.get(GameId.MM2, "harvester")!!
+            assertEquals("Weapon", harv.category)
+            assertEquals("https://gameful.com/media/1a/harvester.webp", harv.imageUrl)
+            assertEquals("", reloaded.get(GameId.MM2, "bad-img")!!.imageUrl)
+            assertEquals("https://adoptmevalues.gg/media/ed/shadow.webp", reloaded.get(GameId.ADOPTME, "shadow-dragon")!!.imageUrl)
+
+            val iconLoader = com.goky40.bfvhub.data.IconLoader(tmp)
+            assertEquals(
+                "https://gameful.com/media/1a/harvester.webp",
+                iconLoader.resolveAllowedUrl(GameId.MM2, "harvester", harv.imageUrl),
+            )
+            assertEquals("", iconLoader.resolveAllowedUrl(GameId.MM2, "x", "https://evil.example/a.png"))
+            assertEquals(
+                "https://goky40.github.io/bfv/icons/kitsune.png",
+                iconLoader.resolveAllowedUrl(GameId.BFV, "kitsune", ""),
+            )
+
+            // Truncated response (<10 items) must not wipe a healthy (>=20 items) cache.
+            val healthyMm2 = (1..25).map {
+                com.goky40.bfvhub.model.CatalogItem("item-$it", "Item $it", GameId.MM2, value = it.toDouble())
+            }
+            repo.applyParsedPayload(mapOf(GameId.MM2 to healthyMm2), 1_798_670_010_000L, "site")
+            val tiny = listOf(com.goky40.bfvhub.model.CatalogItem("only-one", "Only One", GameId.MM2, value = 1.0))
+            assertEquals(0, repo.applyParsedPayload(mapOf(GameId.MM2 to tiny), 1_798_670_020_000L, "supabase"))
+            assertEquals(25, repo.items(GameId.MM2).size)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

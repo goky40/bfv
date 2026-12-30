@@ -62,6 +62,7 @@ data class CatalogItem(
     val slug: String,
     val name: String,
     val gameId: GameId,
+    val category: String = "",
     val rarity: String = "",
     val value: Double = 0.0,
     val permValue: Double = 0.0,
@@ -70,6 +71,7 @@ data class CatalogItem(
     val valueHigh: Double = 0.0,
     val demand: String = "",
     val trend: String = "Stable",
+    val imageUrl: String = "",
     val variants: Map<String, Double> = emptyMap(),
 ) {
     fun valueFor(variant: String = "default", permMode: Boolean = false): Double {

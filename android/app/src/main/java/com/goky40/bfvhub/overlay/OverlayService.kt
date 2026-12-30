@@ -421,7 +421,7 @@ class OverlayService : Service() {
                 "$side$qTag${it.item.name}: ${formatGameValue(it.totalValue, game)}"
             }
             resultListView?.text = lines.ifEmpty { "No items detected yet." }
-            btnAddBag?.isEnabled = scan.items.isNotEmpty()
+            btnAddBag?.isEnabled = scan.items.isNotEmpty() && scan.screenKind != "shop" && scan.screenKind != "preview"
         } else {
             val bag = runtime.bagFor(game)
             val tot = formatGameValue(bag.totalValue(runtime.catalog), game)
@@ -459,7 +459,10 @@ class OverlayService : Service() {
 
     private fun saveLatestScanToBag() {
         val scan = runtime.lastScan.value ?: return
-        if (scan.items.isEmpty()) return
+        if (scan.items.isEmpty() || scan.screenKind == "shop" || scan.screenKind == "preview") {
+            statusView?.text = "Open Inventory before saving to Bag."
+            return
+        }
         val bag = runtime.bagFor(scan.gameId)
         scan.items.forEach { d ->
             bag.mergeSeen(d.item.slug, d.item.name, d.qty, unitValue = d.value, persist = false)
@@ -498,7 +501,7 @@ class OverlayService : Service() {
         }
         lp.y = (sh / 5).coerceIn((60 * d).toInt(), (180 * d).toInt())
         runCatching { wm.updateViewLayout(rootView, lp) }
-        hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
+        pushHudState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value)
     }
 
     override fun onDestroy() {

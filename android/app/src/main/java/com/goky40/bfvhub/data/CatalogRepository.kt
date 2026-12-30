@@ -14,14 +14,17 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Strictly isolated per-game catalog backed by our site's compact JSON endpoint
- * (`prices` Supabase Edge Function — ~15-30 KB total, zero keys in APK, zero HTML scraping).
+ * Strictly isolated per-game catalog synced from our website's static feed
+ * (`https://goky40.github.io/bfv/data/prices.json`), with automatic fallback to
+ * the public Supabase `prices` Edge Function. Zero secrets in APK, zero HTML scraping.
  */
 class CatalogRepository(private val filesDir: File) {
-    private val cacheVersion = 2
+    internal val cacheVersion = 3
     private val caches = ConcurrentHashMap<GameId, MutableMap<String, CatalogItem>>()
     private val lastUpdated = ConcurrentHashMap<GameId, Long>()
     @Volatile var lastSyncError: String = ""
+    @Volatile var lastSyncSource: String = "seed"
+    @Volatile private var lastOnDemandSyncMs: Long = 0L
 
     init {
         GameId.entries.forEach { gid ->
@@ -53,52 +56,77 @@ class CatalogRepository(private val filesDir: File) {
     fun isStale(gameId: GameId, maxAgeMs: Long = 10 * 60 * 1000L): Boolean =
         (System.currentTimeMillis() - updatedAt(gameId)) > maxAgeMs
 
-    /** Sync one game (or all games if [gameId] is null) from our compact site JSON endpoint. */
+    /** Sync all games from the website's `data/prices.json` first, falling back to Supabase. */
     suspend fun syncGame(
         gameId: GameId? = null,
         onProgress: ((done: Int, total: Int) -> Unit)? = null,
     ): Int = withContext(Dispatchers.IO) {
         lastSyncError = ""
-        val param = gameId?.id ?: "all"
         onProgress?.invoke(0, 1)
-        val body = httpGet("$PRICES_API_URL?game=$param")
-        if (body == null) {
-            if (lastSyncError.isEmpty()) lastSyncError = "No HTTP response"
-            return@withContext 0
+
+        val candidates = listOf(
+            "site" to SITE_PRICES_URL,
+            "supabase" to "$SUPABASE_FALLBACK_URL?game=${gameId?.id ?: "all"}",
+        )
+        val errors = mutableListOf<String>()
+        for ((sourceTag, url) in candidates) {
+            val body = httpGet(url)
+            if (body == null) {
+                errors.add("$sourceTag: ${lastSyncError.ifBlank { "no response" }}")
+                continue
+            }
+            val parsed = runCatching { parsePricesPayload(body) }.getOrElse {
+                errors.add("$sourceTag: invalid JSON (${it.message?.take(32).orEmpty()})")
+                continue
+            }
+            val applied = applyParsedPayload(parsed, System.currentTimeMillis(), sourceTag)
+            if (applied > 0) {
+                lastSyncError = ""
+                onProgress?.invoke(1, 1)
+                return@withContext applied
+            }
+            errors.add("$sourceTag: empty catalog")
         }
-        val parsed = runCatching { parsePricesPayload(body) }.getOrElse {
-            lastSyncError = "Invalid JSON: ${it.message?.take(40).orEmpty()}"
-            return@withContext 0
-        }
+        lastSyncError = errors.joinToString(" | ").ifBlank { "No HTTP response" }
+        onProgress?.invoke(1, 1)
+        0
+    }
+
+    internal fun applyParsedPayload(
+        parsed: Map<GameId, List<CatalogItem>>,
+        nowMs: Long,
+        sourceTag: String,
+    ): Int {
         var totalCount = 0
-        val now = System.currentTimeMillis()
         parsed.forEach { (gid, list) ->
             if (list.isEmpty()) return@forEach
+            val existingSize = caches[gid]?.size ?: 0
+            // Never overwrite a healthy cached catalog with a tiny/truncated response.
+            if (existingSize >= 20 && list.size < 10) return@forEach
             val map = ConcurrentHashMap<String, CatalogItem>()
             list.forEach { map[it.slug] = it }
             caches[gid] = map
-            lastUpdated[gid] = now
-            saveCacheFile(gid, map)
+            lastUpdated[gid] = nowMs
+            lastSyncSource = sourceTag
+            saveCacheFile(gid, map, sourceTag)
             totalCount += list.size
         }
-        if (totalCount == 0 && lastSyncError.isEmpty()) {
-            lastSyncError = "Empty catalog from server"
-        }
-        onProgress?.invoke(1, 1)
-        totalCount
+        return totalCount
     }
 
     suspend fun fetchOnDemand(gameId: GameId, nameOrSlug: String): CatalogItem? = withContext(Dispatchers.IO) {
         val base = normalizeItemText(nameOrSlug).replace(' ', '-')
         if (base.length < 2) return@withContext null
         get(gameId, base)?.let { return@withContext it }
-        if (isStale(gameId, maxAgeMs = 60_000L)) {
+        val now = System.currentTimeMillis()
+        if (isStale(gameId, maxAgeMs = 60_000L) && (now - lastOnDemandSyncMs) > 60_000L) {
+            lastOnDemandSyncMs = now
             syncGame(gameId)
         }
         get(gameId, base) ?: get(gameId, "$base-knife") ?: get(gameId, "$base-gun")
     }
 
-    /** Parses the compact `prices` Edge Function JSON payload into isolated per-game lists. */
+    /** Parses the shared site/Edge JSON payload into isolated per-game lists. */
     internal fun parsePricesPayload(rawJson: String): Map<GameId, List<CatalogItem>> {
         val root = JSONObject(rawJson)
         val gamesObj = root.optJSONObject("games") ?: return emptyMap()
@@ -121,11 +149,14 @@ class CatalogRepository(private val filesDir: File) {
                         if (v > 0.0) vars[k] = v
                     }
                 }
+                val rawImg = o.optString("img").trim()
+                val safeImg = if (rawImg.startsWith("https://")) rawImg else ""
                 out.add(
                     CatalogItem(
                         slug = slug,
                         name = name,
                         gameId = gid,
+                        category = o.optString("c"),
                         rarity = o.optString("r"),
                         value = o.optDouble("v", 0.0),
                         permValue = o.optDouble("pv", 0.0),
@@ -134,6 +165,7 @@ class CatalogRepository(private val filesDir: File) {
                         valueHigh = o.optDouble("hi", 0.0),
                         demand = o.optString("d"),
                         trend = o.optString("t", "Stable"),
+                        imageUrl = safeImg,
                         variants = vars,
                     ),
                 )
@@ -149,7 +181,7 @@ class CatalogRepository(private val filesDir: File) {
                 requestMethod = "GET"
                 instanceFollowRedirects = true
                 connectTimeout = 8_000
-                readTimeout = 10_000
+                readTimeout = 12_000
                 setRequestProperty("Accept", "application/json")
             }
             try {
@@ -185,10 +217,12 @@ class CatalogRepository(private val filesDir: File) {
                 val varObj = o.optJSONObject("variants")
                 val vars = mutableMapOf<String, Double>()
                 if (varObj != null) varObj.keys().forEach { k -> vars[k] = varObj.optDouble(k, 0.0) }
+                val rawImg = o.optString("imageUrl").trim()
                 dest[slug] = CatalogItem(
                     slug = slug,
                     name = o.optString("name", slug),
                     gameId = gameId,
+                    category = o.optString("category"),
                     rarity = o.optString("rarity"),
                     value = o.optDouble("value", 0.0),
                     permValue = o.optDouble("permValue", 0.0),
@@ -197,14 +231,17 @@ class CatalogRepository(private val filesDir: File) {
                     valueHigh = o.optDouble("valueHigh", 0.0),
                     demand = o.optString("demand"),
                     trend = o.optString("trend", "Stable"),
+                    imageUrl = if (rawImg.startsWith("https://")) rawImg else "",
                     variants = vars,
                 )
             }
             lastUpdated[gameId] = root.optLong("updated_at", 0L)
+            val savedSrc = root.optString("source").trim()
+            if (savedSrc.isNotEmpty()) lastSyncSource = savedSrc
         }
     }
 
-    private fun saveCacheFile(gameId: GameId, source: Map<String, CatalogItem>) {
+    private fun saveCacheFile(gameId: GameId, source: Map<String, CatalogItem>, sourceTag: String) {
         val arr = JSONArray()
         source.values.forEach { item ->
             val vars = JSONObject()
@@ -213,6 +250,7 @@ class CatalogRepository(private val filesDir: File) {
                 JSONObject()
                     .put("slug", item.slug)
                     .put("name", item.name)
+                    .put("category", item.category)
                     .put("rarity", item.rarity)
                     .put("value", item.value)
                     .put("permValue", item.permValue)
@@ -221,21 +259,31 @@ class CatalogRepository(private val filesDir: File) {
                     .put("valueHigh", item.valueHigh)
                     .put("demand", item.demand)
                     .put("trend", item.trend)
+                    .put("imageUrl", item.imageUrl)
                     .put("variants", vars),
             )
         }
         val payload = JSONObject()
             .put("version", cacheVersion)
             .put("game_id", gameId.id)
+            .put("source", sourceTag)
             .put("updated_at", lastUpdated[gameId] ?: System.currentTimeMillis())
             .put("items", arr)
+        val text = payload.toString()
         val target = cacheFile(gameId)
         val tmp = File(filesDir, "catalog_${gameId.id}.tmp")
-        tmp.writeText(payload.toString())
-        tmp.renameTo(target)
+        tmp.writeText(text)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) {
+                target.writeText(text)
+                tmp.delete()
+            }
+        }
     }
 
     companion object {
-        const val PRICES_API_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co/functions/v1/prices"
+        const val SITE_PRICES_URL = "https://goky40.github.io/bfv/data/prices.json"
+        const val SUPABASE_FALLBACK_URL = "https://rmwvzgikfcelwdgbvsmg.supabase.co/functions/v1/prices"
     }
 }
