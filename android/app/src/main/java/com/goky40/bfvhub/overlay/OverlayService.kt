@@ -431,11 +431,18 @@ class OverlayService : Service() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         val lp = params ?: return
+        val d = resources.displayMetrics.density
         val sw = resources.displayMetrics.widthPixels
         val sh = resources.displayMetrics.heightPixels
-        val pad = (8 * resources.displayMetrics.density).toInt()
-        lp.x = lp.x.coerceIn(pad, (sw - (68 * resources.displayMetrics.density).toInt()).coerceAtLeast(pad))
-        lp.y = lp.y.coerceIn(pad, (sh - (68 * resources.displayMetrics.density).toInt()).coerceAtLeast(pad))
+        val pad = (8 * d).toInt()
+        // Always dock bubble cleanly on the right edge after portrait <-> landscape rotation.
+        lp.x = if (expanded) {
+            val estW = (268 * d).toInt().coerceAtMost((sw - 2 * pad).coerceAtLeast(180))
+            (sw - estW - pad).coerceAtLeast(pad)
+        } else {
+            (sw - (68 * d).toInt()).coerceAtLeast(pad)
+        }
+        lp.y = (sh / 5).coerceIn((60 * d).toInt(), (180 * d).toInt())
         runCatching { wm.updateViewLayout(rootView, lp) }
         hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
     }

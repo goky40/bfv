@@ -113,7 +113,7 @@ object ScreenMatcher {
             if (clean.all { it.isDigit() }) continue
             if (clean.startsWith("egp") || clean.startsWith("usdt") || clean.startsWith("lv ") || clean.startsWith("sea")) continue
 
-            val matched = matchItem(clean, catalog)
+            val matched = matchItem(clean, catalog, effGame)
             if (matched == null) {
                 if (clean.length in 3..22 && !clean.contains(" ") && trimmed.first().isUpperCase()) {
                     unmatched.add(trimmed)
@@ -264,10 +264,22 @@ object ScreenMatcher {
         }
     }
 
-    internal fun matchItem(normText: String, catalog: List<CatalogItem>): CatalogItem? {
+    internal fun matchItem(
+        normText: String,
+        catalog: List<CatalogItem>,
+        gameId: GameId = GameId.BFV,
+    ): CatalogItem? {
         val slugGuess = normText.replace(' ', '-')
         catalog.firstOrNull { it.slug == slugGuess }?.let { return it }
         catalog.firstOrNull { normalizeItemText(it.name) == normText }?.let { return it }
+
+        // Fix common white-italic OCR homoglyphs (`S0und` -> `sound`, `Sp1der` -> `spider`, `Creat10n` -> `creation`).
+        val fixed = fixOcrHomoglyphs(normText)
+        if (fixed != normText) {
+            val fixedSlug = fixed.replace(' ', '-')
+            catalog.firstOrNull { it.slug == fixedSlug }?.let { return it }
+            catalog.firstOrNull { normalizeItemText(it.name) == fixed }?.let { return it }
+        }
 
         // Support MM2 dual slugs (`palms-knife` / `palms-gun`) cleanly.
         val dualKnife = catalog.firstOrNull { it.slug == "$slugGuess-knife" }
@@ -275,21 +287,31 @@ object ScreenMatcher {
         if (dualKnife != null) return dualKnife
         if (dualGun != null) return dualGun
 
-        // Guard short names like "Elite" from falsely matching "Elitey"!
-        if (normText.length <= 6) return null
+        // Guard short MM2 names like "Elite" from falsely matching "Elitey"!
+        if (gameId != GameId.BFV && fixed.length <= 6) return null
+        if (fixed.length < 4) return null
 
+        val minScore = if (gameId == GameId.BFV && fixed.length >= 5) 0.78 else 0.88
         var best: CatalogItem? = null
         var bestScore = 0.0
         for (item in catalog) {
             val cand = normalizeItemText(item.name)
-            val score = similarity(normText, cand)
-            if (score >= 0.88 && score > bestScore) {
+            // Never let a short word append extra trailing letters (e.g. "elite" -> "elitey").
+            if (gameId != GameId.BFV && cand.startsWith(fixed) && cand.length > fixed.length) continue
+            val score = similarity(fixed, cand)
+            if (score >= minScore && score > bestScore) {
                 bestScore = score
                 best = item
             }
         }
         return best
     }
+
+    private fun fixOcrHomoglyphs(raw: String): String =
+        raw.replace('0', 'o')
+            .replace('1', 'i')
+            .replace('5', 's')
+            .replace("rn", "m")
 
     private fun similarity(a: String, b: String): Double {
         if (a == b) return 1.0

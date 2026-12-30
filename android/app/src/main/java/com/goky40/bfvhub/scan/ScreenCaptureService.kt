@@ -50,7 +50,10 @@ class ScreenCaptureService : Service() {
 
     @Volatile private var lastOcrAtMs: Long = 0L
     @Volatile private var ocrBusy: Boolean = false
+    private var reusableBufBmp: Bitmap? = null
+    private var reusableCropBmp: Bitmap? = null
     private var lastGoodSummary: ScanSummary? = null
+    private val stickyItems = LinkedHashMap<String, Pair<Long, com.goky40.bfvhub.model.DetectedItem>>()
     private var emptyFrameStreak: Int = 0
     private lateinit var runtime: AppRuntime
 
@@ -149,10 +152,25 @@ class ScreenCaptureService : Service() {
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
             val rowPadding = rowStride - pixelStride * frameW
-            val bufBmp = Bitmap.createBitmap(frameW + rowPadding / pixelStride, frameH, Bitmap.Config.ARGB_8888)
+            val bufW = frameW + rowPadding / pixelStride
+            val bufBmp = reusableBufBmp?.takeIf { !it.isRecycled && it.width == bufW && it.height == frameH }
+                ?: Bitmap.createBitmap(bufW, frameH, Bitmap.Config.ARGB_8888).also {
+                    reusableBufBmp?.recycle()
+                    reusableBufBmp = it
+                }
+            plane.buffer.rewind()
             bufBmp.copyPixelsFromBuffer(plane.buffer)
-            val bmp = Bitmap.createBitmap(bufBmp, 0, 0, frameW, frameH)
-            if (bmp !== bufBmp) bufBmp.recycle()
+            val bmp = if (bufW == frameW) {
+                bufBmp
+            } else {
+                val crop = reusableCropBmp?.takeIf { !it.isRecycled && it.width == frameW && it.height == frameH }
+                    ?: Bitmap.createBitmap(frameW, frameH, Bitmap.Config.ARGB_8888).also {
+                        reusableCropBmp?.recycle()
+                        reusableCropBmp = it
+                    }
+                android.graphics.Canvas(crop).drawBitmap(bufBmp, 0f, 0f, null)
+                crop
+            }
 
             val exclusion = runtime.panelExclusionRect
             val input = InputImage.fromBitmap(bmp, 0)
@@ -209,18 +227,58 @@ class ScreenCaptureService : Service() {
                         autoSwitchGame = runtime.autoSwitch.value,
                         catalogProvider = { gid -> runtime.catalog.items(gid) },
                     )
-                    // 1-frame anti-flicker hold so badges don't blink on transient OCR misses.
-                    if (summary.items.isNotEmpty() || summary.screenKind == "adoptme_icon_only") {
-                        lastGoodSummary = summary
+                    // Per-card anti-flicker smoothing (~2.6s TTL while screen header stays visible) so badges stop blinking.
+                    val tNow = System.currentTimeMillis()
+                    val stillInGameUi = summary.detectedGameHint != null ||
+                        summary.items.isNotEmpty() ||
+                        summary.screenKind == "adoptme_icon_only"
+                    val published = if (stillInGameUi && summary.screenKind != "adoptme_icon_only") {
                         emptyFrameStreak = 0
-                        runtime.publishScan(summary)
+                        // Clear stale cards when switching between Trade <-> Inventory or Game.
+                        val prev = lastGoodSummary
+                        if (prev != null && (prev.gameId != summary.gameId || prev.screenKind != summary.screenKind)) {
+                            stickyItems.clear()
+                        }
+                        summary.items.forEach { d ->
+                            stickyItems["${d.item.slug}:${d.side}"] = tNow to d
+                        }
+                        stickyItems.entries.removeAll { (tNow - it.value.first) > 2600L }
+                        val merged = stickyItems.values.map { it.second }
+                        val unitSum = merged.sumOf { it.qty }
+                        val youItems = merged.filter { it.side == "YOU" }
+                        val themItems = merged.filter { it.side == "THEM" }
+                        val out = if (merged.size > summary.items.size && summary.screenKind == "inventory") {
+                            val tot = merged.sumOf { it.totalValue }
+                            summary.copy(
+                                items = merged,
+                                unitCount = unitSum,
+                                statusText = "[${summary.gameId.shortTag}] ${merged.size} cards / $unitSum fruits • ${com.goky40.bfvhub.model.formatGameValue(tot, summary.gameId)}",
+                            )
+                        } else if (merged.size > summary.items.size && summary.screenKind == "trade") {
+                            val yTot = youItems.sumOf { it.totalValue }
+                            val tTot = themItems.sumOf { it.totalValue }
+                            summary.copy(items = merged, youTotal = yTot, themTotal = tTot, unitCount = unitSum)
+                        } else {
+                            summary
+                        }
+                        lastGoodSummary = out
+                        out
+                    } else if (summary.screenKind == "adoptme_icon_only") {
+                        emptyFrameStreak = 0
+                        stickyItems.clear()
+                        lastGoodSummary = summary
+                        summary
                     } else {
                         emptyFrameStreak++
-                        if (emptyFrameStreak >= 2 || lastGoodSummary == null) {
+                        if (emptyFrameStreak >= 3 || lastGoodSummary == null) {
+                            stickyItems.clear()
                             lastGoodSummary = null
-                            runtime.publishScan(summary)
+                            summary
+                        } else {
+                            lastGoodSummary!!
                         }
                     }
+                    runtime.publishScan(published)
                     if (summary.gameId == GameId.MM2 && summary.unmatchedLabels.isNotEmpty()) {
                         serviceScope.launch {
                             summary.unmatchedLabels.take(2).forEach { lbl ->
@@ -230,7 +288,6 @@ class ScreenCaptureService : Service() {
                     }
                 }
                 .addOnCompleteListener {
-                    bmp.recycle()
                     ocrBusy = false
                 }
         } catch (_: Throwable) {
@@ -251,6 +308,11 @@ class ScreenCaptureService : Service() {
         captureThread?.quitSafely()
         captureThread = null
         captureHandler = null
+        reusableBufBmp?.recycle()
+        reusableBufBmp = null
+        reusableCropBmp?.recycle()
+        reusableCropBmp = null
+        stickyItems.clear()
         lastGoodSummary = null
         emptyFrameStreak = 0
         runtime.setScanningActive(false)

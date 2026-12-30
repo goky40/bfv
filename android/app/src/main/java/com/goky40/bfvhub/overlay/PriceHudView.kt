@@ -12,8 +12,8 @@ import com.goky40.bfvhub.model.ScanSummary
 import com.goky40.bfvhub.model.formatGameValue
 
 /**
- * Click-through full-screen transparent layer that draws PC-style floating price badges
- * directly above every detected fruit/item card plus a slim top HUD summary bar.
+ * Click-through full-screen transparent layer that draws compact 2-line floating price pills
+ * above every detected fruit/item card plus a slim top HUD summary bar.
  * Zero object allocations inside onDraw().
  */
 class PriceHudView(context: Context) : View(context) {
@@ -26,7 +26,7 @@ class PriceHudView(context: Context) : View(context) {
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.5f)
+        strokeWidth = dp(1.4f)
         color = Color.parseColor("#FFD666")
     }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -47,14 +47,14 @@ class PriceHudView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
     private val badgePricePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = dp(12f)
+        color = Color.parseColor("#FFD666")
+        textSize = dp(11.5f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    private val badgeNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val badgeSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CBD5E1")
-        textSize = dp(9.5f)
+        textSize = dp(8.5f)
         textAlign = Paint.Align.CENTER
     }
     private val rect = RectF()
@@ -88,22 +88,26 @@ class PriceHudView(context: Context) : View(context) {
         drawTopHud(canvas, w, gid, s)
 
         if (!showBadges || s == null || s.items.isEmpty()) return
+        val inTrade = s.screenKind == "trade"
         for (i in s.items.indices) {
             val d = s.items[i]
-            // Price-only pill (no fruit name echoed) keeps cards unobstructed and prevents OCR self-feedback loops.
-            val priceStr = if (d.qty > 1) {
-                "${d.qty}× ${formatGameValue(d.value, gid)} (${formatGameValue(d.totalValue, gid)})"
+            // Compact price-only pill (no fruit name echoed) prevents OCR self-feedback & neighbor overlap.
+            val topLine = formatGameValue(d.totalValue, gid)
+            val botLine = if (d.qty > 1) "${d.qty}× ${formatGameValue(d.value, gid)}" else ""
+            val hasTwoLines = botLine.isNotEmpty()
+            val textW = if (hasTwoLines) {
+                maxOf(badgePricePaint.measureText(topLine), badgeSubPaint.measureText(botLine))
             } else {
-                formatGameValue(d.value, gid)
+                badgePricePaint.measureText(topLine)
             }
-            val priceW = badgePricePaint.measureText(priceStr)
-            val boxW = priceW + dp(16f)
-            val boxH = dp(24f)
+            val boxW = textW + dp(14f)
+            val boxH = if (hasTwoLines) dp(29f) else dp(21f)
 
-            // Position cleanly above the detected fruit label.
+            // In Inventory, float cleanly over upper-middle of card clear of the bottom white italic label.
+            // In Trade, float right above the green fruit name bar.
             val cx = ((d.left + d.right) * 0.5f * w).coerceIn(boxW * 0.5f + dp(6f), w - boxW * 0.5f - dp(6f))
-            val anchorY = d.top * h
-            val bottom = (anchorY - dp(6f)).coerceAtLeast(boxH + dp(52f))
+            val gap = if (inTrade) dp(6f) else dp(26f)
+            val bottom = (d.top * h - gap).coerceAtLeast(boxH + dp(52f))
             val top = bottom - boxH
 
             rect.set(cx - boxW * 0.5f, top, cx + boxW * 0.5f, bottom)
@@ -117,7 +121,12 @@ class PriceHudView(context: Context) : View(context) {
             canvas.drawRoundRect(rect, rad, rad, strokePaint)
 
             badgePricePaint.color = if (d.side == "THEM") Color.parseColor("#65F2A8") else Color.parseColor("#FFD666")
-            canvas.drawText(priceStr, cx, top + dp(16f), badgePricePaint)
+            if (hasTwoLines) {
+                canvas.drawText(topLine, cx, top + dp(13.5f), badgePricePaint)
+                canvas.drawText(botLine, cx, top + dp(24f), badgeSubPaint)
+            } else {
+                canvas.drawText(topLine, cx, top + dp(14.5f), badgePricePaint)
+            }
         }
     }
 

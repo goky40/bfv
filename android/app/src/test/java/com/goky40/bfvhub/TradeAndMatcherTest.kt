@@ -63,8 +63,17 @@ class TradeAndMatcherTest {
         assertTrue(res.items.any { it.item.slug == "bubbles" })
 
         val decoyMm2 = listOf(com.goky40.bfvhub.model.CatalogItem("elitey", "Elitey", GameId.MM2, value = 0.01))
-        assertNull(ScreenMatcher.matchItem("elite", decoyMm2))
-        assertNotNull(ScreenMatcher.matchItem("elite", SeedCatalog.forGame(GameId.MM2)))
+        assertNull(ScreenMatcher.matchItem("elite", decoyMm2, GameId.MM2))
+        assertNotNull(ScreenMatcher.matchItem("elite", SeedCatalog.forGame(GameId.MM2), GameId.MM2))
+
+        val bfv = listOf(
+            com.goky40.bfvhub.model.CatalogItem("sound", "Sound", GameId.BFV, value = 2_500_000.0),
+            com.goky40.bfvhub.model.CatalogItem("spider", "Spider", GameId.BFV, value = 1_500_000.0),
+            com.goky40.bfvhub.model.CatalogItem("creation", "Creation", GameId.BFV, value = 1_000_000.0),
+        )
+        assertNotNull(ScreenMatcher.matchItem("s0und", bfv, GameId.BFV))
+        assertNotNull(ScreenMatcher.matchItem("spidcr", bfv, GameId.BFV))
+        assertNotNull(ScreenMatcher.matchItem("creat1on", bfv, GameId.BFV))
     }
 
     @Test
