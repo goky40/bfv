@@ -348,4 +348,32 @@ class TradeAndMatcherTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun mm2IgnoresBarePriceNumbersAndDedupsEquippedSlot() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("batwing-hallows-2018", "Batwing", GameId.MM2, "Ancient", 40.0),
+            com.goky40.bfvhub.model.CatalogItem("xenoknife", "Xenoknife", GameId.MM2, "Godly", 400.0),
+        )
+        val tokens = listOf(
+            OcrToken("Season 1", 200f, 80f, 140f, 60f, 260f, 100f),
+            // Bare "40" pill sitting right next to Batwing + "2018" year badge must NOT become qty 40x!
+            OcrToken("40", 180f, 440f, 160f, 420f, 200f, 460f),
+            OcrToken("Batwing", 230f, 460f, 170f, 440f, 290f, 480f),
+            // Right-side equipped duplicate of Batwing (x > 0.74).
+            OcrToken("2018", 1020f, 340f, 990f, 325f, 1050f, 355f),
+            OcrToken("Batwing", 1120f, 340f, 1060f, 320f, 1180f, 360f),
+            // Explicit MM2 stack badge "x3" DOES count.
+            OcrToken("x3", 430f, 460f, 410f, 445f, 450f, 475f),
+            OcrToken("Xenoknife", 520f, 460f, 460f, 440f, 580f, 480f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.MM2, true) { cat }
+        assertEquals(2, res.items.size)
+        val bat = res.items.first { it.item.slug == "batwing-hallows-2018" }
+        val xeno = res.items.first { it.item.slug == "xenoknife" }
+        assertEquals(1, bat.qty)
+        assertEquals(3, xeno.qty)
+        assertEquals(4, res.unitCount)
+        assertTrue(res.statusText.contains("items"))
+    }
 }

@@ -48,6 +48,9 @@ class AppRuntime private constructor(context: Context) {
     // Normalized (0..1) rectangle of the expanded overlay panel so OCR ignores its own text.
     @Volatile var panelExclusionRect: android.graphics.RectF? = null
 
+    // Normalized (0..1) rects of currently drawn PriceHudView pills so OCR never reads its own badges.
+    @Volatile var hudBadgeRects: List<android.graphics.RectF> = emptyList()
+
     // Pause scanning/badges while our own MainActivity is visible so it never scans its own Values list.
     @Volatile var selfAppVisible: Boolean = false
 

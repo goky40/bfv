@@ -16,7 +16,10 @@ import com.goky40.bfvhub.model.formatGameValue
  * above every detected fruit/item card plus a slim top HUD summary bar with VISIBLE + TOTAL bag stats.
  * Zero object allocations inside onDraw().
  */
-class PriceHudView(context: Context) : View(context) {
+class PriceHudView(
+    context: Context,
+    private val onBadgeRectsChanged: ((List<RectF>) -> Unit)? = null,
+) : View(context) {
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
 
@@ -58,6 +61,8 @@ class PriceHudView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
     private val rect = RectF()
+    private val publishedRects = ArrayList<RectF>(16)
+    private var lastPublishedKey: Int = 0
 
     private var summary: ScanSummary? = null
     private var activeGame: GameId = GameId.BFV
@@ -86,9 +91,18 @@ class PriceHudView(context: Context) : View(context) {
         invalidate()
     }
 
+    private fun emitBadgeRects(rects: List<RectF>, key: Int) {
+        if (key == lastPublishedKey) return
+        lastPublishedKey = key
+        onBadgeRectsChanged?.invoke(if (rects.isEmpty()) emptyList() else rects.map { RectF(it) })
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!scanning && summary == null) return
+        if (!scanning && summary == null) {
+            emitBadgeRects(emptyList(), 0)
+            return
+        }
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
@@ -101,7 +115,12 @@ class PriceHudView(context: Context) : View(context) {
 
         drawTopHud(canvas, w, gid, s)
 
-        if (!showBadges || s == null || s.items.isEmpty()) return
+        if (!showBadges || s == null || s.items.isEmpty()) {
+            emitBadgeRects(emptyList(), 0)
+            return
+        }
+        publishedRects.clear()
+        var rectsHash = 17
         val inTrade = s.screenKind == "trade"
         for (i in s.items.indices) {
             val d = s.items[i]
@@ -129,6 +148,15 @@ class PriceHudView(context: Context) : View(context) {
             }
 
             rect.set(cx - boxW * 0.5f, top, cx + boxW * 0.5f, bottom)
+            val nl = (rect.left / w - 0.008f).coerceIn(0f, 1f)
+            val nt = (rect.top / h - 0.008f).coerceIn(0f, 1f)
+            val nr = (rect.right / w + 0.008f).coerceIn(0f, 1f)
+            val nb = (rect.bottom / h + 0.008f).coerceIn(0f, 1f)
+            publishedRects.add(RectF(nl, nt, nr, nb))
+            rectsHash = 31 * rectsHash + (nl * 100f).toInt()
+            rectsHash = 31 * rectsHash + (nt * 100f).toInt()
+            rectsHash = 31 * rectsHash + (nr * 100f).toInt()
+            rectsHash = 31 * rectsHash + (nb * 100f).toInt()
             strokePaint.color = when (d.side) {
                 "THEM" -> Color.parseColor("#65F2A8")
                 "YOU" -> Color.parseColor("#FFD666")
@@ -146,6 +174,7 @@ class PriceHudView(context: Context) : View(context) {
                 canvas.drawText(topLine, cx, top + dp(14.5f), badgePricePaint)
             }
         }
+        emitBadgeRects(publishedRects, rectsHash)
     }
 
     private fun drawTopHud(canvas: Canvas, w: Float, gid: GameId, s: ScanSummary?) {

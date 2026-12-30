@@ -104,7 +104,7 @@ class OverlayService : Service() {
         }
 
     private fun createHudLayer() {
-        val view = PriceHudView(this)
+        val view = PriceHudView(this) { rects -> runtime.hudBadgeRects = rects }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -233,6 +233,7 @@ class OverlayService : Service() {
             layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(3) }
             setOnClickListener {
                 badgesEnabled = !badgesEnabled
+                if (!badgesEnabled) runtime.hudBadgeRects = emptyList()
                 text = if (badgesEnabled) "Badges" else "Hidden"
                 setBackgroundColor(Color.parseColor(if (badgesEnabled) "#334155" else "#475569"))
                 pushHudState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value)
@@ -507,6 +508,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         scope.cancel()
         runtime.panelExclusionRect = null
+        runtime.hudBadgeRects = emptyList()
         hudView?.let { runCatching { wm.removeView(it) } }
         hudView = null
         rootView?.let { runCatching { wm.removeView(it) } }

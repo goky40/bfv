@@ -36,7 +36,9 @@ object ScreenMatcher {
     )
 
     private val qtyRe = Regex("""^[x×]?(\d{1,2})[.,|:;]?$""", RegexOption.IGNORE_CASE)
+    private val mm2QtyRe = Regex("""^[x×](\d{1,2})[.,|:;]?$""", RegexOption.IGNORE_CASE)
     private val inlineQtyRe = Regex("""^[x×]?(\d{1,2})(?:\s+|(?=[A-Za-z]))([A-Za-z][A-Za-z0-9\s'-]{2,})$""")
+    private val mm2InlineQtyRe = Regex("""^[x×](\d{1,2})(?:\s+|(?=[A-Za-z]))([A-Za-z][A-Za-z0-9\s'-]{2,})$""", RegexOption.IGNORE_CASE)
     private val invAllDropdownRe = Regex("""\ball\s*\(\d+\)""")
 
     private fun isNonBagOverlay(joined: String): Boolean =
@@ -82,8 +84,9 @@ object ScreenMatcher {
         return leftValueZero && leftPlus
     }
 
-    private fun parseInlineQtyAndName(trimmed: String): Pair<Int, String> {
-        val m = inlineQtyRe.matchEntire(trimmed) ?: return 1 to trimmed
+    private fun parseInlineQtyAndName(trimmed: String, gameId: GameId): Pair<Int, String> {
+        val re = if (gameId == GameId.MM2) mm2InlineQtyRe else inlineQtyRe
+        val m = re.matchEntire(trimmed) ?: return 1 to trimmed
         val qty = m.groupValues[1].toIntOrNull()
         val tail = m.groupValues[2].trim()
         return if (qty != null && qty in 2..99 && tail.length >= 3) qty to tail else 1 to trimmed
@@ -164,8 +167,9 @@ object ScreenMatcher {
             val trimmed = tok.text.trim()
             if (trimmed.isEmpty()) continue
 
-            // Collect pure stack-quantity badges (`4`, `x2`, `4.`) away from top header/chat/bottom level HUD.
-            val qm = qtyRe.matchEntire(trimmed)
+            // Collect pure stack-quantity badges. MM2 requires explicit `x`/`×` so bare price pills/levels never turn into quantities!
+            val activeQtyRe = if (effGame == GameId.MM2) mm2QtyRe else qtyRe
+            val qm = activeQtyRe.matchEntire(trimmed)
             if (qm != null) {
                 val qty = qm.groupValues[1].toIntOrNull()
                 val ny = tok.centerY / fh
@@ -179,7 +183,7 @@ object ScreenMatcher {
             // Skip left-side Trade picker menu items (`<` / `+` overlay) before they are added to YOU slots.
             if (leftPickerOpen && tok.centerX < midX) continue
 
-            val (inlineQty, namePart) = if (!inTrade && !isShop) parseInlineQtyAndName(trimmed) else 1 to trimmed
+            val (inlineQty, namePart) = if (!inTrade && !isShop) parseInlineQtyAndName(trimmed, effGame) else 1 to trimmed
             val clean = normalizeItemText(namePart)
             if (clean.length < 3 || clean in ignoreWords) continue
             if (clean.all { it.isDigit() }) continue
@@ -229,7 +233,14 @@ object ScreenMatcher {
             rawHits.add(candidate)
         }
 
-        val deduped = dropOverlappingSubMatches(rawHits)
+        val dedupedRaw = dropOverlappingSubMatches(rawHits)
+        // In MM2 Inventory, the right column displays the already-owned equipped knife/gun — don't double-count it against the grid!
+        val deduped = if (effGame == GameId.MM2 && !inTrade) {
+            val gridSlugs = dedupedRaw.filter { it.left <= 0.74f }.map { it.item.slug }.toSet()
+            dedupedRaw.filter { it.left <= 0.74f || it.item.slug !in gridSlugs }
+        } else {
+            dedupedRaw
+        }
         val detected = attachStackQuantities(deduped, qtyCandidates, fw, fh, inTrade)
 
         val youItems = detected.filter { it.side == "YOU" }
@@ -268,11 +279,16 @@ object ScreenMatcher {
             else -> "idle"
         }
 
+        val unitWord = when (effGame) {
+            GameId.BFV -> "fruits"
+            GameId.ADOPTME -> "pets"
+            GameId.MM2 -> "items"
+        }
         val status = when {
             isShop -> "[${effGame.shortTag}] Shop / Gacha preview — skipped from Auto-Bag"
             detected.isEmpty() -> "[${effGame.shortTag}] Scanning — open Trade or Inventory"
             inTrade -> "[${effGame.shortTag}] YOU ${formatGameValue(youSum, effGame)} vs THEM ${formatGameValue(themSum, effGame)} | $verdictText"
-            else -> "[${effGame.shortTag}] ${detected.size} cards / $unitCount fruits • ${formatGameValue(bagSum, effGame)}"
+            else -> "[${effGame.shortTag}] ${detected.size} cards / $unitCount $unitWord • ${formatGameValue(bagSum, effGame)}"
         }
 
         return ScanSummary(

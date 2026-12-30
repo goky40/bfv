@@ -173,6 +173,7 @@ class ScreenCaptureService : Service() {
             }
 
             val exclusion = runtime.panelExclusionRect
+            val badgeRects = runtime.hudBadgeRects
             val input = InputImage.fromBitmap(bmp, 0)
             recognizer.process(input)
                 .addOnSuccessListener { visionText ->
@@ -181,15 +182,22 @@ class ScreenCaptureService : Service() {
                         stickyItems.clear()
                         return@addOnSuccessListener
                     }
+                    fun isExcluded(nx: Float, ny: Float): Boolean {
+                        if (ny < 0.065f) return true
+                        if (exclusion != null && exclusion.contains(nx, ny)) return true
+                        for (i in badgeRects.indices) {
+                            if (badgeRects[i].contains(nx, ny)) return true
+                        }
+                        return false
+                    }
                     val tokens = ArrayList<OcrToken>(48)
                     for (block in visionText.textBlocks) {
                         for (line in block.lines) {
                             val box = line.boundingBox ?: continue
                             val nx = box.exactCenterX() / frameW
                             val ny = box.exactCenterY() / frameH
-                            // Skip the top HUD pill band and any expanded overlay panel so OCR ignores itself.
-                            if (ny < 0.065f) continue
-                            if (exclusion != null && exclusion.contains(nx, ny)) continue
+                            // Skip the top HUD pill, expanded overlay panel, and drawn price pills so OCR never reads itself.
+                            if (isExcluded(nx, ny)) continue
                             tokens.add(
                                 OcrToken(
                                     text = line.text,
@@ -207,7 +215,7 @@ class ScreenCaptureService : Service() {
                                     val eb = el.boundingBox ?: continue
                                     val enx = eb.exactCenterX() / frameW
                                     val eny = eb.exactCenterY() / frameH
-                                    if (exclusion != null && exclusion.contains(enx, eny)) continue
+                                    if (isExcluded(enx, eny)) continue
                                     tokens.add(
                                         OcrToken(
                                             text = el.text,
@@ -254,10 +262,15 @@ class ScreenCaptureService : Service() {
                         val themItems = merged.filter { it.side == "THEM" }
                         val out = if (merged.size > summary.items.size && summary.screenKind == "inventory") {
                             val tot = merged.sumOf { it.totalValue }
+                            val unitWord = when (summary.gameId) {
+                                GameId.BFV -> "fruits"
+                                GameId.ADOPTME -> "pets"
+                                GameId.MM2 -> "items"
+                            }
                             summary.copy(
                                 items = merged,
                                 unitCount = unitSum,
-                                statusText = "[${summary.gameId.shortTag}] ${merged.size} cards / $unitSum fruits • ${com.goky40.bfvhub.model.formatGameValue(tot, summary.gameId)}",
+                                statusText = "[${summary.gameId.shortTag}] ${merged.size} cards / $unitSum $unitWord • ${com.goky40.bfvhub.model.formatGameValue(tot, summary.gameId)}",
                             )
                         } else if (merged.size > summary.items.size && summary.screenKind == "trade") {
                             val yTot = youItems.sumOf { it.totalValue }
