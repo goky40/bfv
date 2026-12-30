@@ -32,6 +32,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.goky40.bfvhub.AppRuntime
 import com.goky40.bfvhub.calc.TradeCalculator
 import com.goky40.bfvhub.model.ADOPT_VARIANTS
@@ -63,6 +65,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSync: Button
     private lateinit var btnScan: Button
     private lateinit var contentContainer: LinearLayout
+    private lateinit var valuesHeader: LinearLayout
+    private lateinit var valuesCountText: TextView
+    private lateinit var permToggleBtn: Button
+    private lateinit var valuesRecycler: RecyclerView
+    private lateinit var catalogAdapter: CatalogAdapter
+    private lateinit var otherScroll: ScrollView
     private lateinit var searchBox: EditText
     private lateinit var variantSpinner: Spinner
     private lateinit var tabButtons: List<Button>
@@ -332,12 +340,53 @@ class MainActivity : AppCompatActivity() {
         filterRow.addView(variantSpinner)
         root.addView(filterRow)
 
-        val scroll = ScrollView(this).apply {
+        valuesHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        valuesCountText = TextView(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#8CA3C0"))
+            setPadding(dp(2), 0, 0, dp(4))
+        }
+        permToggleBtn = Button(this).apply {
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#FFD666"))
+            setBackgroundColor(Color.parseColor("#1F2B40"))
+            setOnClickListener {
+                permMode = !permMode
+                renderTabContent()
+            }
+        }
+        valuesHeader.addView(valuesCountText)
+        valuesHeader.addView(permToggleBtn)
+        root.addView(valuesHeader)
+
+        catalogAdapter = CatalogAdapter(resources.displayMetrics.density) { item, effVar, isPerm ->
+            runtime.bagFor(item.gameId).add(
+                slug = item.slug,
+                name = item.name,
+                delta = 1,
+                variant = effVar,
+                unitValue = item.valueFor(effVar, isPerm),
+            )
+            Toast.makeText(this@MainActivity, "+1 ${item.name} → ${item.gameId.shortTag} bag", Toast.LENGTH_SHORT).show()
+        }
+        valuesRecycler = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = catalogAdapter
+            setHasFixedSize(false)
+            itemAnimator = null
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(valuesRecycler)
+
+        otherScroll = ScrollView(this).apply {
+            visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         contentContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(contentContainer)
-        root.addView(scroll)
+        otherScroll.addView(contentContainer)
+        root.addView(otherScroll)
         return outer
     }
 
@@ -379,106 +428,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTabContent() {
+        val isValues = activeTab == 0
+        valuesHeader.visibility = if (isValues) View.VISIBLE else View.GONE
+        valuesRecycler.visibility = if (isValues) View.VISIBLE else View.GONE
+        otherScroll.visibility = if (isValues) View.GONE else View.VISIBLE
+        if (isValues) {
+            renderValuesTab(runtime.activeGame.value)
+            return
+        }
         contentContainer.removeAllViews()
         when (activeTab) {
-            0 -> renderValuesTab(runtime.activeGame.value)
             1 -> renderCalculatorTab(runtime.activeGame.value)
             else -> renderBagTab(runtime.activeGame.value)
         }
     }
 
     private fun renderValuesTab(game: GameId) {
-        val items = runtime.catalog.search(game, searchBox.text.toString(), limit = 80)
+        val items = runtime.catalog.search(game, searchBox.text.toString(), limit = 150)
         val effVar = if (game.supportsVariants) selectedVariant else "default"
-        val hint = TextView(this).apply {
-            text = "${items.size} items shown • ${runtime.catalog.items(game).size} cached (${game.unitLabel})"
-            textSize = 11.5f
-            setTextColor(Color.parseColor("#8CA3C0"))
-            setPadding(dp(2), 0, 0, dp(6))
-        }
-        contentContainer.addView(hint)
-
+        valuesCountText.text = "${items.size} items shown • ${runtime.catalog.items(game).size} cached (${game.unitLabel})"
+        permToggleBtn.visibility = if (game == GameId.BFV) View.VISIBLE else View.GONE
         if (game == GameId.BFV) {
-            val modeBtn = Button(this).apply {
-                text = if (permMode) "Showing: PERM values (Tap for Physical)" else "Showing: PHYSICAL values (Tap for Perm)"
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#FFD666"))
-                setBackgroundColor(Color.parseColor("#1F2B40"))
-                setOnClickListener {
-                    permMode = !permMode
-                    renderTabContent()
-                }
-            }
-            contentContainer.addView(modeBtn)
+            permToggleBtn.text = if (permMode) "Showing: PERM values (Tap for Physical)" else "Showing: PHYSICAL values (Tap for Perm)"
         }
-
-        items.forEach { item ->
-            contentContainer.addView(makeValueRow(item, effVar))
-        }
-    }
-
-    private fun makeValueRow(item: CatalogItem, effVar: String): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardBg()
-            setPadding(dp(10), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(6)
-            }
-        }
-        val info = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        info.addView(TextView(this).apply {
-            text = item.name
-            textSize = 13.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
-        val extra = buildString {
-            if (item.rarity.isNotEmpty()) append(item.rarity)
-            if (item.demand.isNotEmpty()) append(" • Demand ${item.demand}")
-            if (item.gameId == GameId.MM2 && (item.valueLow > 0 || item.valueHigh > 0)) {
-                append(" • ${formatGameValue(item.valueLow, GameId.MM2)}–${formatGameValue(item.valueHigh, GameId.MM2)}")
-            }
-            if (item.gameId == GameId.ADOPTME) append(" • $effVar")
-        }
-        info.addView(TextView(this).apply {
-            text = extra.trimStart(' ', '•')
-            textSize = 11f
-            setTextColor(Color.parseColor("#9BB0CC"))
-        })
-        row.addView(info)
-
-        row.addView(TextView(this).apply {
-            text = item.displayValue(effVar, permMode)
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(item.gameId.accentHex))
-            setPadding(dp(6), 0, dp(8), 0)
-        })
-
-        val addBagBtn = Button(this).apply {
-            text = "+Bag"
-            textSize = 11f
-            setTextColor(Color.parseColor("#0E131D"))
-            setBackgroundColor(Color.parseColor("#65F2A8"))
-            layoutParams = LinearLayout.LayoutParams(dp(58), dp(34))
-            setOnClickListener {
-                runtime.bagFor(item.gameId).add(
-                    slug = item.slug,
-                    name = item.name,
-                    delta = 1,
-                    variant = effVar,
-                    unitValue = item.valueFor(effVar, permMode),
-                )
-                Toast.makeText(this@MainActivity, "+1 ${item.name} → ${item.gameId.shortTag} bag", Toast.LENGTH_SHORT).show()
-            }
-        }
-        row.addView(addBagBtn)
-        return row
+        catalogAdapter.submit(items, effVar, permMode)
     }
 
     private fun renderCalculatorTab(game: GameId) {

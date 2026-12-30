@@ -11,8 +11,8 @@ android {
         applicationId = "com.goky40.bfvhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.2.3-always-bubble"
+        versionCode = 7
+        versionName = "1.2.4-recyclerview-fast"
     }
 
     buildTypes {
@@ -40,6 +40,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 
