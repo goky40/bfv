@@ -75,8 +75,12 @@ class CatalogRepository(private val filesDir: File) {
                 errors.add("$sourceTag: ${lastSyncError.ifBlank { "no response" }}")
                 continue
             }
-            val parsed = runCatching { parsePricesPayload(body) }.getOrElse {
-                errors.add("$sourceTag: invalid JSON (${it.message?.take(32).orEmpty()})")
+            var parseErr = ""
+            val parsed = runCatching { parsePricesPayload(body) }.onFailure {
+                parseErr = it.message?.take(32).orEmpty()
+            }.getOrNull()
+            if (parsed == null) {
+                errors.add("$sourceTag: invalid JSON ($parseErr)")
                 continue
             }
             val applied = applyParsedPayload(parsed, System.currentTimeMillis(), sourceTag)
