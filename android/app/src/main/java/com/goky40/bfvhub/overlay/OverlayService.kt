@@ -60,6 +60,7 @@ class OverlayService : Service() {
     private var searchEdit: EditText? = null
     private var btnAddBag: Button? = null
     private var btnToggleBadges: Button? = null
+    private var btnScanToggle: Button? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
     private var badgesEnabled = true
@@ -225,23 +226,43 @@ class OverlayService : Service() {
             setOnClickListener { saveLatestScanToBag() }
         }
         val badgeBtn = Button(this).apply {
-            text = "Badges ON"
+            text = "Badges"
             textSize = 9.5f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.2f).apply { marginEnd = dp(4) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(3) }
             setOnClickListener {
                 badgesEnabled = !badgesEnabled
-                text = if (badgesEnabled) "Badges ON" else "Badges OFF"
+                text = if (badgesEnabled) "Badges" else "Hidden"
+                setBackgroundColor(Color.parseColor(if (badgesEnabled) "#334155" else "#475569"))
                 hudView?.updateState(runtime.activeGame.value, runtime.lastScan.value, runtime.scanningActive.value, badgesEnabled)
+            }
+        }
+        val scanBtn = Button(this).apply {
+            text = "Scan"
+            textSize = 9.5f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#2563EB"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(3) }
+            setOnClickListener {
+                if (runtime.scanningActive.value) {
+                    stopService(Intent(this@OverlayService, com.goky40.bfvhub.scan.ScreenCaptureService::class.java))
+                } else {
+                    toggleExpanded(false)
+                    startActivity(
+                        Intent(this@OverlayService, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            .putExtra(MainActivity.EXTRA_AUTO_START_SCAN, true),
+                    )
+                }
             }
         }
         val openBtn = Button(this).apply {
             text = "App"
-            textSize = 10f
+            textSize = 9.5f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2563EB"))
-            layoutParams = LinearLayout.LayoutParams(dp(46), dp(34)).apply { marginEnd = dp(4) }
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(34)).apply { marginEnd = dp(3) }
             setOnClickListener {
                 startActivity(Intent(this@OverlayService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -259,6 +280,7 @@ class OverlayService : Service() {
         }
         actions.addView(addBtn)
         actions.addView(badgeBtn)
+        actions.addView(scanBtn)
         actions.addView(openBtn)
         actions.addView(closeBtn)
         panel.addView(actions)
@@ -316,6 +338,7 @@ class OverlayService : Service() {
         searchEdit = search
         btnAddBag = addBtn
         btnToggleBadges = badgeBtn
+        btnScanToggle = scanBtn
         params = lp
         wm.addView(root, lp)
     }
@@ -367,13 +390,17 @@ class OverlayService : Service() {
         panelView?.background = roundedBg("#E60E131D", game.accentHex, (12 * density).toInt())
         statusView?.setTextColor(Color.parseColor(game.accentHex))
         hudView?.updateState(game, scan, scanning, badgesEnabled)
+        btnScanToggle?.apply {
+            text = if (scanning) "Stop" else "Scan"
+            setBackgroundColor(Color.parseColor(if (scanning) "#E11D48" else "#2563EB"))
+        }
 
         val q = searchEdit?.text?.toString().orEmpty()
         if (q.isNotBlank()) {
             renderQuickSearch(q)
             return
         }
-        if (scan != null && scan.gameId == game) {
+        if (scan != null && scan.gameId == game && scanning) {
             statusView?.text = scan.statusText
             val lines = scan.items.take(8).joinToString("\n") {
                 val side = if (it.side == "BAG") "" else "[${it.side}] "
@@ -385,8 +412,16 @@ class OverlayService : Service() {
         } else {
             val bag = runtime.bagFor(game)
             val tot = formatGameValue(bag.totalValue(runtime.catalog), game)
-            statusView?.text = if (scanning) "[${game.shortTag}] Scanning screen..." else "[${game.shortTag}] Bag: $tot (${bag.totalUnits()})"
-            resultListView?.text = "Tap search to check any ${game.shortTag} price."
+            statusView?.text = if (scanning) {
+                "[${game.shortTag}] Scanning screen…"
+            } else {
+                "[${game.shortTag}] Scan OFF — tap Scan for live prices"
+            }
+            resultListView?.text = if (scanning) {
+                "Open Trade or Inventory in Roblox."
+            } else {
+                "Bag: $tot (${bag.totalUnits()}) • Search below or tap Scan."
+            }
             btnAddBag?.isEnabled = false
         }
     }

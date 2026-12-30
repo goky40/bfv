@@ -76,6 +76,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabButtons: List<Button>
     private lateinit var gameButtons: Map<GameId, Button>
 
+    private var returnToGameAfterScan = false
+
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { res ->
@@ -91,7 +93,12 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(ScreenCaptureService.EXTRA_DATA, res.data)
             ContextCompat.startForegroundService(this, svc)
             Toast.makeText(this, "Live Price Badges started! Open Roblox.", Toast.LENGTH_SHORT).show()
+            if (returnToGameAfterScan) {
+                returnToGameAfterScan = false
+                moveTaskToBack(true)
+            }
         } else {
+            returnToGameAfterScan = false
             Toast.makeText(this, "Screen capture cancelled.", Toast.LENGTH_SHORT).show()
         }
     }
@@ -109,6 +116,24 @@ class MainActivity : AppCompatActivity() {
         refreshAll()
         autoSyncIfStale()
         ensureAlwaysBubble(collapse = false)
+        handleAutoStartScanIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoStartScanIntent(intent)
+    }
+
+    private fun handleAutoStartScanIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_START_SCAN, false) != true) return
+        intent.removeExtra(EXTRA_AUTO_START_SCAN)
+        if (!runtime.scanningActive.value) {
+            returnToGameAfterScan = true
+            toggleScreenScanner()
+        } else {
+            moveTaskToBack(true)
+        }
     }
 
     private fun ensureAlwaysBubble(collapse: Boolean) {
@@ -727,5 +752,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_AUTO_START_SCAN = "auto_start_scan"
     }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.goky40.bfvhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.2.4-recyclerview-fast"
+        versionCode = 8
+        versionName = "1.2.5-persistent-scan"
     }
 
     buildTypes {
