@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.BFVOverlay" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:colorBackground">#0E131D</item>
+        <item name="colorSurface">#161E2E</item>
+        <item name="colorPrimary">#FFD666</item>
+        <item name="colorOnPrimary">#0E131D</item>
+        <item name="android:statusBarColor">#0E131D</item>
+        <item name="android:navigationBarColor">#0E131D</item>
+    </style>
+</resources>

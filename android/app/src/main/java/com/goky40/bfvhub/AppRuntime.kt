@@ -1,0 +1,63 @@
+package com.goky40.bfvhub
+
+import android.content.Context
+import com.goky40.bfvhub.data.BagStore
+import com.goky40.bfvhub.data.CatalogRepository
+import com.goky40.bfvhub.model.GameId
+import com.goky40.bfvhub.model.ScanSummary
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Lightweight app-scoped holder shared by MainActivity, OverlayService, and ScreenCaptureService. */
+class AppRuntime private constructor(context: Context) {
+    private val appCtx = context.applicationContext
+    val catalog = CatalogRepository(appCtx.filesDir)
+    val bags: Map<GameId, BagStore> = mapOf(
+        GameId.BFV to BagStore(appCtx.filesDir, GameId.BFV),
+        GameId.MM2 to BagStore(appCtx.filesDir, GameId.MM2),
+        GameId.ADOPTME to BagStore(appCtx.filesDir, GameId.ADOPTME),
+    )
+
+    private val _activeGame = MutableStateFlow(GameId.BFV)
+    val activeGame: StateFlow<GameId> = _activeGame
+
+    private val _autoSwitch = MutableStateFlow(true)
+    val autoSwitch: StateFlow<Boolean> = _autoSwitch
+
+    private val _lastScan = MutableStateFlow<ScanSummary?>(null)
+    val lastScan: StateFlow<ScanSummary?> = _lastScan
+
+    private val _scanningActive = MutableStateFlow(false)
+    val scanningActive: StateFlow<Boolean> = _scanningActive
+
+    fun setActiveGame(gameId: GameId) {
+        _activeGame.value = gameId
+    }
+
+    fun setAutoSwitch(enabled: Boolean) {
+        _autoSwitch.value = enabled
+    }
+
+    fun publishScan(summary: ScanSummary) {
+        if (_autoSwitch.value && summary.detectedGameHint != null && summary.detectedGameHint != _activeGame.value) {
+            _activeGame.value = summary.detectedGameHint
+        }
+        _lastScan.value = summary
+    }
+
+    fun setScanningActive(active: Boolean) {
+        _scanningActive.value = active
+    }
+
+    fun bagFor(gameId: GameId): BagStore = bags.getValue(gameId)
+
+    companion object {
+        @Volatile
+        private var instance: AppRuntime? = null
+
+        fun get(context: Context): AppRuntime =
+            instance ?: synchronized(this) {
+                instance ?: AppRuntime(context).also { instance = it }
+            }
+    }
+}

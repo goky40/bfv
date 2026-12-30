@@ -1,0 +1,677 @@
+package com.goky40.bfvhub.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.goky40.bfvhub.AppRuntime
+import com.goky40.bfvhub.calc.TradeCalculator
+import com.goky40.bfvhub.model.ADOPT_VARIANTS
+import com.goky40.bfvhub.model.CalcLine
+import com.goky40.bfvhub.model.CatalogItem
+import com.goky40.bfvhub.model.GameId
+import com.goky40.bfvhub.model.formatGameValue
+import com.goky40.bfvhub.overlay.OverlayService
+import com.goky40.bfvhub.scan.ScreenCaptureService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/** Full Material 3 dark companion UI for Blox Fruits, MM2, and Adopt Me! */
+class MainActivity : AppCompatActivity() {
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var runtime: AppRuntime
+
+    private var activeTab = 0 // 0=Values, 1=Calculator, 2=Bag
+    private var permMode = false
+    private var selectedVariant = "FR"
+    private val giveLines = mutableListOf<CalcLine>()
+    private val getLines = mutableListOf<CalcLine>()
+
+    private lateinit var headerTitle: TextView
+    private lateinit var statusLine: TextView
+    private lateinit var btnSync: Button
+    private lateinit var btnScan: Button
+    private lateinit var contentContainer: LinearLayout
+    private lateinit var searchBox: EditText
+    private lateinit var variantSpinner: Spinner
+    private lateinit var tabButtons: List<Button>
+    private lateinit var gameButtons: Map<GameId, Button>
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+            val svc = Intent(this, ScreenCaptureService::class.java)
+                .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, res.resultCode)
+                .putExtra(ScreenCaptureService.EXTRA_DATA, res.data)
+            ContextCompat.startForegroundService(this, svc)
+            Toast.makeText(this, "Live OCR Scanner started!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Screen capture cancelled.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Notification consent best-effort */ }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        runtime = AppRuntime.get(this)
+        requestNotifPermissionIfNeeded()
+        setContentView(buildRootView())
+        observeState()
+        refreshAll()
+    }
+
+    private fun requestNotifPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun cardBg(strokeHex: String = "#283650"): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(10).toFloat()
+        setColor(Color.parseColor("#161E2E"))
+        setStroke(2, Color.parseColor(strokeHex))
+    }
+
+    private fun buildRootView(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0E131D"))
+            setPadding(dp(12), dp(12), dp(12), dp(8))
+        }
+
+        headerTitle = TextView(this).apply {
+            text = "Blox Fruits Live Value Overlay"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD666"))
+        }
+        root.addView(headerTitle)
+
+        // Game Switcher Row
+        val gameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(6))
+        }
+        val gMap = mutableMapOf<GameId, Button>()
+        GameId.entries.forEach { gid ->
+            val btn = Button(this).apply {
+                text = gid.shortTag
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(gid.accentHex))
+                setBackgroundColor(Color.parseColor("#1F2B40"))
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    giveLines.clear()
+                    getLines.clear()
+                    permMode = false
+                    runtime.setActiveGame(gid)
+                    refreshAll()
+                }
+            }
+            gMap[gid] = btn
+            gameRow.addView(btn)
+        }
+        gameButtons = gMap
+        root.addView(gameRow)
+
+        // Controls Card (Overlay + Live OCR + Sync + Auto-Switch)
+        val ctrlCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg()
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val ctrlRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        val btnOverlay = Button(this).apply {
+            text = "Bubble"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#0E131D"))
+            setBackgroundColor(Color.parseColor("#FFD666"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
+            setOnClickListener { startOverlayBubble() }
+        }
+        btnScan = Button(this).apply {
+            text = "Live Scan"
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#2563EB"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
+            setOnClickListener { toggleScreenScanner() }
+        }
+        btnSync = Button(this).apply {
+            text = "Sync Prices"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#0E131D"))
+            setBackgroundColor(Color.parseColor("#65F2A8"))
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
+            setOnClickListener { syncActiveGame() }
+        }
+        ctrlRow.addView(btnOverlay)
+        ctrlRow.addView(btnScan)
+        ctrlRow.addView(btnSync)
+        ctrlCard.addView(ctrlRow)
+
+        val autoRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(6), dp(2), 0)
+        }
+        statusLine = TextView(this).apply {
+            text = "Ready • Offline starter values loaded"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#9BB0CC"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val swAuto = Switch(this).apply {
+            text = "Auto Game"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#E6EDF7"))
+            isChecked = runtime.autoSwitch.value
+            setOnCheckedChangeListener { _, checked -> runtime.setAutoSwitch(checked) }
+        }
+        autoRow.addView(statusLine)
+        autoRow.addView(swAuto)
+        ctrlCard.addView(autoRow)
+        root.addView(ctrlCard)
+
+        // Tabs Row
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(6))
+        }
+        val labels = listOf("Values", "Calculator", "My Bag")
+        tabButtons = labels.mapIndexed { idx, lbl ->
+            Button(this).apply {
+                text = lbl
+                textSize = 12f
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = if (idx < 2) dp(4) else 0 }
+                setOnClickListener {
+                    activeTab = idx
+                    refreshAll()
+                }
+            }.also { tabRow.addView(it) }
+        }
+        root.addView(tabRow)
+
+        // Shared search + Adopt Me variant bar
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        searchBox = EditText(this).apply {
+            hint = "Search items / pets..."
+            setHintTextColor(Color.parseColor("#8CA3C0"))
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            background = cardBg()
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+        }
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                if (activeTab != 2) renderTabContent()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        variantSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, ADOPT_VARIANTS)
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(40))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    selectedVariant = ADOPT_VARIANTS[pos]
+                    renderTabContent()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        filterRow.addView(searchBox)
+        filterRow.addView(variantSpinner)
+        root.addView(filterRow)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        contentContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(contentContainer)
+        root.addView(scroll)
+        return root
+    }
+
+    private fun observeState() {
+        uiScope.launch {
+            runtime.activeGame.collect { refreshAll() }
+        }
+        uiScope.launch {
+            runtime.scanningActive.collect { active ->
+                btnScan.text = if (active) "Stop Scan" else "Live Scan"
+                btnScan.setBackgroundColor(Color.parseColor(if (active) "#E11D48" else "#2563EB"))
+            }
+        }
+        uiScope.launch {
+            runtime.lastScan.collect { scan ->
+                if (scan != null) statusLine.text = scan.statusText
+            }
+        }
+    }
+
+    private fun refreshAll() {
+        val game = runtime.activeGame.value
+        val accent = Color.parseColor(game.accentHex)
+        headerTitle.text = "${game.displayName} — Mobile Overlay"
+        headerTitle.setTextColor(accent)
+        gameButtons.forEach { (gid, btn) ->
+            val sel = gid == game
+            btn.setBackgroundColor(Color.parseColor(if (sel) "#2E3F5E" else "#161E2E"))
+            btn.setTextColor(Color.parseColor(if (sel) gid.accentHex else "#8CA3C0"))
+        }
+        tabButtons.forEachIndexed { idx, btn ->
+            val sel = idx == activeTab
+            btn.setBackgroundColor(Color.parseColor(if (sel) "#25344E" else "#161E2E"))
+            btn.setTextColor(if (sel) accent else Color.parseColor("#9BB0CC"))
+        }
+        variantSpinner.visibility = if (game.supportsVariants && activeTab != 2) View.VISIBLE else View.GONE
+        searchBox.visibility = if (activeTab != 2) View.VISIBLE else View.GONE
+        renderTabContent()
+    }
+
+    private fun renderTabContent() {
+        contentContainer.removeAllViews()
+        when (activeTab) {
+            0 -> renderValuesTab(runtime.activeGame.value)
+            1 -> renderCalculatorTab(runtime.activeGame.value)
+            else -> renderBagTab(runtime.activeGame.value)
+        }
+    }
+
+    private fun renderValuesTab(game: GameId) {
+        val items = runtime.catalog.search(game, searchBox.text.toString(), limit = 80)
+        val effVar = if (game.supportsVariants) selectedVariant else "default"
+        val hint = TextView(this).apply {
+            text = "${items.size} items shown • ${runtime.catalog.items(game).size} cached (${game.unitLabel})"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#8CA3C0"))
+            setPadding(dp(2), 0, 0, dp(6))
+        }
+        contentContainer.addView(hint)
+
+        if (game == GameId.BFV) {
+            val modeBtn = Button(this).apply {
+                text = if (permMode) "Showing: PERM values (Tap for Physical)" else "Showing: PHYSICAL values (Tap for Perm)"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#FFD666"))
+                setBackgroundColor(Color.parseColor("#1F2B40"))
+                setOnClickListener {
+                    permMode = !permMode
+                    renderTabContent()
+                }
+            }
+            contentContainer.addView(modeBtn)
+        }
+
+        items.forEach { item ->
+            contentContainer.addView(makeValueRow(item, effVar))
+        }
+    }
+
+    private fun makeValueRow(item: CatalogItem, effVar: String): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg()
+            setPadding(dp(10), dp(8), dp(8), dp(8))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
+        }
+        val info = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        info.addView(TextView(this).apply {
+            text = item.name
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        val extra = buildString {
+            if (item.rarity.isNotEmpty()) append(item.rarity)
+            if (item.demand.isNotEmpty()) append(" • Demand ${item.demand}")
+            if (item.gameId == GameId.MM2 && (item.valueLow > 0 || item.valueHigh > 0)) {
+                append(" • ${formatGameValue(item.valueLow, GameId.MM2)}–${formatGameValue(item.valueHigh, GameId.MM2)}")
+            }
+            if (item.gameId == GameId.ADOPTME) append(" • $effVar")
+        }
+        info.addView(TextView(this).apply {
+            text = extra.trimStart(' ', '•')
+            textSize = 11f
+            setTextColor(Color.parseColor("#9BB0CC"))
+        })
+        row.addView(info)
+
+        row.addView(TextView(this).apply {
+            text = item.displayValue(effVar, permMode)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(item.gameId.accentHex))
+            setPadding(dp(6), 0, dp(8), 0)
+        })
+
+        val addBagBtn = Button(this).apply {
+            text = "+Bag"
+            textSize = 11f
+            setTextColor(Color.parseColor("#0E131D"))
+            setBackgroundColor(Color.parseColor("#65F2A8"))
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(34))
+            setOnClickListener {
+                runtime.bagFor(item.gameId).add(
+                    slug = item.slug,
+                    name = item.name,
+                    delta = 1,
+                    variant = effVar,
+                    unitValue = item.valueFor(effVar, permMode),
+                )
+                Toast.makeText(this@MainActivity, "+1 ${item.name} → ${item.gameId.shortTag} bag", Toast.LENGTH_SHORT).show()
+            }
+        }
+        row.addView(addBagBtn)
+        return row
+    }
+
+    private fun renderCalculatorTab(game: GameId) {
+        val verdict = TradeCalculator.evaluate(game, giveLines, getLines, permMode)
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg(game.accentHex)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        banner.addView(TextView(this).apply {
+            text = verdict.label
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        banner.addView(TextView(this).apply {
+            text = "GIVE: ${formatGameValue(verdict.giveTotal, game)}  |  GET: ${formatGameValue(verdict.getTotal, game)}"
+            textSize = 12f
+            setTextColor(Color.parseColor("#9BB0CC"))
+        })
+        if (verdict.beliWarning.isNotEmpty()) {
+            banner.addView(TextView(this).apply {
+                text = verdict.beliWarning
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FB7185"))
+            })
+        }
+        banner.addView(Button(this).apply {
+            text = "Clear Both Sides"
+            textSize = 11f
+            setOnClickListener {
+                giveLines.clear()
+                getLines.clear()
+                renderTabContent()
+            }
+        })
+        contentContainer.addView(banner)
+
+        val effVar = if (game.supportsVariants) selectedVariant else "default"
+        contentContainer.addView(makeCalcSideCard("YOU GIVE", giveLines, game, "#FB7185"))
+        contentContainer.addView(makeCalcSideCard("YOU GET", getLines, game, "#65F2A8"))
+
+        val pickerTitle = TextView(this).apply {
+            text = "Tap +Give or +Get to add items:"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(game.accentHex))
+            setPadding(dp(2), dp(8), 0, dp(4))
+        }
+        contentContainer.addView(pickerTitle)
+
+        runtime.catalog.search(game, searchBox.text.toString(), limit = 25).forEach { it ->
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardBg()
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(4)
+                }
+            }
+            r.addView(TextView(this).apply {
+                text = "${it.name} (${it.displayValue(effVar, permMode)})"
+                textSize = 12f
+                setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            r.addView(Button(this).apply {
+                text = "+Give"
+                textSize = 10.5f
+                layoutParams = LinearLayout.LayoutParams(dp(64), dp(34)).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    giveLines.add(CalcLine(it, effVar, 1))
+                    renderTabContent()
+                }
+            })
+            r.addView(Button(this).apply {
+                text = "+Get"
+                textSize = 10.5f
+                layoutParams = LinearLayout.LayoutParams(dp(60), dp(34))
+                setOnClickListener {
+                    getLines.add(CalcLine(it, effVar, 1))
+                    renderTabContent()
+                }
+            })
+            contentContainer.addView(r)
+        }
+    }
+
+    private fun makeCalcSideCard(title: String, lines: MutableList<CalcLine>, game: GameId, colorHex: String): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
+        }
+        box.addView(TextView(this).apply {
+            text = title
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(colorHex))
+        })
+        if (lines.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "Empty"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#8CA3C0"))
+            })
+        } else {
+            lines.forEachIndexed { idx, line ->
+                val lr = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val varTag = if (line.variant == "default") "" else " [${line.variant}]"
+                lr.addView(TextView(this).apply {
+                    text = "${line.item.name}$varTag — ${line.item.displayValue(line.variant, permMode)}"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                lr.addView(Button(this).apply {
+                    text = "✕"
+                    textSize = 11f
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(32))
+                    setOnClickListener {
+                        lines.removeAt(idx)
+                        renderTabContent()
+                    }
+                })
+                box.addView(lr)
+            }
+        }
+        return box
+    }
+
+    private fun renderBagTab(game: GameId) {
+        val bag = runtime.bagFor(game)
+        val entries = bag.entries()
+        val totalTxt = formatGameValue(bag.totalValue(runtime.catalog), game)
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg(game.accentHex)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        head.addView(TextView(this).apply {
+            text = "${game.displayName} Isolated Bag"
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(game.accentHex))
+        })
+        head.addView(TextView(this).apply {
+            text = "Total: $totalTxt • ${entries.size} types / ${bag.totalUnits()} units\nFile: bags/${game.id}_bag.json"
+            textSize = 12f
+            setTextColor(Color.parseColor("#65F2A8"))
+        })
+        head.addView(Button(this).apply {
+            text = "Clear ONLY ${game.shortTag} Bag"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Clear ${game.shortTag} Bag?")
+                    .setMessage("Only your ${game.displayName} bag will be cleared. Other games are untouched.")
+                    .setPositiveButton("Clear") { _, _ ->
+                        bag.clear()
+                        renderTabContent()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        })
+        contentContainer.addView(head)
+
+        if (entries.isEmpty()) {
+            contentContainer.addView(TextView(this).apply {
+                text = "Your ${game.shortTag} bag is empty. Add items from Values or Live Scan."
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#9BB0CC"))
+                setPadding(dp(4), dp(8), 0, 0)
+            })
+            return
+        }
+        entries.forEach { e ->
+            val unit = runtime.catalog.get(game, e.slug)?.valueFor(e.variant) ?: e.unitValue
+            val varTag = if (e.variant == "default") "" else " [${e.variant}]"
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardBg()
+                setPadding(dp(10), dp(8), dp(8), dp(8))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5)
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = "${e.name}$varTag ×${e.qty}\n${formatGameValue(unit * e.qty, game)}"
+                textSize = 12.5f
+                setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(Button(this).apply {
+                text = "−"
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(34))
+                setOnClickListener {
+                    bag.add(e.slug, e.name, delta = -1, variant = e.variant, unitValue = unit)
+                    renderTabContent()
+                }
+            })
+            contentContainer.addView(row)
+        }
+    }
+
+    private fun startOverlayBubble() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Allow 'Display over other apps' first!", Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+            return
+        }
+        ContextCompat.startForegroundService(this, Intent(this, OverlayService::class.java))
+        Toast.makeText(this, "Overlay bubble launched! Open Roblox anytime.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun toggleScreenScanner() {
+        if (runtime.scanningActive.value) {
+            stopService(Intent(this, ScreenCaptureService::class.java))
+            return
+        }
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+    }
+
+    private fun syncActiveGame() {
+        val game = runtime.activeGame.value
+        btnSync.isEnabled = false
+        statusLine.text = "Syncing ${game.displayName} live prices..."
+        uiScope.launch {
+            val count = runtime.catalog.syncGame(game, maxItems = 120) { done, total ->
+                runOnUiThread { statusLine.text = "Syncing ${game.shortTag}: $done/$total..." }
+            }
+            btnSync.isEnabled = true
+            statusLine.text = if (count > 0) "✓ Synced $count ${game.shortTag} items!" else "Sync failed (check internet)."
+            renderTabContent()
+        }
+    }
+
+    override fun onDestroy() {
+        uiScope.cancel()
+        super.onDestroy()
+    }
+}
