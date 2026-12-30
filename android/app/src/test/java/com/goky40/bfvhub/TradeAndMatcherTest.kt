@@ -212,4 +212,83 @@ class TradeAndMatcherTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun shopGachaScreenNeverMarksInventoryForAutoBag() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("frostbound-north-dragon", "Frostbound North Dragon", GameId.BFV, value = 5_000_000_000.0),
+            com.goky40.bfvhub.model.CatalogItem("ravenous-venom-hydra", "Ravenous Venom (Hydra)", GameId.BFV, value = 3_000_000_000.0),
+        )
+        val tokens = listOf(
+            OcrToken("Shop", 640f, 120f, 580f, 100f, 700f, 140f),
+            OcrToken("LIMITED TIME OFFERS", 400f, 180f, 260f, 165f, 540f, 195f),
+            OcrToken("Chromatic Gacha Box", 640f, 230f, 440f, 210f, 840f, 250f),
+            OcrToken("x10 Rolls", 690f, 520f, 640f, 505f, 740f, 535f),
+            OcrToken("Frostbound North Dragon", 820f, 420f, 740f, 400f, 900f, 440f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, true) { cat }
+        assertEquals("shop", res.screenKind)
+        assertTrue(res.statusText.contains("skipped"))
+    }
+
+    @Test
+    fun inlineMergedStackQtyPairsShadowWithoutDoubleAssigning() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("shadow", "Shadow", GameId.BFV, value = 6_500_000.0),
+            com.goky40.bfvhub.model.CatalogItem("dough", "Dough", GameId.BFV, value = 30_000_000.0),
+        )
+        val tokens = listOf(
+            OcrToken("Inventory", 640f, 80f, 560f, 60f, 720f, 100f),
+            OcrToken("All (33)", 350f, 180f, 300f, 160f, 400f, 200f),
+            // Merged single-token OCR case ("4Shadow") + duplicate element ("4") + adjacent card ("Dough").
+            OcrToken("4Shadow", 650f, 340f, 600f, 320f, 710f, 360f),
+            OcrToken("4", 615f, 340f, 605f, 320f, 625f, 360f),
+            OcrToken("Dough", 860f, 340f, 810f, 320f, 910f, 360f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, true) { cat }
+        assertEquals("inventory", res.screenKind)
+        assertEquals(4, res.items.first { it.item.slug == "shadow" }.qty)
+        assertEquals(1, res.items.first { it.item.slug == "dough" }.qty)
+        assertEquals(5, res.unitCount)
+    }
+
+    @Test
+    fun tradeSuppressesBeliWarnOnSpecial100PercentAndSkipsLeftPicker() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("rocket", "Rocket", GameId.BFV, value = 5_000.0, beliPrice = 5_000L),
+            com.goky40.bfvhub.model.CatalogItem("daydream-portal", "Daydream Portal", GameId.BFV, value = 630_000_000.0, beliPrice = 1_900_000L),
+        )
+        val tokens = listOf(
+            OcrToken("TREASURE TRADE", 640f, 210f, 490f, 190f, 790f, 230f),
+            OcrToken("Value difference: 100% (Max. 100%) - Special items are auto-redeemed.", 640f, 595f, 400f, 580f, 880f, 610f),
+            // Left picker open (`<` back arrow + unadded Rocket cards).
+            OcrToken("<", 480f, 370f, 460f, 340f, 500f, 400f),
+            OcrToken("Rocket", 585f, 315f, 540f, 300f, 630f, 330f),
+            OcrToken("Rocket", 480f, 470f, 440f, 455f, 520f, 485f),
+            OcrToken("Daydream Portal", 720f, 315f, 655f, 300f, 785f, 330f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, true) { cat }
+        assertEquals("trade", res.screenKind)
+        assertEquals("", res.beliWarning)
+        assertEquals(0.0, res.youTotal, 0.1)
+        assertEquals(630_000_000.0, res.themTotal, 0.1)
+        assertEquals(1, res.items.size)
+        assertEquals("daydream-portal", res.items.single().item.slug)
+    }
+
+    @Test
+    fun tradeStillFlagsBeliWarnWhenNoSpecialAutoRedeem() {
+        val cat = listOf(
+            com.goky40.bfvhub.model.CatalogItem("kitsune", "Kitsune", GameId.BFV, value = 540_000_000.0, beliPrice = 8_000_000L),
+            com.goky40.bfvhub.model.CatalogItem("buddha", "Buddha", GameId.BFV, value = 10_000_000.0, beliPrice = 1_200_000L),
+        )
+        val tokens = listOf(
+            OcrToken("TREASURE TRADE", 640f, 140f, 480f, 120f, 800f, 160f),
+            OcrToken("Value difference: 85% (Max. 40%)", 640f, 650f, 480f, 635f, 800f, 665f),
+            OcrToken("Kitsune", 340f, 320f, 270f, 300f, 410f, 340f),
+            OcrToken("Buddha", 900f, 320f, 830f, 300f, 970f, 340f),
+        )
+        val res = ScreenMatcher.analyze(tokens, 1280, 720, GameId.BFV, true) { cat }
+        assertTrue(res.beliWarning.contains("40%"))
+    }
 }

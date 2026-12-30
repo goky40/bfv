@@ -35,7 +35,59 @@ object ScreenMatcher {
         "secret levels available", "max",
     )
 
-    private val qtyRe = Regex("""^[x×]?(\d{1,2})$""", RegexOption.IGNORE_CASE)
+    private val qtyRe = Regex("""^[x×]?(\d{1,2})[.,|:;]?$""", RegexOption.IGNORE_CASE)
+    private val inlineQtyRe = Regex("""^[x×]?(\d{1,2})(?:\s+|(?=[A-Za-z]))([A-Za-z][A-Za-z0-9\s'-]{2,})$""")
+    private val invAllDropdownRe = Regex("""\ball\s*\(\d+\)""")
+
+    private fun isNonBagOverlay(joined: String): Boolean =
+        joined.contains("limited time offer") ||
+            joined.contains("gacha") ||
+            joined.contains("select to preview") ||
+            joined.contains("ultimate bundle") ||
+            joined.contains("permanent fruit") ||
+            joined.contains("gamepass") ||
+            joined.contains("robux") ||
+            joined.contains("x1 roll") ||
+            joined.contains("x3 rolls") ||
+            joined.contains("x10 rolls") ||
+            joined.contains("x50 rolls") ||
+            joined.contains("starter bundle")
+
+    private fun hasBfvInventoryHeader(joined: String): Boolean =
+        joined.contains("inventory") ||
+            invAllDropdownRe.containsMatchIn(joined) ||
+            (joined.contains("blox fruit") && (joined.contains("treasure") || joined.contains("backpack")))
+
+    private fun hasSpecialAutoRedeem(joined: String): Boolean =
+        joined.contains("max. 100%") ||
+            joined.contains("max 100%") ||
+            joined.contains("auto-redeemed") ||
+            joined.contains("auto redeemed")
+
+    private fun isLeftTradePickerOpen(tokens: List<OcrToken>, fw: Float, fh: Float, midX: Float): Boolean {
+        val hasBackArrow = tokens.any { tok ->
+            val t = tok.text.trim()
+            val nx = tok.centerX / fw
+            val ny = tok.centerY / fh
+            (t == "<" || t == "«" || t == "‹") && nx in 0.25f..0.46f && ny in 0.36f..0.68f
+        }
+        if (hasBackArrow) return true
+        val leftValueZero = tokens.any { tok ->
+            val low = tok.text.lowercase().replace(" ", "")
+            low.contains("value:$0") && tok.centerX < midX && (tok.centerY / fh) > 0.65f
+        }
+        val leftPlus = tokens.any { tok ->
+            tok.text.trim() == "+" && tok.centerX < midX && (tok.centerY / fh) in 0.35f..0.78f
+        }
+        return leftValueZero && leftPlus
+    }
+
+    private fun parseInlineQtyAndName(trimmed: String): Pair<Int, String> {
+        val m = inlineQtyRe.matchEntire(trimmed) ?: return 1 to trimmed
+        val qty = m.groupValues[1].toIntOrNull()
+        val tail = m.groupValues[2].trim()
+        return if (qty != null && qty in 2..99 && tail.length >= 3) qty to tail else 1 to trimmed
+    }
 
     fun detectGameHint(tokens: List<OcrToken>): GameId? {
         val joined = tokens.joinToString(" ") { it.text.lowercase() }
@@ -85,6 +137,8 @@ object ScreenMatcher {
             joined.contains("value difference") ||
             joined.contains("is this trade fair") ||
             (joined.contains("accept") && joined.contains("cancel"))
+        val isShop = !inTrade && isNonBagOverlay(joined)
+        val hasInvHeader = if (effGame == GameId.BFV) hasBfvInventoryHeader(joined) else true
 
         if (effGame == GameId.ADOPTME && (inTrade || joined.contains("enter search"))) {
             return ScanSummary(
@@ -100,16 +154,17 @@ object ScreenMatcher {
 
         val catalog = catalogProvider(effGame)
         val midX = fw / 2f
+        val leftPickerOpen = inTrade && effGame == GameId.BFV && isLeftTradePickerOpen(tokens, fw, fh, midX)
         val rawHits = mutableListOf<DetectedItem>()
         val qtyCandidates = mutableListOf<Pair<Int, OcrToken>>()
         val unmatched = mutableListOf<String>()
-        val seenKeys = HashSet<String>()
+        val seenIndex = HashMap<String, Int>()
 
         for (tok in tokens) {
             val trimmed = tok.text.trim()
             if (trimmed.isEmpty()) continue
 
-            // Collect pure stack-quantity badges (`4`, `x2`, etc.) away from top header/chat/bottom level HUD.
+            // Collect pure stack-quantity badges (`4`, `x2`, `4.`) away from top header/chat/bottom level HUD.
             val qm = qtyRe.matchEntire(trimmed)
             if (qm != null) {
                 val qty = qm.groupValues[1].toIntOrNull()
@@ -121,15 +176,19 @@ object ScreenMatcher {
                 continue
             }
 
-            val clean = normalizeItemText(trimmed)
+            // Skip left-side Trade picker menu items (`<` / `+` overlay) before they are added to YOU slots.
+            if (leftPickerOpen && tok.centerX < midX) continue
+
+            val (inlineQty, namePart) = if (!inTrade && !isShop) parseInlineQtyAndName(trimmed) else 1 to trimmed
+            val clean = normalizeItemText(namePart)
             if (clean.length < 3 || clean in ignoreWords) continue
             if (clean.all { it.isDigit() }) continue
             if (clean.startsWith("egp") || clean.startsWith("usdt") || clean.startsWith("lv ") || clean.startsWith("sea")) continue
 
             val matched = matchItem(clean, catalog, effGame)
             if (matched == null) {
-                if (clean.length in 3..22 && !clean.contains(" ") && trimmed.first().isUpperCase()) {
-                    unmatched.add(trimmed)
+                if (clean.length in 3..22 && !clean.contains(" ") && namePart.first().isUpperCase()) {
+                    unmatched.add(namePart)
                 }
                 continue
             }
@@ -148,21 +207,26 @@ object ScreenMatcher {
             val nRight = (tok.right / fw).coerceIn(0f, 1f)
             val nBottom = (tok.bottom / fh).coerceIn(0f, 1f)
             val dedupKey = "${matched.slug}:$side:${(nTop * 14f).toInt()}:${(nLeft * 10f).toInt()}"
-            if (!seenKeys.add(dedupKey)) continue
-
-            rawHits.add(
-                DetectedItem(
-                    item = matched,
-                    side = side,
-                    rawText = trimmed,
-                    value = matched.value,
-                    qty = 1,
-                    left = nLeft,
-                    top = nTop,
-                    right = nRight,
-                    bottom = nBottom,
-                ),
+            val candidate = DetectedItem(
+                item = matched,
+                side = side,
+                rawText = trimmed,
+                value = matched.value,
+                qty = inlineQty,
+                left = nLeft,
+                top = nTop,
+                right = nRight,
+                bottom = nBottom,
             )
+            val prevIdx = seenIndex[dedupKey]
+            if (prevIdx != null) {
+                if (inlineQty > rawHits[prevIdx].qty) {
+                    rawHits[prevIdx] = candidate
+                }
+                continue
+            }
+            seenIndex[dedupKey] = rawHits.size
+            rawHits.add(candidate)
         }
 
         val deduped = dropOverlappingSubMatches(rawHits)
@@ -187,7 +251,7 @@ object ScreenMatcher {
                 diff > 0.0 -> "WIN +${formatGameValue(diff, effGame)}"
                 else -> "LOSS -${formatGameValue(abs(diff), effGame)}"
             }
-            if (effGame == GameId.BFV && youBeli > 0L && themBeli > 0L) {
+            if (effGame == GameId.BFV && !hasSpecialAutoRedeem(joined) && youBeli > 0L && themBeli > 0L) {
                 val maxBeli = max(youBeli, themBeli).toDouble()
                 val gapPct = (abs(youBeli - themBeli) / maxBeli) * 100.0
                 if (gapPct > 40.0) {
@@ -196,7 +260,16 @@ object ScreenMatcher {
             }
         }
 
+        val screenKind = when {
+            inTrade -> "trade"
+            isShop -> "shop"
+            detected.isNotEmpty() && hasInvHeader -> "inventory"
+            detected.isNotEmpty() -> "preview"
+            else -> "idle"
+        }
+
         val status = when {
+            isShop -> "[${effGame.shortTag}] Shop / Gacha preview — skipped from Auto-Bag"
             detected.isEmpty() -> "[${effGame.shortTag}] Scanning — open Trade or Inventory"
             inTrade -> "[${effGame.shortTag}] YOU ${formatGameValue(youSum, effGame)} vs THEM ${formatGameValue(themSum, effGame)} | $verdictText"
             else -> "[${effGame.shortTag}] ${detected.size} cards / $unitCount fruits • ${formatGameValue(bagSum, effGame)}"
@@ -205,7 +278,7 @@ object ScreenMatcher {
         return ScanSummary(
             gameId = effGame,
             detectedGameHint = hint,
-            screenKind = if (inTrade) "trade" else if (detected.isNotEmpty()) "inventory" else "idle",
+            screenKind = screenKind,
             items = detected,
             youTotal = youSum,
             themTotal = themSum,
@@ -224,7 +297,8 @@ object ScreenMatcher {
     /** Drops shorter overlapping word hits when a longer multi-word item matched the same region (e.g. `Blade` inside `Rabid Dog Blade`). */
     private fun dropOverlappingSubMatches(items: List<DetectedItem>): List<DetectedItem> {
         if (items.size <= 1) return items
-        val sorted = items.sortedByDescending { it.item.name.length }
+        // Prefer longer full item names and preserve inline qty hits (e.g. `"4 Shadow"` over bare `"Shadow"`).
+        val sorted = items.sortedWith(compareByDescending<DetectedItem> { it.item.name.length }.thenByDescending { it.qty })
         val kept = mutableListOf<DetectedItem>()
         for (cand in sorted) {
             val overlaps = kept.any { k ->
@@ -246,11 +320,14 @@ object ScreenMatcher {
         inTrade: Boolean,
     ): List<DetectedItem> {
         if (inTrade || items.isEmpty() || qtyCandidates.isEmpty()) return items
-        val assignedQty = IntArray(items.size) { 1 }
+        val assignedQty = IntArray(items.size) { items[it].qty }
         val usedItem = BooleanArray(items.size)
         for ((qty, tok) in qtyCandidates) {
             val qx = tok.centerX / fw
             val qy = tok.centerY / fh
+            // Skip standalone digit element that already came from inside an inline `"4 Shadow"` box.
+            val insideInline = items.any { it.qty > 1 && qx in it.left..it.right && qy in it.top..it.bottom }
+            if (insideInline) continue
             var bestIdx = -1
             var bestDist = Float.MAX_VALUE
             for (i in items.indices) {
@@ -268,12 +345,12 @@ object ScreenMatcher {
                 }
             }
             if (bestIdx >= 0) {
-                assignedQty[bestIdx] = qty
+                assignedQty[bestIdx] = maxOf(assignedQty[bestIdx], qty)
                 usedItem[bestIdx] = true
             }
         }
         return items.mapIndexed { idx, it ->
-            if (assignedQty[idx] > 1) it.copy(qty = assignedQty[idx]) else it
+            if (assignedQty[idx] != it.qty) it.copy(qty = assignedQty[idx]) else it
         }
     }
 

@@ -117,9 +117,16 @@ class PriceHudView(context: Context) : View(context) {
             val boxH = if (hasTwoLines) dp(29f) else dp(21f)
 
             val cx = ((d.left + d.right) * 0.5f * w).coerceIn(boxW * 0.5f + dp(6f), w - boxW * 0.5f - dp(6f))
-            val gap = if (inTrade) dp(6f) else dp(26f)
-            val bottom = (d.top * h - gap).coerceAtLeast(boxH + dp(52f))
-            val top = bottom - boxH
+            // In Trade mode draw below the green name bar so player usernames stay uncovered.
+            val top: Float
+            val bottom: Float
+            if (inTrade) {
+                top = (d.bottom * h + dp(4f)).coerceAtMost(h - boxH - dp(8f))
+                bottom = top + boxH
+            } else {
+                bottom = (d.top * h - dp(26f)).coerceAtLeast(boxH + dp(52f))
+                top = bottom - boxH
+            }
 
             rect.set(cx - boxW * 0.5f, top, cx + boxW * 0.5f, bottom)
             strokePaint.color = when (d.side) {
@@ -164,8 +171,12 @@ class PriceHudView(context: Context) : View(context) {
         }
         val subText = if (s != null && s.screenKind == "trade" && s.beliWarning.isNotEmpty()) {
             s.beliWarning
+        } else if (s != null && s.screenKind == "shop") {
+            "Shop / Gacha preview • Not added to Auto-Bag"
         } else if (s != null && s.screenKind == "inventory") {
             "${gid.displayName} • Scroll down to auto-record full bag"
+        } else if (s != null && s.screenKind == "preview") {
+            "${gid.displayName} • Open Inventory to auto-record bag"
         } else {
             "Open Trade or Inventory inside Roblox"
         }
