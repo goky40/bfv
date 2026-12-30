@@ -470,7 +470,7 @@ class MainActivity : AppCompatActivity() {
         }
         contentContainer.addView(pickerTitle)
 
-        runtime.catalog.search(game, searchBox.text.toString(), limit = 25).forEach { it ->
+        runtime.catalog.search(game, searchBox.text.toString(), limit = 25).forEach { item ->
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -481,7 +481,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             r.addView(TextView(this).apply {
-                text = "${it.name} (${it.displayValue(effVar, permMode)})"
+                text = "${item.name} (${item.displayValue(effVar, permMode)})"
                 textSize = 12f
                 setTextColor(Color.WHITE)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -491,7 +491,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 10.5f
                 layoutParams = LinearLayout.LayoutParams(dp(64), dp(34)).apply { marginEnd = dp(4) }
                 setOnClickListener {
-                    giveLines.add(CalcLine(it, effVar, 1))
+                    giveLines.add(CalcLine(item, effVar, 1))
                     renderTabContent()
                 }
             })
@@ -500,7 +500,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 10.5f
                 layoutParams = LinearLayout.LayoutParams(dp(60), dp(34))
                 setOnClickListener {
-                    getLines.add(CalcLine(it, effVar, 1))
+                    getLines.add(CalcLine(item, effVar, 1))
                     renderTabContent()
                 }
             })
