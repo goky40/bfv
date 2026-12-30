@@ -36,13 +36,12 @@ jobs:
           git show origin/gh-pages:data/prices.json > web/public/data/prices.json 2>/dev/null || rm -f web/public/data/prices.json
           git archive origin/gh-pages icons/mm2 icons/adoptme 2>/dev/null | tar -x -C web/public/ || true
 
-      - name: Scrape live MM2 + Adopt Me + BFV & cache icons into web/public/
+      - name: Scrape live MM2 (ALL) + Adopt Me + BFV & cache icons into web/public/
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          MAX_ITEMS="${{ inputs.max_items || '200' }}"
-          python scripts/build_site_prices_feed.py --max-items "$MAX_ITEMS" --workers 8 --sync-supabase
+          python scripts/build_site_prices_feed.py --mm2-max-items 0 --adoptme-max-items 300 --refresh-top 200 --workers 12 --sync-supabase
 
       - name: Publish data/prices.json & external icons to gh-pages
         run: |

@@ -104,29 +104,46 @@ def fetch_bfv_compact(endpoint: str = DEFAULT_BFV_ENDPOINT, timeout: float = 15.
 def scrape_external_game(
     game_id: str,
     max_items: int = 200,
-    max_workers: int = 8,
+    max_workers: int = 12,
     timeout: float = 15.0,
+    existing_slugs: set[str] | None = None,
+    refresh_top: int = 0,
 ) -> list[GameItem]:
-    """Scrape top-ranked priced items directly from the game's live source value list."""
+    """Scrape priced items directly from the game's live source value list.
+
+    When ``max_items == 0``, discovers all slugs on the value list (and sitemap fallback).
+    When ``refresh_top > 0`` and ``existing_slugs`` is provided, only refreshes the top
+    ranked slice plus any newly discovered slugs missing from the existing cache.
+    """
     spec = get_game_spec(game_id)
-    list_html = _http_get(spec.value_list_url, timeout=max(timeout, 20.0))
+    list_html = _http_get(spec.value_list_url, timeout=max(timeout, 25.0))
     slugs = parse_value_list_seed_slugs(game_id, list_html)
     if not slugs:
-        xml = _http_get(spec.sitemap_url, timeout=max(timeout, 20.0))
+        xml = _http_get(spec.sitemap_url, timeout=max(timeout, 25.0))
         slugs = parse_sitemap_slugs(game_id, xml)
     if max_items > 0:
         slugs = slugs[:max_items]
     if not slugs:
         raise RuntimeError(f"No slugs discovered on {spec.value_list_url}")
 
+    if refresh_top > 0 and existing_slugs:
+        target_slugs = [
+            slug for idx, slug in enumerate(slugs) if idx < refresh_top or slug not in existing_slugs
+        ]
+    else:
+        target_slugs = slugs
+
     items_by_slug: dict[str, GameItem] = {}
-    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 10))) as pool:
+    total = len(target_slugs)
+    done = 0
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 14))) as pool:
         futs = {
             pool.submit(_http_get, f"{spec.item_url_prefix}{slug}", timeout): slug
-            for slug in slugs
+            for slug in target_slugs
         }
         for fut in as_completed(futs):
             slug = futs[fut]
+            done += 1
             try:
                 body = fut.result()
                 item = parse_item_page(game_id, slug, body)
@@ -134,6 +151,8 @@ def scrape_external_game(
                     items_by_slug[item.slug] = item
             except (OSError, urllib.error.URLError, ValueError):
                 continue
+            if done == total or done % 200 == 0:
+                print(f"[{game_id}] {done}/{total} checked ({len(items_by_slug)} priced)", flush=True)
 
     return sorted(items_by_slug.values(), key=lambda x: (-x.value, x.name.lower()))
 
@@ -162,6 +181,7 @@ def build_feed_payload(
     mm2_items: list[GameItem] | None,
     adoptme_items: list[GameItem] | None,
     updated_at: str | None = None,
+    merge_existing_external: bool = False,
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Merge fresh scrapes with healthy fallbacks; never replace good data with empty scrapes."""
     games: dict[str, list[dict[str, object]]] = {}
@@ -181,7 +201,22 @@ def build_feed_payload(
         fresh = candidates[gid]
         prev = existing.get(gid, [])
         min_ok = MIN_HEALTHY_ITEMS[gid]
-        if fresh is not None and len(fresh) >= min_ok:
+        if merge_existing_external and gid in ("mm2", "adoptme") and prev and fresh:
+            merged: dict[str, dict[str, object]] = {str(r["s"]).lower(): dict(r) for r in prev if r.get("s")}
+            for row in fresh:
+                slug = str(row.get("s") or "").lower()
+                if not slug:
+                    continue
+                old_img = str(merged.get(slug, {}).get("img") or "")
+                new_img = str(row.get("img") or "")
+                item_row = dict(row)
+                if old_img.startswith(PUBLIC_ICONS_BASE) and new_img.startswith(_ALLOWED_ICON_HOSTS):
+                    item_row["img"] = old_img
+                merged[slug] = item_row
+            rows_sorted = sorted(merged.values(), key=lambda x: (-float(x.get("v") or 0), str(x.get("n") or "").lower()))
+            games[gid] = rows_sorted
+            notes[gid] = f"merged ({len(rows_sorted)}; refreshed={len(fresh)})"
+        elif fresh is not None and len(fresh) >= min_ok:
             games[gid] = fresh
             notes[gid] = f"fresh ({len(fresh)})"
         elif prev:
@@ -332,8 +367,16 @@ def write_feed_atomic(path: Path, payload: dict[str, object]) -> None:
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Build live site multi-game prices.json feed")
     ap.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output JSON path")
-    ap.add_argument("--max-items", type=int, default=200, help="Max ranked items per external game")
-    ap.add_argument("--workers", type=int, default=8, help="Concurrent HTTP workers per game")
+    ap.add_argument("--max-items", type=int, default=200, help="Fallback max items per external game")
+    ap.add_argument("--mm2-max-items", type=int, default=0, help="Max MM2 items (0 = ALL items)")
+    ap.add_argument("--adoptme-max-items", type=int, default=300, help="Max Adopt Me items (0 = ALL)")
+    ap.add_argument(
+        "--refresh-top",
+        type=int,
+        default=0,
+        help="When >0, refresh only top N ranked items plus any newly discovered missing slugs",
+    )
+    ap.add_argument("--workers", type=int, default=10, help="Concurrent HTTP workers per game")
     ap.add_argument("--bfv-url", default=DEFAULT_BFV_ENDPOINT, help="Public BFV prices endpoint")
     ap.add_argument(
         "--mirror-icons-only",
@@ -363,6 +406,8 @@ def main() -> int:
         return 0
 
     existing = load_existing_feed(args.output)
+    mm2_existing_slugs = {str(r["s"]).lower() for r in existing.get("mm2", []) if r.get("s")}
+    adopt_existing_slugs = {str(r["s"]).lower() for r in existing.get("adoptme", []) if r.get("s")}
 
     bfv_rows: list[dict[str, object]] | None = None
     try:
@@ -372,19 +417,35 @@ def main() -> int:
 
     mm2_items: list[GameItem] | None = None
     try:
-        mm2_items = scrape_external_game("mm2", max_items=args.max_items, max_workers=args.workers)
+        mm2_items = scrape_external_game(
+            "mm2",
+            max_items=args.mm2_max_items,
+            max_workers=args.workers,
+            existing_slugs=mm2_existing_slugs,
+            refresh_top=args.refresh_top,
+        )
     except (OSError, urllib.error.URLError, ValueError, RuntimeError) as exc:
         print(f"WARN mm2 scrape failed: {type(exc).__name__}: {exc}")
 
     adoptme_items: list[GameItem] | None = None
     try:
         adoptme_items = scrape_external_game(
-            "adoptme", max_items=args.max_items, max_workers=args.workers
+            "adoptme",
+            max_items=args.adoptme_max_items,
+            max_workers=args.workers,
+            existing_slugs=adopt_existing_slugs,
+            refresh_top=args.refresh_top,
         )
     except (OSError, urllib.error.URLError, ValueError, RuntimeError) as exc:
         print(f"WARN adoptme scrape failed: {type(exc).__name__}: {exc}")
 
-    payload, notes = build_feed_payload(existing, bfv_rows, mm2_items, adoptme_items)
+    payload, notes = build_feed_payload(
+        existing,
+        bfv_rows,
+        mm2_items,
+        adoptme_items,
+        merge_existing_external=(args.refresh_top > 0 or bool(existing.get("mm2"))),
+    )
     counts = payload["counts"]
     assert isinstance(counts, dict)
     if sum(int(v) for v in counts.values()) == 0:
