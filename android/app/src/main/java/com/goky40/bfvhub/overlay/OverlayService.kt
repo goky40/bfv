@@ -33,6 +33,7 @@ import com.goky40.bfvhub.model.GameId
 import com.goky40.bfvhub.model.ScanSummary
 import com.goky40.bfvhub.model.formatGameValue
 import com.goky40.bfvhub.ui.MainActivity
+import com.goky40.bfvhub.ui.UiText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,6 +62,7 @@ class OverlayService : Service() {
     private var btnAddBag: Button? = null
     private var btnToggleBadges: Button? = null
     private var btnScanToggle: Button? = null
+    private var btnOpenApp: Button? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
     private var badgesEnabled = true
@@ -263,7 +265,7 @@ class OverlayService : Service() {
             textSize = 9.5f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#1E293B"))
-            layoutParams = LinearLayout.LayoutParams(dp(42), dp(34)).apply { marginEnd = dp(3) }
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(34)).apply { marginEnd = dp(3) }
             setOnClickListener {
                 startActivity(Intent(this@OverlayService, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -340,6 +342,7 @@ class OverlayService : Service() {
         btnAddBag = addBtn
         btnToggleBadges = badgeBtn
         btnScanToggle = scanBtn
+        btnOpenApp = openBtn
         params = lp
         wm.addView(root, lp)
     }
@@ -376,15 +379,25 @@ class OverlayService : Service() {
 
     private fun observeRuntime() {
         scope.launch {
-            combine(runtime.activeGame, runtime.lastScan, runtime.scanningActive, runtime.bagRevision) { game, scan, scanning, _ ->
-                Triple(game, scan, scanning)
-            }.collect { (game, scan, scanning) ->
-                applyThemeAndState(game, scan, scanning)
+            combine(
+                runtime.activeGame,
+                runtime.lastScan,
+                runtime.scanningActive,
+                runtime.bagRevision,
+                runtime.appLang,
+            ) { game, scan, scanning, _, lang ->
+                arrayOf<Any?>(game, scan, scanning, lang)
+            }.collect { arr ->
+                val game = arr[0] as GameId
+                val scan = arr[1] as ScanSummary?
+                val scanning = arr[2] as Boolean
+                val ar = UiText.isAr(arr[3] as String)
+                applyThemeAndState(game, scan, scanning, ar)
             }
         }
     }
 
-    private fun pushHudState(game: GameId, scan: ScanSummary?, scanning: Boolean) {
+    private fun pushHudState(game: GameId, scan: ScanSummary?, scanning: Boolean, ar: Boolean = UiText.isAr(runtime.appLang.value)) {
         val bag = runtime.bagFor(game)
         hudView?.updateState(
             game = game,
@@ -394,18 +407,24 @@ class OverlayService : Service() {
             totalBagVal = bag.totalValue(runtime.catalog),
             totalBagTypes = bag.typeCount(),
             totalBagUnits = bag.totalUnits(),
+            arabic = ar,
         )
     }
 
-    private fun applyThemeAndState(game: GameId, scan: ScanSummary?, scanning: Boolean) {
+    private fun applyThemeAndState(game: GameId, scan: ScanSummary?, scanning: Boolean, ar: Boolean = UiText.isAr(runtime.appLang.value)) {
         val density = resources.displayMetrics.density
+        panelView?.layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         bubbleView?.text = game.shortTag
         bubbleView?.background = circleBg(game.accentHex)
         panelView?.background = roundedBg("#E60E131D", game.accentHex, (12 * density).toInt())
         statusView?.setTextColor(Color.parseColor(game.accentHex))
-        pushHudState(game, scan, scanning)
+        pushHudState(game, scan, scanning, ar)
+        btnAddBag?.text = UiText.addBagPanel(ar)
+        btnToggleBadges?.text = UiText.badgesBtn(badgesEnabled, ar)
+        btnOpenApp?.text = UiText.appBtn(ar)
+        searchEdit?.hint = UiText.quickSearchHint(ar)
         btnScanToggle?.apply {
-            text = if (scanning) "Stop" else "Scan"
+            text = UiText.scanBtn(scanning, ar)
             setBackgroundColor(Color.parseColor(if (scanning) "#E11D48" else "#2563EB"))
         }
 
@@ -421,18 +440,20 @@ class OverlayService : Service() {
                 val qTag = if (it.qty > 1) "${it.qty}× " else ""
                 "$side$qTag${it.item.name}: ${formatGameValue(it.totalValue, game)}"
             }
-            resultListView?.text = lines.ifEmpty { "No items detected yet." }
+            resultListView?.text = lines.ifEmpty { if (ar) "لا توجد عناصر مكتشفة بعد." else "No items detected yet." }
             btnAddBag?.isEnabled = scan.items.isNotEmpty() && scan.screenKind != "shop" && scan.screenKind != "preview"
         } else {
             val bag = runtime.bagFor(game)
             val tot = formatGameValue(bag.totalValue(runtime.catalog), game)
             statusView?.text = if (scanning) {
-                "[${game.shortTag}] Scanning screen…"
+                UiText.scanningStatus(game.shortTag, ar)
             } else {
-                "[${game.shortTag}] Scan OFF — tap Scan for live prices"
+                UiText.scanOffStatus(game.shortTag, ar)
             }
             resultListView?.text = if (scanning) {
-                "Open Trade or Inventory in Roblox."
+                UiText.openRobloxHint(ar)
+            } else if (ar) {
+                "الشنطة: $tot (${bag.totalUnits()}) • ابحث بالأسفل أو اضغط مسح."
             } else {
                 "Bag: $tot (${bag.totalUnits()}) • Search below or tap Scan."
             }
@@ -441,11 +462,12 @@ class OverlayService : Service() {
     }
 
     private fun renderQuickSearch(query: String) {
+        val ar = UiText.isAr(runtime.appLang.value)
         val game = runtime.activeGame.value
         val hits = runtime.catalog.search(game, query, limit = 6)
-        statusView?.text = "[${game.shortTag}] Quick Lookup (${hits.size})"
+        statusView?.text = if (ar) "[${game.shortTag}] بحث سريع (${hits.size})" else "[${game.shortTag}] Quick Lookup (${hits.size})"
         resultListView?.text = if (hits.isEmpty()) {
-            "No matches for \"$query\"."
+            UiText.noMatches(query, ar)
         } else {
             hits.joinToString("\n") { item ->
                 val extra = if (game == GameId.ADOPTME && item.variants.isNotEmpty()) {

@@ -376,4 +376,29 @@ class TradeAndMatcherTest {
         assertEquals(4, res.unitCount)
         assertTrue(res.statusText.contains("items"))
     }
+
+    @Test
+    fun arabicUiStringsAndCalculatorVerdictsWork() {
+        val adopt = SeedCatalog.forGame(GameId.ADOPTME).associateBy { it.slug }
+        val frost = adopt.getValue("frost-dragon")
+        val win = TradeCalculator.evaluate(
+            GameId.ADOPTME,
+            giveLines = listOf(CalcLine(frost, variant = "FR", qty = 1)),
+            getLines = listOf(CalcLine(frost, variant = "NFR", qty = 1)),
+            isAr = true,
+        )
+        assertTrue(win.label.contains("مكسب"))
+        val bfv = SeedCatalog.forGame(GameId.BFV).associateBy { it.slug }
+        val loss = TradeCalculator.evaluate(
+            GameId.BFV,
+            giveLines = listOf(CalcLine(bfv.getValue("kitsune"))),
+            getLines = listOf(CalcLine(bfv.getValue("buddha"))),
+            isAr = true,
+        )
+        assertTrue(loss.label.contains("خسارة"))
+        assertTrue(loss.beliWarning.contains("فرق Beli"))
+        assertEquals("EN", com.goky40.bfvhub.ui.UiText.langToggleLabel(true))
+        assertEquals("عربي", com.goky40.bfvhub.ui.UiText.langToggleLabel(false))
+        assertEquals("الأسعار", com.goky40.bfvhub.ui.UiText.tabValues(true))
+    }
 }

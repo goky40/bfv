@@ -61,10 +61,16 @@ class MainActivity : AppCompatActivity() {
     private val giveLines = mutableListOf<CalcLine>()
     private val getLines = mutableListOf<CalcLine>()
 
+    private lateinit var rootColumn: LinearLayout
     private lateinit var headerTitle: TextView
+    private lateinit var langToggleBtn: Button
     private lateinit var statusLine: TextView
+    private lateinit var btnOverlayMain: Button
     private lateinit var btnSync: Button
     private lateinit var btnScan: Button
+    private lateinit var swAutoView: Switch
+    private lateinit var swAutoBagView: Switch
+    private lateinit var swAlwaysBubbleView: Switch
     private lateinit var contentContainer: LinearLayout
     private lateinit var valuesHeader: LinearLayout
     private lateinit var valuesCountText: TextView
@@ -93,14 +99,14 @@ class MainActivity : AppCompatActivity() {
                 .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, res.resultCode)
                 .putExtra(ScreenCaptureService.EXTRA_DATA, res.data)
             ContextCompat.startForegroundService(this, svc)
-            Toast.makeText(this, "Live Price Badges started! Open Roblox.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, UiText.scanStarted(isAr()), Toast.LENGTH_SHORT).show()
             if (returnToGameAfterScan) {
                 returnToGameAfterScan = false
                 moveTaskToBack(true)
             }
         } else {
             returnToGameAfterScan = false
-            Toast.makeText(this, "Screen capture cancelled.", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, UiText.scanCancelled(isAr()), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -145,13 +151,15 @@ class MainActivity : AppCompatActivity() {
         runCatching { ContextCompat.startForegroundService(this, intent) }
     }
 
+    private fun isAr(): Boolean = UiText.isAr(runtime.appLang.value)
+
     private fun autoSyncIfStale() {
         val anyStale = GameId.entries.any { runtime.catalog.isStale(it) }
         if (!anyStale) return
         uiScope.launch {
             val count = runtime.catalog.syncGame(gameId = null)
             if (count > 0) {
-                statusLine.text = "✓ Synced $count items (${runtime.catalog.lastSyncSource})"
+                statusLine.text = UiText.syncedSummary(count, runtime.catalog.lastSyncSource, isAr())
                 renderTabContent()
             }
         }
@@ -189,15 +197,33 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         }
+        rootColumn = root
         outer.addView(root)
 
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         headerTitle = TextView(this).apply {
-            text = "Blox Fruits Live Value Overlay"
-            textSize = 18f
+            text = UiText.appHeader(GameId.BFV, isAr())
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FFD666"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        root.addView(headerTitle)
+        langToggleBtn = Button(this).apply {
+            text = UiText.langToggleLabel(isAr())
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD666"))
+            background = cardBg("#FFD666")
+            setPadding(dp(10), 0, dp(10), 0)
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(34))
+            setOnClickListener { runtime.toggleLang() }
+        }
+        headerRow.addView(headerTitle)
+        headerRow.addView(langToggleBtn)
+        root.addView(headerRow)
 
         // Game Switcher Row
         val gameRow = LinearLayout(this).apply {
@@ -234,15 +260,16 @@ class MainActivity : AppCompatActivity() {
         val ctrlRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 
         val btnOverlay = Button(this).apply {
-            text = "Bubble"
+            text = UiText.bubbleBtn(isAr())
             textSize = 11.5f
             setTextColor(Color.parseColor("#0E131D"))
             setBackgroundColor(Color.parseColor("#FFD666"))
             layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) }
             setOnClickListener { startOverlayBubble() }
         }
+        btnOverlayMain = btnOverlay
         btnScan = Button(this).apply {
-            text = "Live Scan"
+            text = UiText.liveScan(isAr())
             textSize = 11.5f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#2563EB"))
@@ -250,7 +277,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { toggleScreenScanner() }
         }
         btnSync = Button(this).apply {
-            text = "Sync Prices"
+            text = UiText.syncPrices(isAr())
             textSize = 11.5f
             setTextColor(Color.parseColor("#0E131D"))
             setBackgroundColor(Color.parseColor("#65F2A8"))
@@ -267,7 +294,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(2), dp(6), dp(2), 0)
         }
         statusLine = TextView(this).apply {
-            text = "Ready • Offline starter values loaded"
+            text = UiText.readyOffline(isAr())
             textSize = 11.5f
             setTextColor(Color.parseColor("#9BB0CC"))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -278,23 +305,25 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, 0)
         }
         val swAuto = Switch(this).apply {
-            text = "Auto Game"
+            text = UiText.autoGame(isAr())
             textSize = 10.5f
             setTextColor(Color.parseColor("#E6EDF7"))
             isChecked = runtime.autoSwitch.value
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, checked -> runtime.setAutoSwitch(checked) }
         }
+        swAutoView = swAuto
         val swAutoBag = Switch(this).apply {
-            text = "Auto-Bag"
+            text = UiText.autoBag(isAr())
             textSize = 10.5f
             setTextColor(Color.parseColor("#65F2A8"))
             isChecked = runtime.autoBag.value
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnCheckedChangeListener { _, checked -> runtime.setAutoBag(checked) }
         }
+        swAutoBagView = swAutoBag
         val swAlwaysBubble = Switch(this).apply {
-            text = "Bubble"
+            text = UiText.alwaysBubble(isAr())
             textSize = 10.5f
             setTextColor(Color.parseColor("#FFD666"))
             isChecked = runtime.alwaysBubble.value
@@ -303,7 +332,7 @@ class MainActivity : AppCompatActivity() {
                 runtime.setAlwaysBubble(checked)
                 if (checked) {
                     if (!Settings.canDrawOverlays(this@MainActivity)) {
-                        Toast.makeText(this@MainActivity, "Allow 'Display over other apps' first!", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this@MainActivity, UiText.allowOverlayMsg(isAr()), Toast.LENGTH_LONG).show()
                         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     } else {
                         ensureAlwaysBubble(collapse = false)
@@ -311,6 +340,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        swAlwaysBubbleView = swAlwaysBubble
         togglesRow.addView(swAuto)
         togglesRow.addView(swAutoBag)
         togglesRow.addView(swAlwaysBubble)
@@ -430,8 +460,12 @@ class MainActivity : AppCompatActivity() {
             runtime.activeGame.collect { refreshAll() }
         }
         uiScope.launch {
+            runtime.appLang.collect { refreshAll() }
+        }
+        uiScope.launch {
             runtime.scanningActive.collect { active ->
-                btnScan.text = if (active) "Stop Scan" else "Live Scan"
+                val ar = isAr()
+                btnScan.text = if (active) UiText.stopScan(ar) else UiText.liveScan(ar)
                 btnScan.setBackgroundColor(Color.parseColor(if (active) "#E11D48" else "#2563EB"))
             }
         }
@@ -451,16 +485,31 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAll() {
         val game = runtime.activeGame.value
+        val ar = isAr()
         val accent = Color.parseColor(game.accentHex)
-        headerTitle.text = "${game.displayName} — Mobile Overlay"
+        rootColumn.layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        headerTitle.text = UiText.appHeader(game, ar)
         headerTitle.setTextColor(accent)
+        langToggleBtn.text = UiText.langToggleLabel(ar)
+        btnOverlayMain.text = UiText.bubbleBtn(ar)
+        btnScan.text = if (runtime.scanningActive.value) UiText.stopScan(ar) else UiText.liveScan(ar)
+        btnSync.text = UiText.syncPrices(ar)
+        swAutoView.text = UiText.autoGame(ar)
+        swAutoBagView.text = UiText.autoBag(ar)
+        swAlwaysBubbleView.text = UiText.alwaysBubble(ar)
+        searchBox.hint = UiText.searchHint(ar)
+        if (!runtime.scanningActive.value && runtime.catalog.updatedAt(game) == 0L) {
+            statusLine.text = UiText.readyOffline(ar)
+        }
         gameButtons.forEach { (gid, btn) ->
             val sel = gid == game
             btn.setBackgroundColor(Color.parseColor(if (sel) "#2E3F5E" else "#161E2E"))
             btn.setTextColor(Color.parseColor(if (sel) gid.accentHex else "#8CA3C0"))
         }
+        val tabLabels = listOf(UiText.tabValues(ar), UiText.tabCalc(ar), UiText.tabBag(ar))
         tabButtons.forEachIndexed { idx, btn ->
             val sel = idx == activeTab
+            btn.text = tabLabels[idx]
             btn.setBackgroundColor(Color.parseColor(if (sel) "#25344E" else "#161E2E"))
             btn.setTextColor(if (sel) accent else Color.parseColor("#9BB0CC"))
         }
@@ -485,30 +534,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatCacheAge(tsMs: Long): String {
-        if (tsMs <= 0L) return "offline seed"
-        val mins = ((System.currentTimeMillis() - tsMs) / 60_000L).coerceAtLeast(0L)
-        return when {
-            mins < 1L -> "${runtime.catalog.lastSyncSource} • just now"
-            mins < 60L -> "${runtime.catalog.lastSyncSource} • ${mins}m ago"
-            else -> "${runtime.catalog.lastSyncSource} • ${mins / 60L}h ago"
-        }
-    }
+    private fun formatCacheAge(tsMs: Long): String =
+        UiText.cacheAge(tsMs, runtime.catalog.lastSyncSource, isAr())
 
     private fun renderValuesTab(game: GameId) {
+        val ar = isAr()
         val items = runtime.catalog.search(game, searchBox.text.toString(), limit = 150)
         val effVar = if (game.supportsVariants) selectedVariant else "default"
         val ageTag = formatCacheAge(runtime.catalog.updatedAt(game))
-        valuesCountText.text = "${items.size}/${runtime.catalog.items(game).size} items • ${game.unitLabel} • $ageTag"
+        valuesCountText.text = UiText.valuesCountLine(items.size, runtime.catalog.items(game).size, game.unitLabel, ageTag, ar)
         permToggleBtn.visibility = if (game == GameId.BFV) View.VISIBLE else View.GONE
         if (game == GameId.BFV) {
-            permToggleBtn.text = if (permMode) "Showing: PERM values (Tap for Physical)" else "Showing: PHYSICAL values (Tap for Perm)"
+            permToggleBtn.text = UiText.permToggle(permMode, ar)
         }
-        catalogAdapter.submit(items, effVar, permMode)
+        catalogAdapter.submit(items, effVar, permMode, ar)
     }
 
     private fun renderCalculatorTab(game: GameId) {
-        val verdict = TradeCalculator.evaluate(game, giveLines, getLines, permMode)
+        val ar = isAr()
+        val verdict = TradeCalculator.evaluate(game, giveLines, getLines, permMode, ar)
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg(game.accentHex)
@@ -524,7 +568,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
         })
         banner.addView(TextView(this).apply {
-            text = "GIVE: ${formatGameValue(verdict.giveTotal, game)}  |  GET: ${formatGameValue(verdict.getTotal, game)}"
+            text = UiText.giveGetTotals(formatGameValue(verdict.giveTotal, game), formatGameValue(verdict.getTotal, game), ar)
             textSize = 12f
             setTextColor(Color.parseColor("#9BB0CC"))
         })
@@ -537,7 +581,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         banner.addView(Button(this).apply {
-            text = "Clear Both Sides"
+            text = UiText.clearBoth(ar)
             textSize = 11f
             setOnClickListener {
                 giveLines.clear()
@@ -548,11 +592,11 @@ class MainActivity : AppCompatActivity() {
         contentContainer.addView(banner)
 
         val effVar = if (game.supportsVariants) selectedVariant else "default"
-        contentContainer.addView(makeCalcSideCard("YOU GIVE", giveLines, game, "#FB7185"))
-        contentContainer.addView(makeCalcSideCard("YOU GET", getLines, game, "#65F2A8"))
+        contentContainer.addView(makeCalcSideCard(UiText.youGive(ar), giveLines, game, "#FB7185"))
+        contentContainer.addView(makeCalcSideCard(UiText.youGet(ar), getLines, game, "#65F2A8"))
 
         val pickerTitle = TextView(this).apply {
-            text = "Tap +Give or +Get to add items:"
+            text = UiText.pickerHint(ar)
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(game.accentHex))
@@ -583,7 +627,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             r.addView(Button(this).apply {
-                text = "+Give"
+                text = UiText.giveShort(ar)
                 textSize = 10.5f
                 layoutParams = LinearLayout.LayoutParams(dp(64), dp(34)).apply { marginEnd = dp(4) }
                 setOnClickListener {
@@ -592,9 +636,9 @@ class MainActivity : AppCompatActivity() {
                 }
             })
             r.addView(Button(this).apply {
-                text = "+Get"
+                text = UiText.getShort(ar)
                 textSize = 10.5f
-                layoutParams = LinearLayout.LayoutParams(dp(60), dp(34))
+                layoutParams = LinearLayout.LayoutParams(dp(64), dp(34))
                 setOnClickListener {
                     getLines.add(CalcLine(item, effVar, 1))
                     renderTabContent()
@@ -605,6 +649,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun makeCalcSideCard(title: String, lines: MutableList<CalcLine>, game: GameId, colorHex: String): View {
+        val ar = isAr()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg()
@@ -621,7 +666,7 @@ class MainActivity : AppCompatActivity() {
         })
         if (lines.isEmpty()) {
             box.addView(TextView(this).apply {
-                text = "Empty"
+                text = UiText.empty(ar)
                 textSize = 11.5f
                 setTextColor(Color.parseColor("#8CA3C0"))
             })
@@ -654,6 +699,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderBagTab(game: GameId) {
+        val ar = isAr()
         val bag = runtime.bagFor(game)
         val entries = bag.entries()
         val totalTxt = formatGameValue(bag.totalValue(runtime.catalog), game)
@@ -666,28 +712,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
         head.addView(TextView(this).apply {
-            text = "${game.displayName} Isolated Bag"
+            text = UiText.bagHeader(game, ar)
             textSize = 14.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor(game.accentHex))
         })
         head.addView(TextView(this).apply {
-            text = "Total: $totalTxt • ${entries.size} types / ${bag.totalUnits()} units\nFile: bags/${game.id}_bag.json"
+            text = UiText.bagStats(totalTxt, entries.size, bag.totalUnits(), game.id, ar)
             textSize = 12f
             setTextColor(Color.parseColor("#65F2A8"))
         })
         head.addView(Button(this).apply {
-            text = "Clear ONLY ${game.shortTag} Bag"
+            text = UiText.clearBagBtn(game.shortTag, ar)
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Clear ${game.shortTag} Bag?")
-                    .setMessage("Only your ${game.displayName} bag will be cleared. Other games are untouched.")
-                    .setPositiveButton("Clear") { _, _ ->
+                    .setTitle(UiText.clearBagTitle(game.shortTag, ar))
+                    .setMessage(UiText.clearBagMsg(game.displayName, ar))
+                    .setPositiveButton(UiText.clearConfirm(ar)) { _, _ ->
                         bag.clear()
                         runtime.notifyBagChanged()
                         renderTabContent()
                     }
-                    .setNegativeButton("Cancel", null)
+                    .setNegativeButton(UiText.cancelBtn(ar), null)
                     .show()
             }
         })
@@ -695,7 +741,7 @@ class MainActivity : AppCompatActivity() {
 
         if (entries.isEmpty()) {
             contentContainer.addView(TextView(this).apply {
-                text = "Your ${game.shortTag} bag is empty. Add items from Values or Live Scan."
+                text = UiText.bagEmpty(game.shortTag, ar)
                 textSize = 12.5f
                 setTextColor(Color.parseColor("#9BB0CC"))
                 setPadding(dp(4), dp(8), 0, 0)
@@ -742,7 +788,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startOverlayBubble() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Allow 'Display over other apps' first!", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, UiText.allowOverlayMsg(isAr()), Toast.LENGTH_LONG).show()
             startActivity(
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
@@ -750,7 +796,7 @@ class MainActivity : AppCompatActivity() {
         }
         runtime.bubbleDismissedManually = false
         ContextCompat.startForegroundService(this, Intent(this, OverlayService::class.java))
-        Toast.makeText(this, "Overlay bubble launched! Open Roblox anytime.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, UiText.bubbleLaunched(isAr()), Toast.LENGTH_SHORT).show()
     }
 
     private fun toggleScreenScanner() {
@@ -764,17 +810,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncActiveGame() {
         val game = runtime.activeGame.value
+        val ar = isAr()
         btnSync.isEnabled = false
-        statusLine.text = "Syncing ${game.displayName} live prices..."
+        statusLine.text = UiText.syncingGame(game, ar)
         uiScope.launch {
             val count = runtime.catalog.syncGame(gameId = null)
             btnSync.isEnabled = true
             statusLine.text = if (count > 0) {
                 val gameCount = runtime.catalog.items(game).size
-                "✓ Synced $gameCount ${game.shortTag} ($count total) via ${runtime.catalog.lastSyncSource}"
+                UiText.syncedGameSummary(gameCount, game, count, runtime.catalog.lastSyncSource, isAr())
             } else {
-                val err = runtime.catalog.lastSyncError.ifBlank { "check internet" }
-                "Sync failed: $err"
+                val err = runtime.catalog.lastSyncError.ifBlank { if (isAr()) "تأكد من الإنترنت" else "check internet" }
+                UiText.syncFailed(err, isAr())
             }
             renderTabContent()
         }

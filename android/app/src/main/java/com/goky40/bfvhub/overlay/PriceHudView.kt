@@ -71,6 +71,7 @@ class PriceHudView(
     private var bagTotalValue: Double = 0.0
     private var bagTypes: Int = 0
     private var bagUnits: Int = 0
+    private var isAr: Boolean = false
 
     fun updateState(
         game: GameId,
@@ -80,6 +81,7 @@ class PriceHudView(
         totalBagVal: Double = bagTotalValue,
         totalBagTypes: Int = bagTypes,
         totalBagUnits: Int = bagUnits,
+        arabic: Boolean = isAr,
     ) {
         activeGame = game
         summary = scan
@@ -88,6 +90,7 @@ class PriceHudView(
         bagTotalValue = totalBagVal
         bagTypes = totalBagTypes
         bagUnits = totalBagUnits
+        isAr = arabic
         invalidate()
     }
 
@@ -179,35 +182,35 @@ class PriceHudView(
 
     private fun drawTopHud(canvas: Canvas, w: Float, gid: GameId, s: ScanSummary?) {
         val totalStr = formatGameValue(bagTotalValue, gid)
+        val unitWord = com.goky40.bfvhub.ui.UiText.unitNoun(gid, isAr)
         val mainText = when {
             s == null || s.screenKind == "idle" -> {
                 if (bagUnits > 0) {
-                    "[${gid.shortTag}] TOTAL: $totalStr ($bagTypes types / $bagUnits fruits) • Scanning…"
+                    if (isAr) "[${gid.shortTag}] الإجمالي: $totalStr ($bagTypes نوع / $bagUnits $unitWord) • جاري المسح…"
+                    else "[${gid.shortTag}] TOTAL: $totalStr ($bagTypes types / $bagUnits $unitWord) • Scanning…"
                 } else {
-                    "[${gid.shortTag}] Scanning screen…"
+                    com.goky40.bfvhub.ui.UiText.scanningStatus(gid.shortTag, isAr)
                 }
             }
-            s.screenKind == "adoptme_icon_only" -> "[ADOPT] Icons only — use bubble search / calc"
+            s.screenKind == "adoptme_icon_only" ->
+                if (isAr) "[ADOPT] أيقونات فقط — استخدم البحث / الحاسبة"
+                else "[ADOPT] Icons only — use bubble search / calc"
             s.screenKind == "trade" -> {
                 val you = formatGameValue(s.youTotal, gid)
                 val them = formatGameValue(s.themTotal, gid)
-                "YOU: $you   vs   THEM: $them   •   ${s.verdictText}"
+                if (isAr) "أنت: $you   مقابل   الخصم: $them   •   ${s.verdictText}"
+                else "YOU: $you   vs   THEM: $them   •   ${s.verdictText}"
             }
             else -> {
                 val visSum = s.items.sumOf { it.totalValue }
-                "VISIBLE: ${formatGameValue(visSum, gid)} (${s.items.size}/${s.unitCount})  |  TOTAL: $totalStr ($bagTypes/$bagUnits)  [${gid.shortTag}]"
+                if (isAr) "الظاهر: ${formatGameValue(visSum, gid)} (${s.items.size}/${s.unitCount})  |  الإجمالي: $totalStr ($bagTypes/$bagUnits)  [${gid.shortTag}]"
+                else "VISIBLE: ${formatGameValue(visSum, gid)} (${s.items.size}/${s.unitCount})  |  TOTAL: $totalStr ($bagTypes/$bagUnits)  [${gid.shortTag}]"
             }
         }
         val subText = if (s != null && s.screenKind == "trade" && s.beliWarning.isNotEmpty()) {
             s.beliWarning
-        } else if (s != null && s.screenKind == "shop") {
-            "Shop / Gacha preview • Not added to Auto-Bag"
-        } else if (s != null && s.screenKind == "inventory") {
-            "${gid.displayName} • Scroll down to auto-record full bag"
-        } else if (s != null && s.screenKind == "preview") {
-            "${gid.displayName} • Open Inventory to auto-record bag"
         } else {
-            "Open Trade or Inventory inside Roblox"
+            com.goky40.bfvhub.ui.UiText.hudSubText(s?.screenKind ?: "idle", gid, isAr)
         }
         val isWarn = s != null && s.beliWarning.isNotEmpty()
         val textW = maxOf(hudTextPaint.measureText(mainText), subTextPaint.measureText(subText))

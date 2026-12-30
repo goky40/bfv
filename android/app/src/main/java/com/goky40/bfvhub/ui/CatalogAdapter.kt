@@ -25,13 +25,15 @@ class CatalogAdapter(
     private var items: List<CatalogItem> = emptyList()
     private var effVariant: String = "default"
     private var permMode: Boolean = false
+    private var isAr: Boolean = false
 
     private fun dp(v: Int): Int = (v * density).toInt()
 
-    fun submit(newItems: List<CatalogItem>, variant: String, isPerm: Boolean) {
+    fun submit(newItems: List<CatalogItem>, variant: String, isPerm: Boolean, arabic: Boolean = false) {
         items = newItems
         effVariant = variant
         permMode = isPerm
+        isAr = arabic
         notifyDataSetChanged()
     }
 
@@ -112,17 +114,18 @@ class CatalogAdapter(
         holder.title.text = item.name
         val extra = buildString {
             if (item.rarity.isNotEmpty()) append(item.rarity)
-            if (item.demand.isNotEmpty()) append(" • Demand ${item.demand}")
+            if (item.demand.isNotEmpty()) append(" • ${UiText.demandTag(item.demand, isAr)}")
             if (item.gameId == GameId.MM2 && (item.valueLow > 0 || item.valueHigh > 0)) {
                 append(" • ${formatGameValue(item.valueLow, GameId.MM2)}–${formatGameValue(item.valueHigh, GameId.MM2)}")
             }
             if (item.gameId == GameId.ADOPTME) {
-                append(if (item.variants.containsKey(v)) " • $v" else " • Base")
+                append(if (item.variants.containsKey(v)) " • $v" else " • ${UiText.baseVariantTag(isAr)}")
             }
         }
         holder.meta.text = extra.trimStart(' ', '•')
         holder.value.text = item.displayValue(v, p)
         holder.value.setTextColor(Color.parseColor(item.gameId.accentHex))
+        holder.addBtn.text = UiText.addBagShort(isAr)
         holder.addBtn.setOnClickListener { onAddBag(item, v, p) }
     }
 

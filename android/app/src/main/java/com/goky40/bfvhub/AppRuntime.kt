@@ -34,6 +34,11 @@ class AppRuntime private constructor(context: Context) {
     private val _autoBag = MutableStateFlow(prefs.getBoolean("auto_bag", true))
     val autoBag: StateFlow<Boolean> = _autoBag
 
+    private val defaultLang: String =
+        if (java.util.Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar" else "en"
+    private val _appLang = MutableStateFlow(prefs.getString("app_lang", defaultLang) ?: defaultLang)
+    val appLang: StateFlow<String> = _appLang
+
     private val _bagRevision = MutableStateFlow(0)
     val bagRevision: StateFlow<Int> = _bagRevision
 
@@ -71,6 +76,17 @@ class AppRuntime private constructor(context: Context) {
     fun setAutoBag(enabled: Boolean) {
         _autoBag.value = enabled
         prefs.edit().putBoolean("auto_bag", enabled).apply()
+    }
+
+    fun toggleLang() {
+        val next = if (_appLang.value == "ar") "en" else "ar"
+        setLang(next)
+    }
+
+    fun setLang(lang: String) {
+        val norm = if (lang.equals("ar", ignoreCase = true)) "ar" else "en"
+        _appLang.value = norm
+        prefs.edit().putString("app_lang", norm).apply()
     }
 
     fun notifyBagChanged() {
