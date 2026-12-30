@@ -176,6 +176,11 @@ class ScreenCaptureService : Service() {
             val input = InputImage.fromBitmap(bmp, 0)
             recognizer.process(input)
                 .addOnSuccessListener { visionText ->
+                    // Guard both before AND after async ML Kit so exiting MainActivity never leaks its Values list into Auto-Bag.
+                    if (runtime.selfAppVisible) {
+                        stickyItems.clear()
+                        return@addOnSuccessListener
+                    }
                     val tokens = ArrayList<OcrToken>(48)
                     for (block in visionText.textBlocks) {
                         for (line in block.lines) {
@@ -280,7 +285,12 @@ class ScreenCaptureService : Service() {
                     }
                     runtime.publishScan(published)
                     // Auto-record every seen Inventory fruit cleanly (max qty merge — never double-counts across scrolls!).
-                    if (runtime.autoBag.value && published.screenKind == "inventory" && published.items.isNotEmpty()) {
+                    // Require an actual in-game header hint so stray screens never pollute the bag.
+                    if (runtime.autoBag.value &&
+                        published.screenKind == "inventory" &&
+                        published.detectedGameHint == published.gameId &&
+                        published.items.isNotEmpty()
+                    ) {
                         val bag = runtime.bagFor(published.gameId)
                         var changed = false
                         published.items.forEach { d ->

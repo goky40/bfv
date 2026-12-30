@@ -39,6 +39,10 @@ object ScreenMatcher {
 
     fun detectGameHint(tokens: List<OcrToken>): GameId? {
         val joined = tokens.joinToString(" ") { it.text.lowercase() }
+        // Never mistake our own companion UI ("Mobile Overlay" / "Sync Prices") for Roblox!
+        if (joined.contains("mobile overlay") || joined.contains("sync prices") || joined.contains("always bubble")) {
+            return null
+        }
         return when {
             joined.contains("treasure trade") ||
                 joined.contains("value difference") ||
@@ -68,6 +72,15 @@ object ScreenMatcher {
         val hint = detectGameHint(tokens)
         val effGame = if (autoSwitchGame && hint != null) hint else activeGame
         val joined = tokens.joinToString(" ") { it.text.lowercase() }
+        if (joined.contains("mobile overlay") || joined.contains("sync prices") || joined.contains("showing: physical")) {
+            return ScanSummary(
+                gameId = effGame,
+                screenKind = "idle",
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                statusText = "[${effGame.shortTag}] Scanning — open Trade or Inventory",
+            )
+        }
         val inTrade = joined.contains("treasure trade") ||
             joined.contains("value difference") ||
             joined.contains("is this trade fair") ||

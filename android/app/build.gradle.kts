@@ -11,8 +11,8 @@ android {
         applicationId = "com.goky40.bfvhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.3.0-autobag-icons"
+        versionCode = 10
+        versionName = "1.3.1-clean-autobag"
     }
 
     buildTypes {
