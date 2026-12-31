@@ -1716,3 +1716,77 @@ tr:hover td {
 
 
 
+
+/* Android APK download banner */
+.android-dl-card {
+  background: linear-gradient(135deg, rgba(22, 30, 46, 0.98) 0%, rgba(15, 36, 42, 0.95) 100%);
+  border: 1px solid rgba(101, 242, 168, 0.4);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.android-dl-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.android-dl-info {
+  min-width: 0;
+  flex: 1 1 300px;
+}
+
+.android-dl-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.android-dl-icon {
+  font-size: 1.15rem;
+}
+
+.android-dl-sub {
+  font-size: 0.8rem;
+  margin-top: 4px;
+}
+
+.android-dl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.android-dl-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.android-dl-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.android-dl-hash code {
+  word-break: break-all;
+  color: var(--gold);
+  font-size: 0.72rem;
+}
+
+
+
+

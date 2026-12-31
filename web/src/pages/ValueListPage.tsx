@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { AndroidDownloadCard } from "../components/AndroidDownloadCard";
 import { ExternalGameValuesView } from "../components/ExternalGameValuesView";
 import { FruitIcon, StyledUserName } from "../components/FruitIcon";
 import { ActiveCatalogGame, useMultiGamePrices } from "../hooks/useMultiGamePrices";
@@ -151,6 +152,8 @@ export function ValueListPage({
 
   return (
     <>
+      <AndroidDownloadCard lang={lang} />
+
       <div className="game-switcher-bar" role="tablist" aria-label={lang === "ar" ? "اختر اللعبة" : "Select game"}>
         <button
           type="button"
