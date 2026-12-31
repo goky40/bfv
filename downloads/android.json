@@ -1,0 +1,10 @@
+﻿{
+    "versionName":  "1.3.5-arabic-ui",
+    "versionCode":  14,
+    "fileName":  "BFV-Hub-Android-v1.3.5.apk",
+    "downloadUrl":  "./downloads/bfv-android.apk",
+    "sizeBytes":  6901837,
+    "sha256":  "9F84595A56339CB74FDC1B2F0771AA6C3CD4EFF983687C9AF22E271E475E0296",
+    "updatedAt":  "2026-12-31",
+    "minAndroid":  "Android 8.0+"
+}
