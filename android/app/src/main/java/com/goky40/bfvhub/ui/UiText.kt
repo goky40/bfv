@@ -150,9 +150,7 @@ object UiText {
         if (ar) "افتح التريد أو الشنطة داخل Roblox." else "Open Trade or Inventory in Roblox."
 
     fun noMatches(q: String, ar: Boolean): String =
-        if (ar) "لا توجد نتائج لـ \"$q\"." else "No matches for \"$queryPlaceholder(q)\"."
-
-    private fun queryPlaceholder(q: String): String = q
+        if (ar) "لا توجد نتائج لـ \"$q\"." else "No matches for \"$q\"."
 
     fun hudSubText(screenKind: String, game: GameId, ar: Boolean): String = when (screenKind) {
         "shop" -> if (ar) "متجر / Gacha • لم تُضف للشنطة التلقائية" else "Shop / Gacha preview • Not added to Auto-Bag"
